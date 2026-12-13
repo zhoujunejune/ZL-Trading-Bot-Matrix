@@ -361,9 +361,53 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
     old=owned[0] if owned else None
     old_id=old.get("algoId") if old else None
     new_target=float(new_target)
-    new_id=_submit_tp(api,trade,info,hedge,new_target)
+    try:
+        new_id=_submit_tp(api,trade,info,hedge,new_target)
+    except Exception as submit_exc:
+        if _binance_error_code(submit_exc)!=-4130 or not old:
+            # A regular submit failure keeps the old TP active and untouched.
+            raise
+        # Binance rejected the staged order because this hedge slot already owns
+        # a closePosition TP. Only on this precise response, replace that one
+        # bot-owned TP with an immediate restore path if the new order fails.
+        cancel_error=None
+        try:
+            api.call("DELETE","/fapi/v1/algoOrder",
+                     {"symbol":trade["symbol"],"algoId":old_id},signed=True)
+        except Exception as exc:
+            cancel_error=exc
+        if not _wait_tp_present(api,trade,old_id,False):
+            bot.log("futures_tp_refresh_4130_old_cancel_unconfirmed",
+                    symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
+                    oldAlgoId=old_id,cancelErrorClass=type(cancel_error).__name__ if cancel_error else None)
+            raise RuntimeError("币安拒绝先挂新止盈，旧机器人止盈撤销状态未确认；保留原单并停止新增开仓") from submit_exc
+        try:
+            new_id=_submit_tp(api,trade,info,hedge,new_target)
+            if not _wait_tp_present(api,trade,new_id,True):
+                raise RuntimeError("替换后的新数量止盈未能核实")
+        except Exception as replace_exc:
+            try:
+                restored_id=_submit_tp(api,trade,info,hedge,old_target)
+                if not _wait_tp_present(api,trade,restored_id,True):
+                    raise RuntimeError("旧止盈恢复后未能在交易所确认")
+                trade["tp"]=old_target;trade["tp_algo_id"]=restored_id
+                trade["algo_ids"]=[restored_id];trade["exit_mode"]="TP_ONLY"
+                bot.log("futures_tp_refresh_4130_old_target_restored",
+                        symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
+                        oldAlgoId=old_id,restoredAlgoId=restored_id,
+                        failedNewTarget=new_target,errorClass=type(replace_exc).__name__)
+            except Exception as restore_exc:
+                trade["tp_replace_recovery_pending"]={
+                    "oldAlgoId":old_id,"oldTarget":old_target,"newTarget":new_target,
+                    "at":int(time.time()),"reason":type(restore_exc).__name__}
+                trade["tp_algo_id"]=None;trade["algo_ids"]=[]
+                bot.log("futures_tp_refresh_4130_restore_failed",
+                        symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
+                        oldAlgoId=old_id,errorClass=type(restore_exc).__name__)
+                raise RuntimeError("新止盈创建失败，且旧止盈恢复也未确认；已锁定新增开仓，必须人工核查") from restore_exc
+            raise RuntimeError("币安-4130阻止先挂新单；已恢复旧止盈目标并锁定新增开仓") from replace_exc
     if not _wait_tp_present(api,trade,new_id,True):
-        # The old TP is still intact; do not cancel it when the new order is unconfirmed.
+        # The old TP remains intact; never cancel it while the new order is unconfirmed.
         raise RuntimeError("新止盈未能确认有效；旧止盈保持不动")
     if old and str(old_id)!=str(new_id):
         cancel_error=None
@@ -372,8 +416,6 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
         except Exception as exc:
             cancel_error=exc
         if not _wait_tp_present(api,trade,old_id,False):
-            # Both are now verified/possibly active. Persist both IDs, keep new protection,
-            # and halt further entries for manual cleanup instead of deleting the confirmed new TP.
             trade["tp"]=new_target
             trade["tp_algo_id"]=new_id
             trade["algo_ids"]=[new_id,old_id]
@@ -386,6 +428,7 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
     trade["tp"]=new_target;trade["tp_algo_id"]=new_id
     trade["algo_ids"]=[new_id];trade["exit_mode"]="TP_ONLY"
     trade.pop("tp_reused_existing",None);trade.pop("tp_existing_client_algo_id",None)
+    trade.pop("tp_replace_recovery_pending",None)
     return new_id
 
 def reconcile(api,state,hedge,exchange_positions=None):
