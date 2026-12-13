@@ -335,7 +335,7 @@ class TakeProfitReplacementTests(unittest.TestCase):
                     raise RuntimeError("HTTP 503 simulated new TP failure")
                 row={"symbol":params["symbol"],"side":params["side"],
                      "positionSide":params["positionSide"],"orderType":params["type"],
-                     "closePosition":params["closePosition"],
+                     "closePosition":params.get("closePosition",False),
                      "quantity":params.get("quantity"),
                      "triggerPrice":params["triggerPrice"],"algoId":self.next_id,
                      "clientAlgoId":params["clientAlgoId"],"algoStatus":"NEW"}
