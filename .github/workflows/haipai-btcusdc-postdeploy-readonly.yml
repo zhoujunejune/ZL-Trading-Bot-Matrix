@@ -5,6 +5,8 @@ on:
     branches: [hotfix/haipai-tp4130-production-20261212]
     paths:
       - '.github/workflows/haipai-btcusdc-postdeploy-readonly.yml'
+      - 'futures-bot-v1/**'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
