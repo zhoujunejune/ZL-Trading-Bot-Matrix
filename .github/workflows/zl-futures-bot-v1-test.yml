@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/zl-futures-bot-v1
+      - feature/haipai-multi-entry-tp-refresh-20261213
     paths:
       - "futures-bot-v1/**"
       - ".github/workflows/zl-futures-bot-v1-test.yml"
