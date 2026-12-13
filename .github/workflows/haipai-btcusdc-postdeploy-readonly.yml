@@ -53,13 +53,32 @@ jobs:
           try:
               d=json.load(urllib.request.urlopen('http://127.0.0.1:10000/status',timeout=5))
               ms=d.get('marketStream') or {}
-              print('API_STATUS',json.dumps({
+              status={
                   'mode':d.get('mode'),'workerRunning':d.get('workerRunning'),
                   'workerError':d.get('workerError'),'liveTradingEnabled':d.get('liveTradingEnabled'),
                   'halted':d.get('halted'),'pendingOrderUncertain':d.get('pendingOrderUncertain'),
+                  'perSymbolPositionLimit':d.get('perSymbolPositionLimit'),
+                  'perDirectionPositionLimit':d.get('perDirectionPositionLimit'),
+                  'maxEntriesPerDirection':d.get('maxEntriesPerDirection'),
+                  'secondEntryDistanceUSDC':d.get('secondEntryDistanceUSDC'),
+                  'thirdEntryDistanceUSDC':d.get('thirdEntryDistanceUSDC'),
                   'marketStream':{k:ms.get(k) for k in ('connected','fresh','markPriceStreamConnected')},
                   'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion')
-              },ensure_ascii=False))
+              }
+              print('API_STATUS',json.dumps(status,ensure_ascii=False))
+              assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
+              assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
+              assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
+              assert status['halted'] is False, 'ENGINE_HALTED'
+              assert status['pendingOrderUncertain'] is False, 'PENDING_ORDER_UNCERTAIN'
+              assert status['perSymbolPositionLimit']==6, 'PER_SYMBOL_LIMIT_MISMATCH'
+              assert status['perDirectionPositionLimit']==3, 'PER_DIRECTION_LIMIT_MISMATCH'
+              assert status['maxEntriesPerDirection']==3, 'ENTRY_LIMIT_MISMATCH'
+              assert status['secondEntryDistanceUSDC']==6000.0, 'SECOND_ENTRY_DISTANCE_MISMATCH'
+              assert status['thirdEntryDistanceUSDC']==8000.0, 'THIRD_ENTRY_DISTANCE_MISMATCH'
+              assert status['marketStream']['connected'] is True, 'MARKET_STREAM_DISCONNECTED'
+              assert status['marketStream']['fresh'] is True, 'MARKET_STREAM_STALE'
+              assert status['marketStream']['markPriceStreamConnected'] is True, 'MARK_PRICE_STREAM_DISCONNECTED'
           except Exception as e:
               print('API_STATUS_ERROR',type(e).__name__,str(e)[:180]); raise
           base=Path('/var/lib/zl-futures-bot')
