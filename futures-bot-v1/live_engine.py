@@ -198,8 +198,11 @@ def recover_stale_manual_exit_lock(state):
     """
     reason=str(state.get("halt_reason") or "")
     stale=(reason.startswith("Live cycle failure: RuntimeError")
-           or reason.startswith("Staged profit management failed: RuntimeError"))
-    if not (MANUAL_EXIT_MODE and state.get("halt") and stale and not state.get("pending")):
+           or reason.startswith("Staged profit management failed: RuntimeError")
+           or reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'"))
+    protected=all(t.get("exit_mode")=="TP_ONLY" and t.get("tp_algo_id")
+                  for t in state.get("live_positions",{}).values())
+    if not (MANUAL_EXIT_MODE and state.get("halt") and stale and not state.get("pending") and protected):
         return False
     previous=reason
     preserved_slots=sorted(state.get("live_positions",{}).keys())
@@ -306,25 +309,29 @@ def _wait_tp_present(api,trade,algo_id,expected=True,attempts=5):
 
 
 def install_tp_only(api,trade,info,hedge):
-    target=float(trade["tp"]); entry=float(trade["entry"])
-    if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
-        raise RuntimeError("TP target invalid relative to fill")
     if not hedge:
         raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
+    # First discover an already-active TP. Recovered/manual positions may not yet
+    # have a persisted trade["tp"] value, but their exchange TP is authoritative.
     existing=_matching_open_take_profit(api,trade)
     if existing:
         if len(existing)!=1:
             raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
-        # Owner explicitly delegated TP management, including an existing manual TP.
         current=existing[0]
         aid=current.get("algoId")
         old_target=float(current.get("triggerPrice") or 0)
-        if not aid or old_target<=0:
-            raise RuntimeError("Existing bot take-profit order cannot be safely identified")
+        entry=float(trade.get("entry") or 0)
+        if not aid or old_target<=0 or entry<=0:
+            raise RuntimeError("Existing take-profit or position entry cannot be safely identified")
+        if (trade["side"]=="BUY" and old_target<=entry) or (trade["side"]=="SELL" and old_target>=entry):
+            raise RuntimeError("Existing take-profit is on the wrong side of the position entry")
         trade["tp"]=old_target
         trade["tp_reused_existing"]=True
         trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
     else:
+        target=float(trade["tp"]); entry=float(trade["entry"])
+        if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
+            raise RuntimeError("TP target invalid relative to fill")
         try:
             aid=_submit_tp(api,trade,info,hedge,target)
             if not _wait_tp_present(api,trade,aid,True):
@@ -1022,10 +1029,12 @@ def main():
     global HEDGE_MODE
     hedge=str(api.call("GET","/fapi/v1/positionSide/dual",signed=True).get("dualSidePosition")).lower()=="true"
     HEDGE_MODE=hedge
-    # Register current BTCUSDC positions as occupied slots without requiring bot-owned TP/SL.
-    adopt_exchange_positions(api.positions(),state,hedge)
-    # Existing positions were already registered above; recover stale generic locks
-    # without requiring a flat account or touching any exchange-side orders.
+    # Adopt current positions, then reconcile their existing exchange TP orders.
+    # This must happen before clearing the known stale TypeError latch so recovery
+    # is allowed only after every occupied direction has a verified active TP ID.
+    exchange_positions=api.positions()
+    adopt_exchange_positions(exchange_positions,state,hedge)
+    reconcile(api,state,hedge,exchange_positions)
     recover_stale_manual_exit_lock(state)
     global MARKET_STREAM
     from market_stream import MarketStream
