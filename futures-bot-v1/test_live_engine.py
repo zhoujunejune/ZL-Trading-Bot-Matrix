@@ -626,6 +626,24 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
         refresh.assert_not_called()
         structural.assert_not_called()
 
+    def test_recovered_manual_tp_is_adopted_when_persisted_target_is_missing(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+               "entry":50000.0,"qty":0.01,"tp":None,"algo_ids":[]}
+        existing={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                  "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
+                  "triggerPrice":"51500.0","algoId":789,"clientAlgoId":"MANUAL_TP",
+                  "algoStatus":"NEW"}
+        class Fake:
+            def call(self,*args,**kwargs):
+                raise AssertionError("Existing TP adoption must not submit or cancel orders")
+            def algo_open(self,symbol): return [existing]
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
+        aid=live_engine.install_tp_only(Fake(),trade,info,True)
+        self.assertEqual(aid,789)
+        self.assertEqual(trade["tp"],51500.0)
+        self.assertEqual(trade["tp_algo_id"],789)
+        self.assertEqual(trade["exit_mode"],"TP_ONLY")
+
     def test_minus_4130_reuses_only_matching_open_take_profit_without_cancel(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
                "entry":50000.0,"qty":0.01,"tp":50100.0,"algo_ids":[]}
