@@ -59,14 +59,14 @@ test("live readiness code is not shown as an unresolved restriction after owner 
   assert.ok(js.includes('else if(blocker) notice="实盘尚未满足开启条件："+blocker'));
 });
 
-test("live panel accurately displays structural TP-only for new entries and preserves old manual positions",()=>{
-  assert.ok(html.includes("新开仓由机器人设置一个结构位止盈委托，不创建止损委托；已有持仓不自动补设或改动保护单。"));
-  assert.ok(js.includes("未记录（旧仓手动管理）"));
+test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
+  assert.ok(html.includes("新开仓按最近5根已收盘15分钟K线结构设置止盈"));
+  assert.ok(html.includes("机器人不设置止损"));
+  assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
-  assert.ok(html.includes("新开仓：结构位自动止盈，不设置止损"));
-  assert.ok(html.includes("新开仓自动止盈，不设置止损"));
-  assert.ok(js.includes('put("futuresSignalStops","新开仓：结构位自动止盈；不设置止损")'));
+  assert.ok(html.includes("预计净利润目标≥0.5 USDC"));
+  assert.ok(js.includes('put("futuresSignalStops","新开仓：最近5根已收盘15分钟结构止盈；预计净利润目标≥0.5 USDC；不设置止损")'));
 });
 
 test("live panel exposes current signal scan and concrete no-entry diagnostics",()=>{
