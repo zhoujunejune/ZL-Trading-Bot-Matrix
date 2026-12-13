@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.5.1"; // V5.7 diagnostics-aligned futures panel; web-only release.
+const APP_VERSION="1.5.2"; // V5.7 diagnostics-aligned futures panel; web-only release.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -606,7 +606,7 @@ function renderFuturesStatus(s){
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","新开仓：结构位自动止盈；不设置止损");
+ put("futuresSignalStops","新开仓：最近5根已收盘15分钟结构止盈；预计净利润目标≥0.5 USDC；不设置止损");
  const checks=scan.checks||{};
  const checkRows=[
   ["futuresCheck30m",checks["30m趋势"]],
@@ -661,15 +661,30 @@ function renderFuturesStatus(s){
  put("futuresPnL",futuresMoney(s.liveRealizedPnL));
  put("futuresLeverage",String(ctl.leverage||s.leverageConfigured||30)+"x / 上限30x");
  put("futuresMarginMode",s.marginMode==="CROSSED"?"全仓（CROSSED）":"等待全仓模式确认");
- put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单1笔 + 空单1笔":"需先切换币安双向持仓模式");
- put("futuresRisk","新开仓自动止盈 · 不设止损");
+ const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").length;
+ const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").length;
+ put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单 "+longCount+"/3（剩余 "+Math.max(0,3-longCount)+"） · 空单 "+shortCount+"/3（剩余 "+Math.max(0,3-shortCount)+"）":"需先切换币安双向持仓模式");
+ put("futuresRisk","最近5根已收盘15分钟结构止盈 · 预计净利润目标≥0.5 USDC · 不设止损");
  put("futuresDailyEntries",String(s.liveEntriesToday??s.entriesToday??"—"));
  const lossCount=s.liveConsecutiveLosses??s.dailyStopLosses??s.consecutiveLosses;
  const lossLimit=s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit);
  put("futuresLossStreak",lossLimit===null?"不启用自动止损次数锁定":(lossCount==null?"暂无记录":String(lossCount)+" / "+String(lossLimit)+"（达到"+String(lossLimit)+"次锁定）"));
  futuresSnapshot=s;syncFuturesButtons();
  const pos=$("futuresPositionList");pos.replaceChildren();
- for(const p of livePositions){const row=node("div","record-row");const side=String(p.side||p.positionSide||"—").toUpperCase();row.append(node("strong","",side+" · BTCUSDC"));row.append(node("span","", "入场 "+(p.entryPrice??p.entry??"—")+" · 数量 "+(p.quantity??p.qty??"—")));row.append(node("span","", "止盈价 "+(p.tp??p.takeProfit??"未记录（旧仓手动管理）")+" · 不设止损"));pos.append(row);}
+ for(const p of livePositions){
+  const row=node("div","record");
+  const rawSide=String(p.positionSide||p.side||"—").toUpperCase();
+  const side=rawSide==="LONG"||rawSide==="BUY"?"多单":rawSide==="SHORT"||rawSide==="SELL"?"空单":rawSide;
+  const entry=p.entryPrice??p.entry??"—",qty=p.quantity??p.qty??"—",tp=p.tp??p.takeProfit??p.tpPrice??null;
+  const minProfit=p.tp_min_net_profit_usdc,estimated=p.tp_estimated_net_profit_usdc,adjusted=p.tp_floor_adjusted;
+  row.append(node("strong","",side+" · BTCUSDC"));
+  row.append(node("div","record-note","开仓均价 "+priceFmt(entry)+" · 持仓数量 "+qty));
+  row.append(node("div","record-note","止盈价 "+(tp===null||tp===undefined?"未记录":priceFmt(tp))+" · 止损由本人管理，机器人不设置止损"));
+  row.append(node("div","record-note","止盈净利润目标 "+(minProfit!==null&&minProfit!==undefined&&Number.isFinite(Number(minProfit))?Number(minProfit).toFixed(2):"0.50")+" USDC"));
+  row.append(node("div","record-note","当前止盈预计净利润 "+(estimated!==null&&estimated!==undefined&&Number.isFinite(Number(estimated))?Number(estimated).toFixed(4)+" USDC":"旧仓未记录，暂不可估算")));
+  row.append(node("div","record-note","利润下限外移 "+(typeof adjusted==="boolean"?(adjusted?"是，已外移止盈价":"否，沿用结构位"):"旧仓未记录")));
+  pos.append(row);
+ }
  if(!pos.childNodes.length)pos.append(node("div","mini","当前没有实盘持仓"));
  const hist=$("futuresHistory");hist.replaceChildren();
  for(const t of liveTrades.slice(-8).reverse()){const row=node("div","record-row");row.append(node("strong","",String(t.symbol||"BTCUSDC")+" · "+String(t.side||"实盘交易")));row.append(node("span","",futuresMoney(t.net)+" · "+String(t.reason||"已平仓")));hist.append(row);}

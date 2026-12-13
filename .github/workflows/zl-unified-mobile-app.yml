@@ -63,7 +63,7 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.5.1"' in js
+          assert 'APP_VERSION="1.5.2"' in js
           assert m['name']=='海派 BTCUSDC' and m['short_name']=='海派 BTCUSDC'
           assert '<title>海派 BTCUSDC</title>' in html
           assert m['start_url']=='/app/#futures'
@@ -116,7 +116,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓由机器人设置一个结构位止盈委托'),('/app/app.js','新开仓：结构位自动止盈；不设置止损'),
+          for path,needle in (('/app/','新开仓按最近5根已收盘15分钟K线结构设置止盈'),('/app/app.js','预计净利润目标≥0.5 USDC；不设置止损'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
@@ -156,19 +156,11 @@ jobs:
           print('BTCUSDC_LIVE_SCANNER_OK=true')
           print('BTCUSDC_SCAN_STATUS='+scan['status'])
           print('BTCUSDC_SIGNAL_SCAN_UPDATED_AT='+str(updated))
-          off_payload=json.dumps({'action':'live_off'}).encode()
-          off_req=urllib.request.Request(base+'/futures/api/control',
-              data=off_payload,method='POST',headers={
-                  'Authorization':'Basic '+basic,'Origin':base,
-                  'Content-Type':'application/json','X-ZL-Control':'v1',
-                  'Sec-Fetch-Site':'same-origin','Cache-Control':'no-store'})
-          with urllib.request.urlopen(off_req,timeout=18) as response:
-              reply=json.load(response)
-              assert response.status==200 and reply.get('ok') is True,reply
-          after=get_json('/futures/status')
-          assert after.get('liveTradingEnabled') is False
-          assert (after.get('liveControl') or {}).get('enabled') is False
-          print('BTCUSDC_LIVE_OFF_CONTROL_API_OK=true')
+          # Read-only deployment verification: never write the live switch or submit orders.
+          assert status.get('liveTradingEnabled') is False
+          assert (status.get('liveControl') or {}).get('enabled') is False
+          print('BTCUSDC_LIVE_SWITCH_REMAINS_OFF=true')
+          print('BTCUSDC_CONTROL_ENDPOINT_WRITE_CALLED=false')
           print('BTCUSDC_REAL_ORDERS_SUBMITTED=false')
           PY
 
