@@ -680,7 +680,7 @@ function renderFuturesStatus(s){
   row.append(node("strong","",side+" · BTCUSDC"));
   row.append(node("div","record-note","开仓均价 "+priceFmt(entry)+" · 持仓数量 "+qty));
   row.append(node("div","record-note","止盈价 "+(tp===null||tp===undefined?"未记录":priceFmt(tp))+" · 止损由本人管理，机器人不设置止损"));
-  row.append(node("div","record-note","止盈净利润目标 "+(Number.isFinite(Number(minProfit))?Number(minProfit).toFixed(2):"0.50")+" USDC"));
+  row.append(node("div","record-note","止盈净利润目标 "+(minProfit!==null&&minProfit!==undefined&&Number.isFinite(Number(minProfit))?Number(minProfit).toFixed(2):"0.50")+" USDC"));
   row.append(node("div","record-note","当前止盈预计净利润 "+(estimated!==null&&estimated!==undefined&&Number.isFinite(Number(estimated))?Number(estimated).toFixed(4)+" USDC":"旧仓未记录，暂不可估算")));
   row.append(node("div","record-note","利润下限外移 "+(typeof adjusted==="boolean"?(adjusted?"是，已外移止盈价":"否，沿用结构位"):"旧仓未记录")));
   pos.append(row);
