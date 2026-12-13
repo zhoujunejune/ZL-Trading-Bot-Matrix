@@ -93,3 +93,25 @@ test("live panel diagnostics are wired to V5.7 four timeframes plus structural T
   assert.ok(js.includes("BTCUSDC_SCALP_V5_7_DIAGNOSTICS_ALIGNED_TP_ONLY"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
+
+
+test("live futures UI exposes the 0.5 USDC estimated net-profit floor without inventing old-position estimates",()=>{
+  for(const label of ["止盈净利润目标","当前止盈预计净利润","利润下限外移","旧仓未记录"])
+    assert.ok(js.includes(label),label);
+  for(const field of ["tp_min_net_profit_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
+    assert.ok(js.includes(field),field);
+  assert.ok(js.includes('Number(minProfit).toFixed(2)'));
+  assert.ok(js.includes('Number(estimated).toFixed(4)+" USDC"'));
+  assert.ok(js.includes(':"旧仓未记录，暂不可估算"'));
+  assert.ok(js.includes(':"旧仓未记录"'));
+  assert.ok(html.includes("预计净利润目标≥0.5 USDC"));
+});
+
+test("futures position capacity is shown independently for long and short, up to three each",()=>{
+  assert.ok(html.includes("多空各最多3笔（合计最多6笔）"));
+  assert.ok(js.includes('longCount+"/3（剩余 "+Math.max(0,3-longCount)'));
+  assert.ok(js.includes('shortCount+"/3（剩余 "+Math.max(0,3-shortCount)'));
+  assert.ok(js.includes('p.positionSide||p.side'));
+  assert.ok(!html.includes("多单1笔 + 空单1笔"));
+  assert.ok(!js.includes("多单1笔 + 空单1笔"));
+});
