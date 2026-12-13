@@ -22,6 +22,15 @@ class PositionViewTests(unittest.TestCase):
         result=view(trade,q)
         self.assertEqual(result["marginAsset"],"USDC")
         self.assertIsNotNone(result["estimatedNetPnl"])
+
+    def test_directional_entry_count_is_exposed(self):
+        trade={**TRADE,"symbol":"BTCUSDC","entry_orders":[
+            {"price":100000,"qty":0.01},{"price":94000,"qty":0.01}],
+            "entry_count":2}
+        q={"symbols":{"BTCUSDC":{"price":100200,"stale":False,"ageSeconds":3}}}
+        result=view(trade,q)
+        self.assertEqual(result["entryCount"],2)
+        self.assertEqual(result["entryLimit"],3)
     def test_sell_unrealized(self):
         p={**TRADE,"side":"SELL","stop":100500,"tp":99100}
         d=view(p,quote(99800))
