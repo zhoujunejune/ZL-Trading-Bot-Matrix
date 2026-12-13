@@ -27,7 +27,10 @@ STAGE="$(mktemp -d /tmp/zl-mobile-app-stage.XXXXXXXX)"
 BACKUP="$(mktemp -d /opt/.zl-mobile-app-backup.XXXXXXXX)"
 PUBLISHED=false
 rollback() {
-  code=$?
+  code="$1"
+  failed_command="$2"
+  echo "MOBILE_APP_FAILURE_EXIT=$code"
+  echo "MOBILE_APP_FAILURE_COMMAND=$failed_command"
   if [ "$PUBLISHED" = true ]; then
     cp -a "$BACKUP/." "$APP_DIR/"
     echo MOBILE_APP_ROLLED_BACK=true
@@ -35,7 +38,7 @@ rollback() {
   rm -rf "$STAGE"
   exit "$code"
 }
-trap rollback ERR
+trap 'code=$?; failed_command=$BASH_COMMAND; rollback "$code" "$failed_command"' ERR
 for f in index.html app.js manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png; do
   curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/pikpakzl/$APP_SHA/mobile-app/$f" -o "$STAGE/$f"
 done
