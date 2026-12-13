@@ -140,7 +140,12 @@ jobs:
           control=status.get('liveControl') or {}
           assert control.get('enabled') is False
           assert status.get('workerRunning') is True, status.get('workerError')
-          assert status.get('exitMode')=='TP_ONLY_FOR_NEW_ENTRIES_NO_SL', status.get('exitMode')
+          assert status.get('exitMode')=='TP_ONLY_NO_SL', status.get('exitMode')
+          assert status.get('perSymbolPositionLimit')==6, status.get('perSymbolPositionLimit')
+          assert status.get('perDirectionPositionLimit')==3, status.get('perDirectionPositionLimit')
+          assert status.get('maxEntriesPerDirection')==3, status.get('maxEntriesPerDirection')
+          assert status.get('secondEntryDistanceUSDC')==6000.0, status.get('secondEntryDistanceUSDC')
+          assert status.get('thirdEntryDistanceUSDC')==8000.0, status.get('thirdEntryDistanceUSDC')
           assert status.get('newEntryExitMode')=='TP_ONLY_NO_SL', status.get('newEntryExitMode')
           assert status.get('existingPositionExitMode')=='MANUAL_UNCHANGED', status.get('existingPositionExitMode')
           scan=status.get('liveSignal') or {}
