@@ -39,6 +39,7 @@ jobs:
               endpoint="swas.ap-southeast-1.aliyuncs.com",region_id=region))
           cmd=r"""set -e
           echo '===SERVICE==='
+          echo 'EXPECTED_RELEASE_FEATURE=directional_three_entries_quantity_tp_refresh'
           systemctl is-active zl-futures-bot-paper.service
           systemctl show zl-futures-bot-paper.service -p ActiveState -p SubState -p ExecMainStatus -p ExecMainPID -p WorkingDirectory --no-pager
           WD="$(systemctl show zl-futures-bot-paper.service -p WorkingDirectory --value)"
