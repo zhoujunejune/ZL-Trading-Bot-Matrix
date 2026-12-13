@@ -1079,7 +1079,7 @@ def snapshot(worker,quotes):
       "dailyStopLossLimit":None if MANUAL_EXIT_MODE else 10,
       "exitMode":"TP_ONLY_NO_SL",
       "newEntryExitMode":"TP_ONLY_NO_SL",
-      "existingPositionExitMode":"MANUAL_UNCHANGED",
+      "existingPositionExitMode":"TP_ONLY_NO_SL",
       "perSymbolPositionLimit":6,"perDirectionPositionLimit":3,
       "maxEntriesPerDirection":MAX_ENTRIES_PER_DIRECTION,
       "secondEntryDistanceUSDC":SECOND_ENTRY_DISTANCE_USDC,
