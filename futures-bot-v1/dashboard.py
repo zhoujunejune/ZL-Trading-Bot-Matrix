@@ -90,21 +90,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0d1728;border-radius
 <div><label for="margin">单笔保证金比例上限</label><select id="margin"><option value="0.05">5%</option><option value="0.1">10%</option><option value="0.15">15%</option><option value="0.2">20%</option></select></div>
 </div><button class="primary" style="width:100%;margin-top:15px" onclick="saveParams()">保存模拟参数</button>
 <small>模拟共用一个资金池，USDT和USDC按1:1记账，并非真实保证金余额。杠杆只改变仓位规模上限，并非收益倍增保证；止损可能因跳空、滑点产生额外亏损。</small></section>
-<section class="card"><h2>当前模拟持仓（可同时最多3个交易对）</h2>
+<section class="card"><h2>当前持仓（多单、空单各最多3笔）</h2>
 <div id="flat" class="sub">暂无持仓</div>
 <div id="position-fields" style="display:none">
  <div class="row"><b id="pos-symbol">—</b><b id="pos-side">—</b></div>
  <div class="levels">
-  <div class="level"><small>模拟开仓价格</small><strong id="entry-price">—</strong></div>
+  <div class="level"><small>加权成交均价</small><strong id="entry-price">—</strong></div>
   <div class="level"><small>当前标记价格</small><strong id="mark-price">—</strong></div>
-  <div class="level"><small>自动止盈目标</small><strong class="tpnum" id="tp-price">—</strong></div>
-  <div class="level"><small>自动止损目标</small><strong class="stopnum" id="sl-price">—</strong></div>
+  <div class="level"><small>机器人止盈目标</small><strong class="tpnum" id="tp-price">—</strong></div>
+  <div class="level"><small>自行设置的止损</small><strong class="stopnum" id="sl-price">—（机器人不管理）</strong></div>
   <div class="level"><small>估算浮动净盈亏</small><strong id="floating-pnl">—</strong></div>
   <div class="level"><small>持仓数量</small><strong id="pos-qty">—</strong></div>
  </div>
  <div class="posfoot" id="pos-time">—</div>
  <div class="posfoot" id="pos-distance">—</div>
- <div class="posfoot">仅模拟：止盈止损由机器人按周期检查标记价格，可能出现滑点。浮动盈亏扣除估算双边手续费，不含资金费率及真实成交滑点。</div>
+ <div class="posfoot">机器人只管理止盈。止损由你自行设置，机器人不会设置、修改或取消。每个方向最多3笔；第二笔和第三笔必须满足指定价差并再次出现原策略信号。</div>
 </div>
 <div id="other-positions"></div>
 </section>
@@ -198,7 +198,7 @@ async function refresh(){
     const profit=p.estimatedNetPnl;
     el("floating-pnl").textContent=profit===null?"—（行情过期）":(profit>0?"+":"")+fmt(profit)+" "+(p.marginAsset||"USDT")+"（估算）";
     el("floating-pnl").className=profit===null?"":profit>0?"good":profit<0?"bad":"";
-    el("pos-time").textContent="开仓时间："+(p.openAt?readableTime(p.openAt*1000):"未知")+" · 标记价格："+elapsed(p.markAgeSeconds);
+    el("pos-time").textContent="开仓时间："+(p.openAt?readableTime(p.openAt*1000):"未知")+" · 本方向 "+(p.entryCount||0)+"/3 笔 · 标记价格："+elapsed(p.markAgeSeconds);
     el("pos-distance").textContent=p.markPriceStale?
       "最新价格尚未确认，不展示止盈止损的当前距离":
       "距止盈 "+fmt(p.distanceToTakeProfitPct)+"% · 距止损 "+fmt(p.distanceToStopPct)+"%";
@@ -210,13 +210,13 @@ async function refresh(){
       '<div class="row"><b>'+safe(t.symbol)+'</b><b class="'+(t.side==="BUY"?"good":"bad")+'">'+
       (t.side==="BUY"?"做多 / BUY":"做空 / SELL")+'</b></div>'+
       '<div class="levels">'+
-      '<div class="level"><small>模拟开仓价</small><strong>'+priceFmt(t.entryPrice)+'</strong></div>'+
+      '<div class="level"><small>加权成交均价</small><strong>'+priceFmt(t.entryPrice)+'</strong></div>'+
       '<div class="level"><small>当前标记价</small><strong>'+priceFmt(t.markPrice)+'</strong></div>'+
-      '<div class="level"><small>止盈目标</small><strong class="tpnum">'+priceFmt(t.takeProfitPrice)+'</strong></div>'+
-      '<div class="level"><small>止损目标</small><strong class="stopnum">'+priceFmt(t.stopPrice)+'</strong></div>'+
+      '<div class="level"><small>机器人止盈目标</small><strong class="tpnum">'+priceFmt(t.takeProfitPrice)+'</strong></div>'+
+      '<div class="level"><small>自行设置的止损</small><strong class="stopnum">'+(t.stopPrice?priceFmt(t.stopPrice):"机器人不管理")+'</strong></div>'+
       '<div class="level"><small>浮动净盈亏</small><strong>'+profit+'</strong></div>'+
       '<div class="level"><small>持仓数量</small><strong>'+qtyFmt(t.quantity)+'</strong></div></div>'+
-      '<div class="posfoot">开仓时间：'+readableTime(t.openAt*1000)+' · '+(t.markPriceStale?"标记价格已过期":"标记价格更新正常")+'</div></div>';
+      '<div class="posfoot">开仓时间：'+readableTime(t.openAt*1000)+' · 本方向 '+(t.entryCount||0)+'/3 笔 · '+(t.markPriceStale?"标记价格已过期":"标记价格更新正常")+'</div></div>';
   }).join("");
   const stats=s.symbolStats||{};
   el("symbol-stats").innerHTML=(s.configuredSymbols||["BTCUSDT","ETHUSDT","BTCUSDC"]).map(sym=>{
