@@ -197,12 +197,13 @@ def recover_stale_manual_exit_lock(state):
     preserved. Only an unresolved market-order intent prevents recovery.
     """
     reason=str(state.get("halt_reason") or "")
-    stale=(reason.startswith("Live cycle failure: RuntimeError")
-           or reason.startswith("Staged profit management failed: RuntimeError")
-           or reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'"))
+    stale_runtime=(reason.startswith("Live cycle failure: RuntimeError")
+                   or reason.startswith("Staged profit management failed: RuntimeError"))
+    stale_tp_adoption=reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'")
     protected=all(t.get("exit_mode")=="TP_ONLY" and t.get("tp_algo_id")
                   for t in state.get("live_positions",{}).values())
-    if not (MANUAL_EXIT_MODE and state.get("halt") and stale and not state.get("pending") and protected):
+    recoverable=stale_runtime or (stale_tp_adoption and protected)
+    if not (MANUAL_EXIT_MODE and state.get("halt") and recoverable and not state.get("pending")):
         return False
     previous=reason
     preserved_slots=sorted(state.get("live_positions",{}).keys())
