@@ -12,6 +12,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from decimal import Decimal, ROUND_DOWN
 
 import bot
 import live_control
@@ -250,18 +251,38 @@ def _matching_open_take_profit(api,trade):
                 and order.get("side")==expected_side
                 and str(order.get("positionSide","BOTH"))==str(expected_position)
                 and order_type=="TAKE_PROFIT_MARKET"
-                and close_position
+                and (close_position or float(order.get("quantity") or order.get("origQty") or 0)>0)
                 and str(order.get("algoStatus","NEW")).upper() in ("NEW","WORKING")):
             matches.append(order)
     return matches
 
 
+def _tp_quantity_text(quantity,info):
+    filters={x["filterType"]:x for x in info["filters"]}
+    lot=filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE")
+    if not lot:
+        raise RuntimeError("TP quantity filter is unavailable")
+    step=Decimal(str(lot["stepSize"]))
+    qty=(Decimal(str(quantity))/step).to_integral_value(rounding=ROUND_DOWN)*step
+    if qty<=0 or qty<Decimal(str(lot["minQty"])):
+        raise RuntimeError("TP close quantity is below the exchange minimum")
+    return format(qty,"f")
+
+
 def _submit_tp(api,trade,info,hedge,target):
+    if not hedge:
+        raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
+    qty=float(trade.get("qty") or 0)
+    if qty<=0:
+        raise RuntimeError("TP close quantity is invalid")
     params={"algoType":"CONDITIONAL","symbol":trade["symbol"],
         "side":"SELL" if trade["side"]=="BUY" else "BUY","type":"TAKE_PROFIT_MARKET",
-        "triggerPrice":bot.price_tick(float(target),info),"closePosition":"true","workingType":"MARK_PRICE",
+        "quantity":_tp_quantity_text(qty,info),
+        "triggerPrice":bot.price_tick(float(target),info),"workingType":"MARK_PRICE",
         "clientAlgoId":"ZLTP_"+uuid.uuid4().hex[:22]}
-    if hedge:params["positionSide"]=trade["positionSide"]
+    # Hedge Mode + positionSide confines the close to this direction.
+    # No closePosition or reduceOnly flag: owner-managed closePosition stops remain untouched.
+    params["positionSide"]=trade["positionSide"]
     result=api.call("POST","/fapi/v1/algoOrder",params,signed=True)
     aid=result.get("algoId")
     if not aid:raise RuntimeError("TP-only response has no algoId")
@@ -272,40 +293,44 @@ def _tp_present(api,trade,algo_id):
     return any(str(x.get("algoId"))==str(algo_id) for x in _matching_open_take_profit(api,trade))
 
 
+def _wait_tp_present(api,trade,algo_id,expected=True,attempts=5):
+    for attempt in range(max(1,int(attempts))):
+        if _tp_present(api,trade,algo_id)==bool(expected):
+            return True
+        if attempt+1<attempts:time.sleep(0.2)
+    return False
+
+
 def install_tp_only(api,trade,info,hedge):
     target=float(trade["tp"]); entry=float(trade["entry"])
     if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
         raise RuntimeError("TP target invalid relative to fill")
-    try:
+    if not hedge:
+        raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
+    existing=_matching_open_take_profit(api,trade)
+    if existing:
+        owned=[x for x in existing if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
+        if len(existing)!=1 or len(owned)!=1:
+            raise RuntimeError("同方向存在非机器人止盈单或多个止盈单，拒绝覆盖")
+        current=owned[0]
+        aid=current.get("algoId")
+        old_target=float(current.get("triggerPrice") or 0)
+        if not aid or old_target<=0:
+            raise RuntimeError("Existing bot take-profit order cannot be safely identified")
+        trade["tp"]=old_target
+    else:
         aid=_submit_tp(api,trade,info,hedge,target)
-    except Exception as exc:
-        if _binance_error_code(exc)!=-4130:
-            raise
-        matches=_matching_open_take_profit(api,trade)
-        if len(matches)!=1:
-            raise RuntimeError(
-                "Binance reports an existing TP but no unique matching order was found; manual review required"
-            ) from exc
-        existing=matches[0]
-        aid=existing.get("algoId")
-        existing_target=float(existing.get("triggerPrice") or 0)
-        if not aid or existing_target<=0:
-            raise RuntimeError("Existing take-profit order cannot be safely identified") from exc
-        trade["tp"]=existing_target
-        trade["tp_reused_existing"]=True
-        trade["tp_existing_client_algo_id"]=existing.get("clientAlgoId")
-        bot.log("futures_tp_only_reused_existing_after_minus_4130",
-                symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
-                algoId=aid,triggerPrice=existing_target)
+        if not _wait_tp_present(api,trade,aid,True):
+            raise RuntimeError("新数量型止盈提交后未能在交易所活动订单中核实")
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
 
 def refresh_tp_only(api,trade,info,hedge,new_target):
-    """Replace only this bot's TP. Never touch user-owned stop-loss or manual TP orders.
+    """Stage and verify the new quantity TP before cancelling the prior bot TP.
 
-    Binance -4130 can forbid overlapping closePosition conditional exits, so replacement
-    is cancel-then-create with immediate old-TP restoration if the new order fails.
+    The new order is scoped to this hedge direction and exact exchange position
+    quantity. Manual stop-loss and manual take-profit orders are never cancelled.
     """
     matches=_matching_open_take_profit(api,trade)
     tracked=str(trade.get("tp_algo_id") or "")
@@ -318,43 +343,33 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
         raise RuntimeError("同方向存在多个机器人止盈单，拒绝自动清理以免误取消")
     old=owned[0] if owned else None
     old_id=old.get("algoId") if old else None
-    old_target=float(old.get("triggerPrice") or 0) if old else None
     new_target=float(new_target)
-    if old and abs(old_target-new_target)<1e-10:
-        trade["tp"]=old_target;trade["tp_algo_id"]=old_id
-        trade["algo_ids"]=[old_id];trade["exit_mode"]="TP_ONLY"
-        return old_id
-    if old:
-        api.call("DELETE","/fapi/v1/algoOrder",{"symbol":trade["symbol"],"algoId":old_id},signed=True)
-        if _tp_present(api,trade,old_id):
-            raise RuntimeError("旧机器人止盈撤销状态未确认；未创建新单")
-    try:
-        new_id=_submit_tp(api,trade,info,hedge,new_target)
-        if not _tp_present(api,trade,new_id):
-            raise RuntimeError("新止盈提交后未能在交易所活动订单中核实")
-    except Exception as exc:
-        if old:
-            try:
-                restored_id=_submit_tp(api,trade,info,hedge,old_target)
-                if not _tp_present(api,trade,restored_id):
-                    raise RuntimeError("旧止盈恢复后未能核实")
-                trade["tp"]=old_target;trade["tp_algo_id"]=restored_id
-                trade["algo_ids"]=[restored_id];trade["exit_mode"]="TP_ONLY"
-                bot.log("futures_tp_refresh_failed_old_tp_restored",
-                        symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
-                        oldAlgoId=old_id,restoredAlgoId=restored_id,
-                        errorClass=type(exc).__name__)
-            except Exception as restore_exc:
-                halt_state={"symbol":trade["symbol"],"positionSide":trade.get("positionSide"),
-                            "oldAlgoId":old_id,"errorClass":type(restore_exc).__name__}
-                bot.log("futures_tp_refresh_and_restore_failed",**halt_state)
-                raise RuntimeError("新止盈失败且旧止盈恢复失败；必须停止新增开仓并人工核查") from restore_exc
-        raise
+    new_id=_submit_tp(api,trade,info,hedge,new_target)
+    if not _wait_tp_present(api,trade,new_id,True):
+        # The old TP is still intact; do not cancel it when the new order is unconfirmed.
+        raise RuntimeError("新止盈未能确认有效；旧止盈保持不动")
+    if old and str(old_id)!=str(new_id):
+        cancel_error=None
+        try:
+            api.call("DELETE","/fapi/v1/algoOrder",{"symbol":trade["symbol"],"algoId":old_id},signed=True)
+        except Exception as exc:
+            cancel_error=exc
+        if not _wait_tp_present(api,trade,old_id,False):
+            # Both are now verified/possibly active. Persist both IDs, keep new protection,
+            # and halt further entries for manual cleanup instead of deleting the confirmed new TP.
+            trade["tp"]=new_target
+            trade["tp_algo_id"]=new_id
+            trade["algo_ids"]=[new_id,old_id]
+            trade["exit_mode"]="TP_ONLY"
+            bot.log("futures_tp_refresh_old_order_cancel_unconfirmed",
+                    symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
+                    oldAlgoId=old_id,newAlgoId=new_id,
+                    cancelErrorClass=type(cancel_error).__name__ if cancel_error else None)
+            raise RuntimeError("新止盈已确认，但旧止盈撤销未确认；已保留新单并停止后续开仓")
     trade["tp"]=new_target;trade["tp_algo_id"]=new_id
     trade["algo_ids"]=[new_id];trade["exit_mode"]="TP_ONLY"
     trade.pop("tp_reused_existing",None);trade.pop("tp_existing_client_algo_id",None)
     return new_id
-
 
 def reconcile(api,state,hedge,exchange_positions=None):
     actual=api.positions() if exchange_positions is None else exchange_positions
