@@ -72,8 +72,7 @@ def directional_add_eligibility(trade, side, price):
     """Apply the owner's adverse-distance gates to the next fresh strategy signal."""
     if trade is None:
         return True, "首笔入场", 0
-    if trade.get("external") or trade.get("exit_mode")!="TP_ONLY":
-        return False, "该方向是手动管理仓位，不由机器人补仓", entry_count(trade)
+    # Manual and bot-originated positions follow the same entry gates.
     rows=_entry_ledger(trade)
     count=len(rows)
     if count>=MAX_ENTRIES_PER_DIRECTION:
@@ -144,7 +143,7 @@ def position_side(side,hedge):
     return ("LONG" if side=="BUY" else "SHORT") if hedge else "BOTH"
 
 def adopt_exchange_positions(exchange_positions,state,hedge):
-    """Register existing owner positions as occupied direction slots; never manage their exits."""
+    """Adopt every existing exchange position into the shared entry/TP rule ledger."""
     adopted=[]
     for p in exchange_positions:
         if p.get("symbol") not in SYMBOLS:
@@ -161,10 +160,15 @@ def adopt_exchange_positions(exchange_positions,state,hedge):
         slot=position_key(p["symbol"],side)
         if slot in state["live_positions"]:
             continue
-        trade={"symbol":p["symbol"],"side":direction,"positionSide":side,
-               "qty":abs(amount),"entry":float(p.get("entryPrice",0) or 0),
-               "at":int(time.time()),"paper":False,"external":True,
-               "exit_mode":"MANUAL","algo_ids":[]}
+        entry=float(p.get("entryPrice",0) or 0)
+        qty=abs(amount)
+        now_ms=int(time.time()*1000)
+        trade={"symbol":p["symbol],"side":direction,"positionSide":side,
+               "qty":qty,"entry":entry,"at":int(time.time()),"opened_at_ms":now_ms,
+               "paper":False,"external":False,"exit_mode":"TP_ONLY","algo_ids":[],
+               "entry_orders":[{"orderId":None,"clientOrderId":None,"qty":qty,"price":entry,
+                                "atMs":now_ms,"legacy":True}],
+               "entry_count":1,"tp_algo_id":None,"tp":None}
         state["live_positions"][slot]=trade
         adopted.append({"symbol":p["symbol"],"positionSide":side,"qty":abs(amount)})
     if adopted:
@@ -309,10 +313,10 @@ def install_tp_only(api,trade,info,hedge):
         raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
     existing=_matching_open_take_profit(api,trade)
     if existing:
-        owned=[x for x in existing if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
-        if len(existing)!=1 or len(owned)!=1:
-            raise RuntimeError("同方向存在非机器人止盈单，或无法唯一识别止盈单")
-        current=owned[0]
+        if len(existing)!=1:
+            raise RuntimeError("同方向存在多个止盈单，拒绝自动接管")
+        # Owner explicitly delegated TP management, including an existing manual TP.
+        current=existing[0]
         aid=current.get("algoId")
         old_target=float(current.get("triggerPrice") or 0)
         if not aid or old_target<=0:
@@ -329,11 +333,10 @@ def install_tp_only(api,trade,info,hedge):
             if _binance_error_code(exc)!=-4130:
                 raise
             fallback=_matching_open_take_profit(api,trade)
-            owned=[x for x in fallback if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
-            if len(fallback)!=1 or len(owned)!=1:
-                raise RuntimeError("Binance拒绝新止盈，且无法唯一识别可复用的机器人旧止盈单") from exc
-            aid=owned[0].get("algoId")
-            old_target=float(owned[0].get("triggerPrice") or 0)
+            if len(fallback)!=1:
+                raise RuntimeError("Binance拒绝新止盈，且无法唯一识别该方向现有止盈单") from exc
+            aid=fallback[0].get("algoId")
+            old_target=float(fallback[0].get("triggerPrice") or 0)
             if not aid or old_target<=0:
                 raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
             trade["tp"]=old_target
@@ -351,13 +354,10 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
     """
     matches=_matching_open_take_profit(api,trade)
     tracked=str(trade.get("tp_algo_id") or "")
-    owned=[x for x in matches if str(x.get("algoId"))==tracked
-           or str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
-    foreign=[x for x in matches if x not in owned]
-    if foreign:
-        raise RuntimeError("检测到非机器人创建的同方向止盈单；为保护手动订单，拒绝替换")
+    # TP management is delegated for every position; stop-loss orders are not selected here.
+    owned=list(matches)
     if len(owned)>1:
-        raise RuntimeError("同方向存在多个机器人止盈单，拒绝自动清理以免误取消")
+        raise RuntimeError("同方向存在多个止盈单，拒绝自动清理以免误取消")
     old=owned[0] if owned else None
     old_id=old.get("algoId") if old else None
     old_target=float(old.get("triggerPrice") or 0) if old else None
@@ -487,7 +487,9 @@ def reconcile(api,state,hedge,exchange_positions=None):
             persist(state)
             bot.log("futures_exchange_position_closed",symbol=sym,positionSide=trade.get("positionSide","BOTH"))
             continue
-        if trade.get("exit_mode")=="TP_ONLY":
+        if trade.get("exit_mode") in ("TP_ONLY","MANUAL"):
+            trade["external"]=False
+            trade["exit_mode"]="TP_ONLY"
             trade["qty"]=abs(float(p.get("positionAmt") or 0))
             trade["entry"]=float(p.get("entryPrice") or trade.get("entry") or 0)
             trade["entry_orders"]=_entry_ledger(trade)
@@ -505,8 +507,7 @@ def reconcile(api,state,hedge,exchange_positions=None):
                     halt(state,"TP-only order missing: "+type(exc).__name__);raise
             continue
         if MANUAL_EXIT_MODE or trade.get("exit_mode")=="MANUAL":
-            # Existing manual positions and their orders remain untouched.
-            continue
+            raise RuntimeError("Position management mode migration failed; refusing to skip owner TP rules")
         raise RuntimeError("Unsupported legacy automated-exit position; manual review required")
         profit_plan=trade.get("profit_plan")
         required_stop=profit_plan.get("activeStopAlgoId") if profit_plan else (trade.get("algo_ids") or [None])[0]
