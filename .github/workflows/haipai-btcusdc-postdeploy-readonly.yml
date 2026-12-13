@@ -92,6 +92,15 @@ jobs:
                       'halt':x.get('halt'),'halt_reason':x.get('halt_reason'),
                       'daily_stop_losses':x.get('daily_stop_losses'),'day':x.get('day'),
                       'positionSlots':list(pos.keys()) if isinstance(pos,dict) else 'INVALID',
+                      'positionRecords':[{
+                          'slot':slot,'side':trade.get('side'),
+                          'qty':trade.get('qty'),'entry':trade.get('entry'),
+                          'exitMode':trade.get('exit_mode'),
+                          'external':trade.get('external',False),
+                          'entryCount':trade.get('entry_count'),
+                          'entryOrderCount':len(trade.get('entry_orders') or []),
+                          'tpAlgoId':trade.get('tp_algo_id')
+                      } for slot,trade in pos.items() if isinstance(trade,dict)],
                       'pending':bool(x.get('pending'))
                   },ensure_ascii=False))
               else:
@@ -114,7 +123,9 @@ jobs:
               'openStandardOrders':len(orders),
               'openAlgoOrders':[{'algoId':a.get('algoId'),'side':a.get('side'),
                   'positionSide':a.get('positionSide'),'type':a.get('orderType') or a.get('type'),
-                  'triggerPrice':a.get('triggerPrice'),'status':a.get('algoStatus')}
+                  'triggerPrice':a.get('triggerPrice'),'quantity':a.get('quantity'),
+                  'closePosition':a.get('closePosition'),'clientAlgoId':a.get('clientAlgoId'),
+                  'status':a.get('algoStatus')}
                   for a in algos]
           },ensure_ascii=False))
           PY3
