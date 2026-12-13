@@ -163,7 +163,7 @@ def adopt_exchange_positions(exchange_positions,state,hedge):
         entry=float(p.get("entryPrice",0) or 0)
         qty=abs(amount)
         now_ms=int(time.time()*1000)
-        trade={"symbol":p["symbol],"side":direction,"positionSide":side,
+        trade={"symbol":p["symbol"],"side":direction,"positionSide":side,
                "qty":qty,"entry":entry,"at":int(time.time()),"opened_at_ms":now_ms,
                "paper":False,"external":False,"exit_mode":"TP_ONLY","algo_ids":[],
                "entry_orders":[{"orderId":None,"clientOrderId":None,"qty":qty,"price":entry,
