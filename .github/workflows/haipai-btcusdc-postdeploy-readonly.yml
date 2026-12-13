@@ -67,6 +67,31 @@ jobs:
                   'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion')
               }
               print('API_STATUS',json.dumps(status,ensure_ascii=False))
+              # Emit halt and recovery diagnostics before any assertion can stop the script.
+              base=Path('/var/lib/zl-futures-bot')
+              state_path=base/'btcusdc-live-state.json'
+              control_path=base/'live-control.json'
+              if state_path.exists():
+                  x=json.loads(state_path.read_text()); pos=x.get('live_positions') or {}
+                  print('PERSISTED_STATE_DIAGNOSTIC',json.dumps({
+                      'halt':x.get('halt'),'halt_reason':x.get('halt_reason'),
+                      'daily_stop_losses':x.get('daily_stop_losses'),'day':x.get('day'),
+                      'positionSlots':list(pos.keys()) if isinstance(pos,dict) else 'INVALID',
+                      'positionRecords':[{'slot':slot,'side':t.get('side'),'qty':t.get('qty'),
+                          'entry':t.get('entry'),'exitMode':t.get('exit_mode'),
+                          'external':t.get('external',False),'entryCount':t.get('entry_count'),
+                          'entryOrderCount':len(t.get('entry_orders') or []),
+                          'tpAlgoId':t.get('tp_algo_id')} for slot,t in pos.items() if isinstance(t,dict)],
+                      'pending':bool(x.get('pending'))
+                  },ensure_ascii=False))
+              if control_path.exists():
+                  x=json.loads(control_path.read_text())
+                  print('LIVE_SWITCH_DIAGNOSTIC',json.dumps({'enabled':x.get('enabled'),'revision':x.get('revision')}))
+              import subprocess
+              logs=subprocess.run(['journalctl','-u','zl-futures-bot-paper.service','-n','100','--no-pager','-o','cat'],
+                  capture_output=True,text=True).stdout
+              needles=('Traceback','futures_live_cycle_error','futures_live_halted','worker_failed','halt','recovery')
+              print('SERVICE_LOG_DIAGNOSTIC', '\\n'.join(line for line in logs.splitlines() if any(k in line for k in needles))[-8000:])
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
