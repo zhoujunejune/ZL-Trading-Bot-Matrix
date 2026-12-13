@@ -445,13 +445,28 @@ def reconcile(api,state,hedge,exchange_positions=None):
             trade["entry_orders"]=_entry_ledger(trade)
             trade["entry_count"]=len(trade["entry_orders"])
             aid=trade.get("tp_algo_id")
-            if not aid or str(aid) not in current_ids:
-                try:
-                    market_info=api.info().get(sym)
-                    if not market_info:raise RuntimeError("Market filters unavailable for TP")
+            matching_tps=_matching_open_take_profit(api,trade)
+            tracked_tp=next((x for x in matching_tps if str(x.get("algoId"))==str(aid)),None)
+            try:
+                market_info=api.info().get(sym)
+                if not market_info:raise RuntimeError("Market filters unavailable for TP")
+                if tracked_tp:
+                    current_qty=float(tracked_tp.get("quantity") or 0)
+                    is_close_all=str(tracked_tp.get("closePosition",False)).lower()=="true"
+                    expected_qty=float(_tp_quantity_text(trade["qty"],market_info))
+                    # Upgrade the pre-release closePosition TP and refresh stale quantity
+                    # after partial/manual reductions, while leaving every STOP untouched.
+                    if is_close_all or abs(current_qty-expected_qty)>1e-10:
+                        target,structure=structural_take_profit(api,trade,trade["entry"])
+                        refresh_tp_only(api,trade,market_info,hedge,target)
+                        trade["target_structure"]=structure
+                        persist(state)
+                elif not aid or str(aid) not in current_ids:
                     install_tp_only(api,trade,market_info,hedge);persist(state)
-                except Exception as exc:
-                    halt(state,"TP-only order missing: "+type(exc).__name__);raise
+                else:
+                    raise RuntimeError("Tracked take-profit is not present in matched TP orders")
+            except Exception as exc:
+                halt(state,"TP-only order missing or migration failed: "+type(exc).__name__);raise
             continue
         if MANUAL_EXIT_MODE or trade.get("exit_mode")=="MANUAL":
             # Existing manual positions and their orders remain untouched.
