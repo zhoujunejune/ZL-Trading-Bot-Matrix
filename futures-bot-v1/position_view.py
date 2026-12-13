@@ -36,8 +36,12 @@ def view(trade,quotes,fee_rate=0.0005):
         sign=1 if side=="BUY" else -1
         gross=(price-entry)*qty*sign
         net=gross-(entry+price)*qty*fee_rate
+    entries=trade.get("entry_orders") or []
+    entry_count=int(trade.get("entry_count") if trade.get("entry_count") is not None
+                    else (len(entries) if entries else (0 if trade.get("external") else 1)))
     return {
         "symbol":symbol,"side":side,"quantity":qty,"marginAsset":margin_asset(symbol),
+        "entryCount":entry_count,"entryLimit":3,
         "entryPrice":entry,"stopPrice":stop,"takeProfitPrice":take_profit,"exitMode":trade.get("exit_mode","AUTOMATIC"),
         "openAt":trade.get("at"),"isPaper":trade.get("paper",False),
         "markPrice":price,"markPriceStale":not live,
