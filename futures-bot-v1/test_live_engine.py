@@ -311,7 +311,8 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
 
 class TakeProfitReplacementTests(unittest.TestCase):
     class FakeAPI:
-        def __init__(self,fail_new_once=False):
+        def __init__(self,fail_new_once=False,post_errors=None):
+            self.post_errors=list(post_errors or [])
             self.algos=[
                 {"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                  "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
@@ -330,6 +331,8 @@ class TakeProfitReplacementTests(unittest.TestCase):
                 self.algos=[x for x in self.algos if str(x.get("algoId"))!=str(params["algoId"])]
                 return {}
             if method=="POST" and path=="/fapi/v1/algoOrder":
+                if self.post_errors:
+                    raise RuntimeError(self.post_errors.pop(0))
                 if self.fail_new_once:
                     self.fail_new_once=False
                     raise RuntimeError("HTTP 503 simulated new TP failure")
@@ -373,6 +376,43 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
         self.assertEqual(api.deleted,[])
         self.assertEqual(trade["tp"],51000.0)
+
+    def test_binance_minus_4130_falls_back_to_cancel_then_verified_quantity_tp(self):
+        api=self.FakeAPI(post_errors=[
+            'HTTP 400: {"code":-4130,"msg":"An open stop or take profit order with closePosition=true already exists."}'])
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":51000.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            new_id=live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        self.assertEqual(new_id,502)
+        self.assertEqual(api.deleted,["500"])
+        self.assertFalse(any(str(x["algoId"])=="500" for x in api.algos))
+        new=next(x for x in api.algos if str(x["algoId"])=="502")
+        self.assertEqual(new["quantity"],"0.02")
+        self.assertFalse(new["closePosition"])
+        self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
+        self.assertEqual(trade["tp"],52000.0)
+
+    def test_minus_4130_replace_failure_restores_old_target_with_updated_quantity(self):
+        api=self.FakeAPI(post_errors=[
+            'HTTP 400: {"code":-4130,"msg":"An open stop or take profit order with closePosition=true already exists."}',
+            "HTTP 503 simulated new quantity TP failure"])
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.025,"tp":51000.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            with self.assertRaisesRegex(RuntimeError,"已恢复旧止盈目标"):
+                live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        restored=[x for x in api.algos if x["orderType"]=="TAKE_PROFIT_MARKET"
+                  and float(x["triggerPrice"])==51000.0]
+        self.assertEqual(len(restored),1)
+        self.assertEqual(restored[0]["quantity"],"0.025")
+        self.assertEqual(trade["tp"],51000.0)
+        self.assertEqual(trade["tp_algo_id"],restored[0]["algoId"])
+        self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
     def test_foreign_manual_tp_is_not_cancelled_or_replaced(self):
         api=self.FakeAPI()
