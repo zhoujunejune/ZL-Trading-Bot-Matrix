@@ -303,10 +303,10 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
         self.assertEqual(count,3)
         self.assertIn("3笔",reason)
 
-    def test_manual_or_external_positions_are_never_added_to(self):
+    def test_manual_positions_follow_the_same_add_distance_rule(self):
         trade={"side":"BUY","entry":100000.0,"qty":1.0,"exit_mode":"MANUAL",
-               "entry_orders":[{"price":100000.0}]}
-        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",1.0)[0])
+               "external":True,"entry_orders":[{"price":100000.0}]}
+        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",93999.0)[0])
 
 
 class TakeProfitReplacementTests(unittest.TestCase):
@@ -414,22 +414,25 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(trade["tp_algo_id"],restored[0]["algoId"])
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
-    def test_foreign_manual_tp_is_not_cancelled_or_replaced(self):
+    def test_owner_delegated_manual_tp_is_replaced_and_manual_sl_is_preserved(self):
         api=self.FakeAPI()
         api.algos=[{"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                     "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
                     "triggerPrice":"51500","algoId":900,"clientAlgoId":"MANUAL_TP",
+                    "algoStatus":"NEW"},
+                   {"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                    "orderType":"STOP_MARKET","closePosition":True,
+                    "triggerPrice":"45000","algoId":901,"clientAlgoId":"OWNER_MANUAL_SL",
                     "algoStatus":"NEW"}]
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
                "qty":0.02,"tp":51500.0,"tp_algo_id":None,"algo_ids":[],"exit_mode":"TP_ONLY"}
         info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
                          {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
-            with self.assertRaisesRegex(RuntimeError,"非机器人创建"):
-                live_engine.refresh_tp_only(api,trade,info,True,52000.0)
-        self.assertEqual(api.deleted,[])
-        self.assertEqual(len(api.algos),1)
-        self.assertEqual(api.algos[0]["clientAlgoId"],"MANUAL_TP")
+            new_id=live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        self.assertEqual(api.deleted,["900"])
+        self.assertTrue(any(str(x["algoId"])==str(new_id) and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
+        self.assertTrue(any(str(x["algoId"])=="901" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
     def test_take_profit_matching_never_matches_stop_loss(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG"}
