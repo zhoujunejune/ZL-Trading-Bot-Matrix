@@ -314,7 +314,7 @@ def install_tp_only(api,trade,info,hedge):
     existing=_matching_open_take_profit(api,trade)
     if existing:
         if len(existing)!=1:
-            raise RuntimeError("同方向存在多个止盈单，拒绝自动接管")
+            raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
         # Owner explicitly delegated TP management, including an existing manual TP.
         current=existing[0]
         aid=current.get("algoId")
@@ -341,7 +341,7 @@ def install_tp_only(api,trade,info,hedge):
                 raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
             trade["tp"]=old_target
             trade["tp_reused_existing"]=True
-            trade["tp_existing_client_algo_id"]=owned[0].get("clientAlgoId")
+            trade["tp_existing_client_algo_id"]=fallback[0].get("clientAlgoId")
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
