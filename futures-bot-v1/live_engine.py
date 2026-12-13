@@ -12,6 +12,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from decimal import Decimal, ROUND_DOWN
 
 import bot
 import live_control
@@ -21,12 +22,12 @@ from position_view import view as position_view
 
 
 SYMBOLS=("BTCUSDC",)
-# Owner-requested entry-only mode: the bot opens positions but never installs or manages exits.
-# New bot entries use one structural TP only; existing manual positions remain untouched.
+# Owner-managed stop-loss mode: the bot never creates, edits or cancels any stop-loss.
+# Bot-owned positions use one direction-level structural take-profit, refreshed after each add.
 MANUAL_EXIT_MODE=True
 TP_ONLY_MODE=True
 from mtf_strategy import (signals as user_strategy_signals, signal as user_strategy, diagnose as strategy_diagnose,
-                          STRATEGY_VERSION)
+                          STRATEGY_VERSION, _closed_klines, _structural_target_15m)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
 MARKET_STREAM=None
 HEDGE_MODE=False
@@ -39,8 +40,74 @@ def blank():
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
-    """One owned slot per symbol and hedge direction."""
+    """One aggregated exchange position ledger per symbol and hedge direction."""
     return str(symbol)+":"+str(position_side or "BOTH")
+
+
+MAX_ENTRIES_PER_DIRECTION=3
+SECOND_ENTRY_DISTANCE_USDC=6000.0
+THIRD_ENTRY_DISTANCE_USDC=8000.0
+
+
+def _entry_ledger(trade):
+    """Return persisted bot entry intents/fills, migrating an existing single entry."""
+    rows=trade.get("entry_orders")
+    if isinstance(rows,list) and rows:
+        return rows
+    entry=float(trade.get("entry") or 0)
+    qty=abs(float(trade.get("qty") or 0))
+    if entry<=0 or qty<=0:
+        return []
+    # A pre-upgrade aggregate position is one historical entry for add-limit purposes.
+    return [{"orderId":None,"clientOrderId":None,"qty":qty,"price":entry,
+             "atMs":int(trade.get("opened_at_ms") or trade.get("at",0)*1000),
+             "legacy":True}]
+
+
+def entry_count(trade):
+    return len(_entry_ledger(trade))
+
+
+def directional_add_eligibility(trade, side, price):
+    """Apply the owner's adverse-distance gates to the next fresh strategy signal."""
+    if trade is None:
+        return True, "首笔入场", 0
+    if trade.get("external") or trade.get("exit_mode")!="TP_ONLY":
+        return False, "该方向是手动管理仓位，不由机器人补仓", entry_count(trade)
+    rows=_entry_ledger(trade)
+    count=len(rows)
+    if count>=MAX_ENTRIES_PER_DIRECTION:
+        return False, "该方向已达到3笔上限", count
+    price=float(price)
+    if price<=0 or not rows:
+        return False, "无法确认该方向的真实开仓记录或当前价格", count
+    if count==1:
+        reference=float(rows[0].get("price") or trade.get("entry") or 0)
+        distance=(reference-price) if side=="BUY" else (price-reference)
+        required=SECOND_ENTRY_DISTANCE_USDC
+    elif count==2:
+        reference=float(trade.get("entry") or 0)  # exchange-reported weighted average of the first two fills
+        distance=(reference-price) if side=="BUY" else (price-reference)
+        required=THIRD_ENTRY_DISTANCE_USDC
+    else:
+        return False, "该方向已达到3笔上限", count
+    if distance>required:
+        return True, f"满足第{count+1}笔补仓距离：{distance:.2f} USDC", count
+    return False, f"等待第{count+1}笔补仓：不利偏离需严格超过{required:.0f} USDC（当前{max(0.0,distance):.2f}）", count
+
+
+def structural_take_profit(api, trade, average_entry):
+    """Recompute V5.7 take-profit from the latest five fully closed 15m candles."""
+    rows=api.candles(trade["symbol"],"15m",100)
+    closed,_=_closed_klines(rows,int(time.time()*1000))
+    structure=_structural_target_15m(closed,trade["side"],float(average_entry),lookback=5)
+    if structure is None:
+        raise RuntimeError("最近5根已收盘15分钟K线没有可用的结构止盈位")
+    fee_slip=float(average_entry)*(2*float(bot.TAKER_FEE)+float(bot.PAPER_SLIPPAGE))
+    target=structure-fee_slip if trade["side"]=="BUY" else structure+fee_slip
+    if target<=0 or (trade["side"]=="BUY" and target<=average_entry) or (trade["side"]=="SELL" and target>=average_entry):
+        raise RuntimeError("重新计算的15分钟结构止盈不在有效盈利方向")
+    return target,structure
 
 def load():
     if not STATE_FILE.exists():
@@ -184,48 +251,142 @@ def _matching_open_take_profit(api,trade):
                 and order.get("side")==expected_side
                 and str(order.get("positionSide","BOTH"))==str(expected_position)
                 and order_type=="TAKE_PROFIT_MARKET"
-                and close_position
+                and (close_position or float(order.get("quantity") or order.get("origQty") or 0)>0)
                 and str(order.get("algoStatus","NEW")).upper() in ("NEW","WORKING")):
             matches.append(order)
     return matches
+
+
+def _tp_quantity_text(quantity,info):
+    filters={x["filterType"]:x for x in info["filters"]}
+    lot=filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE")
+    if not lot:
+        raise RuntimeError("TP quantity filter is unavailable")
+    step=Decimal(str(lot["stepSize"]))
+    qty=(Decimal(str(quantity))/step).to_integral_value(rounding=ROUND_DOWN)*step
+    if qty<=0 or qty<Decimal(str(lot["minQty"])):
+        raise RuntimeError("TP close quantity is below the exchange minimum")
+    return format(qty,"f")
+
+
+def _submit_tp(api,trade,info,hedge,target):
+    if not hedge:
+        raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
+    qty=float(trade.get("qty") or 0)
+    if qty<=0:
+        raise RuntimeError("TP close quantity is invalid")
+    params={"algoType":"CONDITIONAL","symbol":trade["symbol"],
+        "side":"SELL" if trade["side"]=="BUY" else "BUY","type":"TAKE_PROFIT_MARKET",
+        "quantity":_tp_quantity_text(qty,info),
+        "triggerPrice":bot.price_tick(float(target),info),"workingType":"MARK_PRICE",
+        "clientAlgoId":"ZLTP_"+uuid.uuid4().hex[:22]}
+    # Hedge Mode + positionSide confines the close to this direction.
+    # No closePosition or reduceOnly flag: owner-managed closePosition stops remain untouched.
+    params["positionSide"]=trade["positionSide"]
+    result=api.call("POST","/fapi/v1/algoOrder",params,signed=True)
+    aid=result.get("algoId")
+    if not aid:raise RuntimeError("TP-only response has no algoId")
+    return aid
+
+
+def _tp_present(api,trade,algo_id):
+    return any(str(x.get("algoId"))==str(algo_id) for x in _matching_open_take_profit(api,trade))
+
+
+def _wait_tp_present(api,trade,algo_id,expected=True,attempts=5):
+    for attempt in range(max(1,int(attempts))):
+        if _tp_present(api,trade,algo_id)==bool(expected):
+            return True
+        if attempt+1<attempts:time.sleep(0.2)
+    return False
 
 
 def install_tp_only(api,trade,info,hedge):
     target=float(trade["tp"]); entry=float(trade["entry"])
     if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
         raise RuntimeError("TP target invalid relative to fill")
-    params={"algoType":"CONDITIONAL","symbol":trade["symbol"],
-        "side":"SELL" if trade["side"]=="BUY" else "BUY","type":"TAKE_PROFIT_MARKET",
-        "triggerPrice":bot.price_tick(target,info),"closePosition":"true","workingType":"MARK_PRICE",
-        "clientAlgoId":"ZLTP_"+uuid.uuid4().hex[:22]}
-    if hedge:params["positionSide"]=trade["positionSide"]
-    try:
-        result=api.call("POST","/fapi/v1/algoOrder",params,signed=True)
-        aid=result.get("algoId")
-        if not aid:raise RuntimeError("TP-only response has no algoId")
-    except Exception as exc:
-        if _binance_error_code(exc)!=-4130:
-            raise
-        matches=_matching_open_take_profit(api,trade)
-        if len(matches)!=1:
-            raise RuntimeError(
-                "Binance reports an existing TP but no unique matching order was found; manual review required"
-            ) from exc
-        existing=matches[0]
-        aid=existing.get("algoId")
-        existing_target=float(existing.get("triggerPrice") or 0)
-        if not aid or existing_target<=0:
-            raise RuntimeError("Existing take-profit order cannot be safely identified") from exc
-        # Adopt the exact existing exchange TP. Never cancel or replace it.
-        trade["tp"]=existing_target
+    if not hedge:
+        raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
+    existing=_matching_open_take_profit(api,trade)
+    if existing:
+        owned=[x for x in existing if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
+        if len(existing)!=1 or len(owned)!=1:
+            raise RuntimeError("同方向存在非机器人止盈单，或无法唯一识别止盈单")
+        current=owned[0]
+        aid=current.get("algoId")
+        old_target=float(current.get("triggerPrice") or 0)
+        if not aid or old_target<=0:
+            raise RuntimeError("Existing bot take-profit order cannot be safely identified")
+        trade["tp"]=old_target
         trade["tp_reused_existing"]=True
-        trade["tp_existing_client_algo_id"]=existing.get("clientAlgoId")
-        bot.log("futures_tp_only_reused_existing_after_minus_4130",
-                symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
-                algoId=aid,triggerPrice=existing_target)
+        trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
+    else:
+        try:
+            aid=_submit_tp(api,trade,info,hedge,target)
+            if not _wait_tp_present(api,trade,aid,True):
+                raise RuntimeError("新数量型止盈提交后未能在交易所活动订单中核实")
+        except Exception as exc:
+            if _binance_error_code(exc)!=-4130:
+                raise
+            fallback=_matching_open_take_profit(api,trade)
+            owned=[x for x in fallback if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
+            if len(fallback)!=1 or len(owned)!=1:
+                raise RuntimeError("Binance拒绝新止盈，且无法唯一识别可复用的机器人旧止盈单") from exc
+            aid=owned[0].get("algoId")
+            old_target=float(owned[0].get("triggerPrice") or 0)
+            if not aid or old_target<=0:
+                raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
+            trade["tp"]=old_target
+            trade["tp_reused_existing"]=True
+            trade["tp_existing_client_algo_id"]=owned[0].get("clientAlgoId")
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
+
+def refresh_tp_only(api,trade,info,hedge,new_target):
+    """Stage and verify the new quantity TP before cancelling the prior bot TP.
+
+    The new order is scoped to this hedge direction and exact exchange position
+    quantity. Manual stop-loss and manual take-profit orders are never cancelled.
+    """
+    matches=_matching_open_take_profit(api,trade)
+    tracked=str(trade.get("tp_algo_id") or "")
+    owned=[x for x in matches if str(x.get("algoId"))==tracked
+           or str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
+    foreign=[x for x in matches if x not in owned]
+    if foreign:
+        raise RuntimeError("检测到非机器人创建的同方向止盈单；为保护手动订单，拒绝替换")
+    if len(owned)>1:
+        raise RuntimeError("同方向存在多个机器人止盈单，拒绝自动清理以免误取消")
+    old=owned[0] if owned else None
+    old_id=old.get("algoId") if old else None
+    new_target=float(new_target)
+    new_id=_submit_tp(api,trade,info,hedge,new_target)
+    if not _wait_tp_present(api,trade,new_id,True):
+        # The old TP is still intact; do not cancel it when the new order is unconfirmed.
+        raise RuntimeError("新止盈未能确认有效；旧止盈保持不动")
+    if old and str(old_id)!=str(new_id):
+        cancel_error=None
+        try:
+            api.call("DELETE","/fapi/v1/algoOrder",{"symbol":trade["symbol"],"algoId":old_id},signed=True)
+        except Exception as exc:
+            cancel_error=exc
+        if not _wait_tp_present(api,trade,old_id,False):
+            # Both are now verified/possibly active. Persist both IDs, keep new protection,
+            # and halt further entries for manual cleanup instead of deleting the confirmed new TP.
+            trade["tp"]=new_target
+            trade["tp_algo_id"]=new_id
+            trade["algo_ids"]=[new_id,old_id]
+            trade["exit_mode"]="TP_ONLY"
+            bot.log("futures_tp_refresh_old_order_cancel_unconfirmed",
+                    symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
+                    oldAlgoId=old_id,newAlgoId=new_id,
+                    cancelErrorClass=type(cancel_error).__name__ if cancel_error else None)
+            raise RuntimeError("新止盈已确认，但旧止盈撤销未确认；已保留新单并停止后续开仓")
+    trade["tp"]=new_target;trade["tp_algo_id"]=new_id
+    trade["algo_ids"]=[new_id];trade["exit_mode"]="TP_ONLY"
+    trade.pop("tp_reused_existing",None);trade.pop("tp_existing_client_algo_id",None)
+    return new_id
 
 def reconcile(api,state,hedge,exchange_positions=None):
     actual=api.positions() if exchange_positions is None else exchange_positions
@@ -279,6 +440,10 @@ def reconcile(api,state,hedge,exchange_positions=None):
             bot.log("futures_exchange_position_closed",symbol=sym,positionSide=trade.get("positionSide","BOTH"))
             continue
         if trade.get("exit_mode")=="TP_ONLY":
+            trade["qty"]=abs(float(p.get("positionAmt") or 0))
+            trade["entry"]=float(p.get("entryPrice") or trade.get("entry") or 0)
+            trade["entry_orders"]=_entry_ledger(trade)
+            trade["entry_count"]=len(trade["entry_orders"])
             aid=trade.get("tp_algo_id")
             if not aid or str(aid) not in current_ids:
                 try:
@@ -462,7 +627,12 @@ def enter(api,state,s,qty,info,hedge,leverage):
     sym=s["symbol"]
     pos_side=position_side(s["side"],hedge)
     slot=position_key(sym,pos_side)
-    if slot in state["live_positions"]:return False
+    prior=state["live_positions"].get(slot)
+    allowed,gate_reason,count=directional_add_eligibility(prior,s["side"],float(s.get("execution_price") or s.get("price") or 0))
+    if not allowed:
+        bot.log("futures_directional_add_blocked",symbol=sym,positionSide=pos_side,
+                entryCount=count,reason=gate_reason)
+        return False
     if api.positions():
         # Since account is currently flat before first order, only allow previously
         # tracked positions. Manual or foreign positions never become bot-owned.
@@ -481,8 +651,9 @@ def enter(api,state,s,qty,info,hedge,leverage):
     params={"symbol":sym,"side":s["side"],"type":"MARKET","quantity":str(qty),
             "newClientOrderId":cid,"newOrderRespType":"RESULT"}
     if hedge:params["positionSide"]=pos_side
+    order_result=None
     try:
-        api.call("POST","/fapi/v1/order",params,signed=True)
+        order_result=api.call("POST","/fapi/v1/order",params,signed=True)
     except Exception as submit_exc:
         bot.log("futures_live_entry_submit_error",symbol=sym,clientOrderId=cid,
                 errorClass=type(submit_exc).__name__,error=str(submit_exc)[:240])
@@ -502,9 +673,10 @@ def enter(api,state,s,qty,info,hedge,leverage):
                     reconciliation=resolution["reason"])
             return False
         if resolution["decision"]=="filled":
+            order_result=resolution.get("order") or {}
             bot.log("futures_live_entry_confirmed_after_submit_error",symbol=sym,clientOrderId=cid,
-                    orderStatus=(resolution.get("order") or {}).get("status"),
-                    executedQty=(resolution.get("order") or {}).get("executedQty"))
+                    orderStatus=(order_result or {}).get("status"),
+                    executedQty=(order_result or {}).get("executedQty"))
         else:
             halt(state,"Uncertain market entry; reconciliation remains inconclusive")
             bot.log("futures_live_entry_reconciliation_inconclusive",symbol=sym,clientOrderId=cid,
@@ -518,25 +690,74 @@ def enter(api,state,s,qty,info,hedge,leverage):
         raise RuntimeError("Entry status uncertain; manual reconciliation required")
     entry=float(p["entryPrice"])
     if TP_ONLY_MODE:
-        ref_tp=float(s.get("tp") or 0); ref_price=float(s.get("price") or 0)
-        dist=(ref_tp-ref_price) if s["side"]=="BUY" else (ref_price-ref_tp)
-        if dist<=0 or ref_price<=0:
-            halt(state,"TP-only structural target invalid after fill");raise RuntimeError("TP target missing")
-        target=entry+dist if s["side"]=="BUY" else entry-dist
-        # Signal TP already includes the round-trip fee/slippage buffer.
-        # Preserve its distance from the signal price when rebasing to actual fill.
-        trade={"symbol":sym,"side":s["side"],"positionSide":pos_side,
-            "qty":abs(float(p["positionAmt"])),"entry":entry,"stop":None,"tp":target,
-            "target_structure":s.get("targetStructure"),"at":int(time.time()),
-            "opened_at_ms":int(time.time()*1000),"paper":False,"algo_ids":[],
-            "tp_algo_id":None,"profit_plan":None,"exit_mode":"TP_ONLY"}
-        state["live_positions"][slot]=trade;state["pending"]=None;persist(state)
-        try:aid=install_tp_only(api,trade,info,hedge);persist(state)
+        actual_qty=abs(float(p["positionAmt"]))
+        record_qty=float((order_result or {}).get("executedQty") or qty)
+        record_price=float((order_result or {}).get("avgPrice") or entry)
+        order_id=(order_result or {}).get("orderId")
+        # Prefer the exchange's order-specific fills when available.
+        if order_id:
+            try:
+                fills=api.call("GET","/fapi/v1/userTrades",
+                    {"symbol":sym,"orderId":order_id,"limit":1000},signed=True)
+                fills=[x for x in fills if x.get("symbol",sym)==sym
+                       and str(x.get("positionSide",pos_side))==str(pos_side)
+                       and str(x.get("side",s["side"]))==str(s["side"])]
+                fill_qty=sum(float(x.get("qty") or 0) for x in fills)
+                fill_quote=sum(float(x.get("qty") or 0)*float(x.get("price") or 0) for x in fills)
+                if fill_qty>0 and fill_quote>0:
+                    record_qty=fill_qty;record_price=fill_quote/fill_qty
+            except Exception as fill_exc:
+                bot.log("futures_entry_fill_detail_unavailable_using_order_result",
+                        symbol=sym,orderId=order_id,errorClass=type(fill_exc).__name__)
+        entry_record={"orderId":order_id,"clientOrderId":cid,
+            "qty":record_qty,"price":record_price,"atMs":int(time.time()*1000)}
+        if prior:
+            trade=prior
+            entries=_entry_ledger(trade)
+            if any(order_id and str(x.get("orderId"))==str(order_id) for x in entries):
+                raise RuntimeError("Entry order already exists in durable position ledger")
+            entries.append(entry_record)
+            trade["entry_orders"]=entries
+            trade["entry_count"]=len(entries)
+            trade["qty"]=actual_qty
+            trade["entry"]=entry
+            trade["external"]=False
+            trade["paper"]=False
+            trade["exit_mode"]="TP_ONLY"
+            trade.setdefault("opened_at_ms",int(time.time()*1000))
+            trade.setdefault("at",int(time.time()))
+            trade.setdefault("algo_ids",[])
+            trade["target_structure"]=s.get("targetStructure")
+            state["live_positions"][slot]=trade
+        else:
+            trade={"symbol":sym,"side":s["side"],"positionSide":pos_side,
+                "qty":actual_qty,"entry":entry,"stop":None,"tp":None,
+                "target_structure":s.get("targetStructure"),"at":int(time.time()),
+                "opened_at_ms":int(time.time()*1000),"paper":False,"external":False,
+                "entry_orders":[entry_record],"entry_count":1,"algo_ids":[],
+                "tp_algo_id":None,"profit_plan":None,"exit_mode":"TP_ONLY"}
+            state["live_positions"][slot]=trade
+        state["pending"]=None
+        persist(state)
+        try:
+            target,structure=structural_take_profit(api,trade,entry)
+            if prior:
+                aid=refresh_tp_only(api,trade,info,hedge,target)
+            else:
+                trade["tp"]=target
+                aid=install_tp_only(api,trade,info,hedge)
+            trade["tp"]=target if not trade.get("tp_reused_existing") else trade["tp"]
+            trade["target_structure"]=structure
+            trade["entry_count"]=entry_count(trade)
+            persist(state)
         except Exception as exc:
-            halt(state,"TP-only placement failed; position preserved without stop: "+type(exc).__name__)
-            bot.log("futures_tp_only_install_failed",symbol=sym,side=s["side"],errorClass=type(exc).__name__);raise
+            halt(state,"TP-only refresh failed; stop-loss orders were not touched: "+type(exc).__name__)
+            bot.log("futures_tp_only_refresh_failed",symbol=sym,side=s["side"],
+                    entryCount=entry_count(trade),errorClass=type(exc).__name__,error=str(exc)[:220])
+            raise
         bot.log("futures_live_entry_tp_only",symbol=sym,side=s["side"],qty=trade["qty"],
-            entry=entry,tp=target,tpAlgoId=aid,stopOrderCreated=False)
+            entry=trade["entry"],entryCount=entry_count(trade),tp=trade["tp"],
+            tpAlgoId=aid,stopOrderCreated=False,stopOrdersTouched=False)
         return True
     if MANUAL_EXIT_MODE:
         trade={"symbol":sym,"side":s["side"],"positionSide":pos_side,
@@ -648,8 +869,21 @@ def tick(api,state,hedge):
             slot=position_key(sym,ps)
             candidate_sides.append(ps)
             key=str(sym)+"-"+ps+"-"+str(candidate["candle_close"])
-            if slot not in state["live_positions"] and state["last_signals"].get(slot)!=key:
+            if state["last_signals"].get(slot)==key:
+                continue
+            gate_price=float(api.mark(sym))
+            existing=state["live_positions"].get(slot)
+            allowed,gate_reason,prior_count=directional_add_eligibility(existing,candidate["side"],gate_price)
+            state["last_signals"][slot]=key
+            if allowed:
+                candidate["execution_price"]=gate_price
+                candidate["add_entry_count"]=prior_count+1
                 candidates.append((candidate,key,market,slot))
+            else:
+                state["last_scan"]["addEntryGate"]={"allowed":False,"entryCount":prior_count,
+                    "reason":gate_reason,"executionPrice":gate_price}
+                bot.log("futures_directional_add_gate_wait",symbol=sym,positionSide=ps,
+                        entryCount=prior_count,price=gate_price,reason=gate_reason)
         first=side_candidates[0]
         state["last_scan"]={**state["last_scan"],"status":"SIGNAL",
             "side":first["side"],"candidateSides":candidate_sides,
@@ -666,11 +900,13 @@ def tick(api,state,hedge):
     for s,key,market,slot in candidates:
         if not live_control.read()["enabled"]:break
         sym=s["symbol"]
-        state["last_scan"]={"status":"CANDIDATE","reason":"纯开仓信号已形成，正在核验交易所数量规则",
+        state["last_scan"]={"status":"CANDIDATE","reason":"策略信号和方向补仓距离均满足，正在核验交易所数量规则",
                             "side":s["side"],"signalPrice":s["price"],
-                            "setup":s.get("setup"),"exitMode":"TP_ONLY_FOR_NEW_ENTRIES_NO_SL","updatedAt":int(time.time())}
+                            "entryCount":s.get("add_entry_count",1),
+                            "executionPrice":s.get("execution_price"),
+                            "setup":s.get("setup"),"exitMode":"TP_ONLY_NO_SL","updatedAt":int(time.time())}
         persist(state)
-        price=api.mark(sym)
+        price=float(s.get("execution_price") or api.mark(sym))
         state["last_scan"]["lastPrice"]=price
         # Entry-only execution: use the current mark price; do not apply
         # stop/target/reward-risk or chase-price filters.
@@ -689,12 +925,13 @@ def tick(api,state,hedge):
         state["last_scan"].update({"status":"ORDERING","reason":"信号与风控检查通过，正在提交订单"})
         persist(state)
         entered=enter(api,state,s,q,market,hedge,controls["leverage"])
-        state["last_signals"][slot]=key
         if not entered:
             state["last_scan"].update({"status":"BLOCKED","reason":"交易所已确认本次订单未被接受；本根1分钟信号不重复提交"})
             persist(state)
             continue
-        state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；独立止盈委托已提交，不设置止损"})
+        state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；该方向止盈已按最新15分钟结构更新，机器人不管理止损",
+            "entryCount":entry_count(state["live_positions"].get(slot,{})),
+            "takeProfit":state["live_positions"].get(slot,{}).get("tp")})
         persist(state)
         available,_=wallet_assets(api)
 
@@ -781,7 +1018,10 @@ def snapshot(worker,quotes):
       "exitMode":"TP_ONLY_FOR_NEW_ENTRIES_NO_SL",
       "newEntryExitMode":"TP_ONLY_NO_SL",
       "existingPositionExitMode":"MANUAL_UNCHANGED",
-      "perSymbolPositionLimit":2,"perDirectionPositionLimit":1,
+      "perSymbolPositionLimit":6,"perDirectionPositionLimit":3,
+      "maxEntriesPerDirection":MAX_ENTRIES_PER_DIRECTION,
+      "secondEntryDistanceUSDC":SECOND_ENTRY_DISTANCE_USDC,
+      "thirdEntryDistanceUSDC":THIRD_ENTRY_DISTANCE_USDC,
       "requiredPositionMode":"HEDGE","positionMode":"HEDGE" if HEDGE_MODE else "ONE_WAY",
       "marginMode":"CROSSED","postCloseCooldownSeconds":0,
       "note":"Real trading: exchange fills and protection are authoritative; displayed PnL is estimated."}

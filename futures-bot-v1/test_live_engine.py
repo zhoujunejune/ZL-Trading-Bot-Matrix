@@ -141,15 +141,25 @@ class LiveExecutionSafetyTests(unittest.TestCase):
         class Fake:
             def __init__(self):self.orders=[];self.placed=False
             def positions(self):return [p] if self.placed else []
+            def candles(self,symbol,interval,limit=100):
+                return [[0,100,103,99,101,1,0,0,0,0,0,0] for _ in range(5)]
+            def algo_open(self,symbol):return list(getattr(self,"algos",[]))
             def call(self,method,path,params=None,signed=False):
                 if method=="POST" and path=="/fapi/v1/order":
                     self.placed=True;self.orders.append(("entry",params));return {"orderId":100,"status":"FILLED"}
                 if method=="POST" and path=="/fapi/v1/algoOrder":
-                    self.orders.append(("algo",params));return {"algoId":501}
+                    self.orders.append(("algo",params))
+                    self.algos=[{"symbol":params["symbol"],"side":params["side"],
+                        "positionSide":params["positionSide"],"orderType":params["type"],
+                        "quantity":params["quantity"],"triggerPrice":params["triggerPrice"],
+                        "algoId":501,"clientAlgoId":params["clientAlgoId"],"algoStatus":"NEW"}]
+                    return {"algoId":501}
                 return {}
         fake=Fake()
         with patch.object(live_engine,"persist",return_value=None), patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
-            live_engine.enter(fake,state,s,1.0,{"filters":[]},True,30)
+            live_engine.enter(fake,state,s,1.0,{"filters":[
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"}]},True,30)
         trade=state["live_positions"]["BTCUSDC:LONG"]
         self.assertIsNone(state["pending"])
         self.assertEqual(trade["exit_mode"],"TP_ONLY")
@@ -160,7 +170,9 @@ class LiveExecutionSafetyTests(unittest.TestCase):
         tp=fake.orders[1][1]
         self.assertEqual(tp["type"],"TAKE_PROFIT_MARKET")
         self.assertEqual(tp["positionSide"],"LONG")
-        self.assertEqual(tp["closePosition"],"true")
+        self.assertEqual(float(tp["quantity"]),1.0)
+        self.assertNotIn("closePosition",tp)
+        self.assertNotIn("reduceOnly",tp)
         self.assertFalse(any("STOP" in str(x[1].get("type","")) for x in fake.orders if x[0]=="algo"))
     def test_reject_foreign_positions_before_market_order(self):
         state=live_engine.blank()
@@ -214,17 +226,27 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
                 self.rows=[existing];self.margin_modes=[];self.order_params=None
             def positions(self):return list(self.rows)
             def info(self):return {"BTCUSDC":{"filters":[]}}
+            def candles(self,symbol,interval,limit=100):
+                return [[0,99,101,98,99,1,0,0,0,0,0,0] for _ in range(5)]
+            def algo_open(self,symbol):return list(getattr(self,"algos",[]))
             def call(self,method,path,params=None,signed=False):
                 if path=="/fapi/v1/marginType":
                     self.margin_modes.append(params["marginType"]);return {}
                 if method=="POST" and path=="/fapi/v1/order":
                     self.order_params=params;self.rows.append(short);return {"status":"FILLED"}
                 if method=="POST" and path=="/fapi/v1/algoOrder":
-                    self.tp_params=params;return {"algoId":778}
+                    self.tp_params=params
+                    self.algos=[{"symbol":params["symbol"],"side":params["side"],
+                        "positionSide":params["positionSide"],"orderType":params["type"],
+                        "quantity":params["quantity"],"triggerPrice":params["triggerPrice"],
+                        "algoId":778,"clientAlgoId":params["clientAlgoId"],"algoStatus":"NEW"}]
+                    return {"algoId":778}
                 return {}
         api=Fake()
         with patch.object(live_engine,"persist",return_value=None), patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
-            entered=live_engine.enter(api,state,{"symbol":"BTCUSDC","side":"SELL","price":99,"tp":98.5,"targetStructure":98.4},0.01,{},True,30)
+            entered=live_engine.enter(api,state,{"symbol":"BTCUSDC","side":"SELL","price":99,"tp":98.5,"targetStructure":98.4},0.01,
+                {"filters":[{"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+                            {"filterType":"PRICE_FILTER","tickSize":"0.1"}]},True,30)
         self.assertTrue(entered)
         self.assertIn("BTCUSDC:LONG",state["live_positions"])
         self.assertIn("BTCUSDC:SHORT",state["live_positions"])
@@ -233,6 +255,8 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
         self.assertEqual(state["live_positions"]["BTCUSDC:SHORT"]["exit_mode"],"TP_ONLY")
         self.assertEqual(api.tp_params["type"],"TAKE_PROFIT_MARKET")
         self.assertEqual(api.tp_params["positionSide"],"SHORT")
+        self.assertIn("quantity",api.tp_params)
+        self.assertNotIn("closePosition",api.tp_params)
 
     def test_same_direction_second_entry_is_rejected(self):
         state=live_engine.blank()
@@ -244,6 +268,134 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
         api.call.assert_not_called()
 
 if __name__=="__main__":unittest.main()
+
+
+class DirectionalThreeEntryGateTests(unittest.TestCase):
+    def test_long_second_entry_requires_strictly_more_than_6000(self):
+        trade={"side":"BUY","entry":100000.0,"qty":1.0,"exit_mode":"TP_ONLY",
+               "entry_orders":[{"price":100000.0,"qty":1.0}]}
+        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",94000.0)[0])
+        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",93999.99)[0])
+
+    def test_short_second_entry_requires_strictly_more_than_6000(self):
+        trade={"side":"SELL","entry":100000.0,"qty":1.0,"exit_mode":"TP_ONLY",
+               "entry_orders":[{"price":100000.0,"qty":1.0}]}
+        self.assertFalse(live_engine.directional_add_eligibility(trade,"SELL",106000.0)[0])
+        self.assertTrue(live_engine.directional_add_eligibility(trade,"SELL",106000.01)[0])
+
+    def test_third_entry_uses_exchange_weighted_average_and_strict_8000(self):
+        trade={"side":"BUY","entry":90000.0,"qty":2.0,"exit_mode":"TP_ONLY",
+               "entry_orders":[{"price":100000.0,"qty":1.0},{"price":80000.0,"qty":1.0}]}
+        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",82000.0)[0])
+        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",81999.99)[0])
+
+    def test_third_short_entry_uses_exchange_weighted_average_and_strict_8000(self):
+        trade={"side":"SELL","entry":90000.0,"qty":2.0,"exit_mode":"TP_ONLY",
+               "entry_orders":[{"price":80000.0,"qty":1.0},{"price":100000.0,"qty":1.0}]}
+        self.assertFalse(live_engine.directional_add_eligibility(trade,"SELL",98000.0)[0])
+        self.assertTrue(live_engine.directional_add_eligibility(trade,"SELL",98000.01)[0])
+
+    def test_three_entries_is_a_hard_directional_limit(self):
+        trade={"side":"BUY","entry":90000.0,"qty":3.0,"exit_mode":"TP_ONLY",
+               "entry_orders":[{"price":100000.0},{"price":90000.0},{"price":80000.0}]}
+        allowed,reason,count=live_engine.directional_add_eligibility(trade,"BUY",1.0)
+        self.assertFalse(allowed)
+        self.assertEqual(count,3)
+        self.assertIn("3笔",reason)
+
+    def test_manual_or_external_positions_are_never_added_to(self):
+        trade={"side":"BUY","entry":100000.0,"qty":1.0,"exit_mode":"MANUAL",
+               "entry_orders":[{"price":100000.0}]}
+        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",1.0)[0])
+
+
+class TakeProfitReplacementTests(unittest.TestCase):
+    class FakeAPI:
+        def __init__(self,fail_new_once=False):
+            self.algos=[
+                {"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                 "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
+                 "triggerPrice":"51000","algoId":500,"clientAlgoId":"ZLTP_old","algoStatus":"NEW"},
+                {"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                 "orderType":"STOP_MARKET","closePosition":True,
+                 "triggerPrice":"45000","algoId":501,"clientAlgoId":"OWNER_MANUAL_SL","algoStatus":"NEW"}]
+            self.next_id=502
+            self.deleted=[]
+            self.fail_new_once=fail_new_once
+        def algo_open(self,symbol):
+            return [dict(x) for x in self.algos if x.get("symbol")==symbol]
+        def call(self,method,path,params=None,signed=False):
+            if method=="DELETE" and path=="/fapi/v1/algoOrder":
+                self.deleted.append(str(params["algoId"]))
+                self.algos=[x for x in self.algos if str(x.get("algoId"))!=str(params["algoId"])]
+                return {}
+            if method=="POST" and path=="/fapi/v1/algoOrder":
+                if self.fail_new_once:
+                    self.fail_new_once=False
+                    raise RuntimeError("HTTP 503 simulated new TP failure")
+                row={"symbol":params["symbol"],"side":params["side"],
+                     "positionSide":params["positionSide"],"orderType":params["type"],
+                     "closePosition":params.get("closePosition",False),
+                     "quantity":params.get("quantity"),
+                     "triggerPrice":params["triggerPrice"],"algoId":self.next_id,
+                     "clientAlgoId":params["clientAlgoId"],"algoStatus":"NEW"}
+                self.next_id+=1
+                self.algos.append(row)
+                return {"algoId":row["algoId"]}
+            raise AssertionError("Unexpected exchange request: "+method+" "+path)
+
+    def test_refresh_replaces_only_owned_tp_and_preserves_manual_stop(self):
+        api=self.FakeAPI()
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":51000.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            new_id=live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        self.assertEqual(new_id,502)
+        self.assertEqual(api.deleted,["500"])
+        self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
+        self.assertFalse(any(str(x["algoId"])=="500" for x in api.algos))
+        self.assertTrue(any(str(x["algoId"])=="502" and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
+        self.assertEqual(trade["tp"],52000.0)
+
+    def test_failed_new_tp_keeps_previous_tp_and_stop_untouched(self):
+        api=self.FakeAPI(fail_new_once=True)
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":51000.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            with self.assertRaisesRegex(RuntimeError,"simulated new TP failure"):
+                live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        self.assertTrue(any(str(x["algoId"])=="500" and x["orderType"]=="TAKE_PROFIT_MARKET"
+                            for x in api.algos))
+        self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
+        self.assertEqual(api.deleted,[])
+        self.assertEqual(trade["tp"],51000.0)
+
+    def test_foreign_manual_tp_is_not_cancelled_or_replaced(self):
+        api=self.FakeAPI()
+        api.algos=[{"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                    "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
+                    "triggerPrice":"51500","algoId":900,"clientAlgoId":"MANUAL_TP",
+                    "algoStatus":"NEW"}]
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":51500.0,"tp_algo_id":None,"algo_ids":[],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            with self.assertRaisesRegex(RuntimeError,"非机器人创建"):
+                live_engine.refresh_tp_only(api,trade,info,True,52000.0)
+        self.assertEqual(api.deleted,[])
+        self.assertEqual(len(api.algos),1)
+        self.assertEqual(api.algos[0]["clientAlgoId"],"MANUAL_TP")
+
+    def test_take_profit_matching_never_matches_stop_loss(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG"}
+        fake=self.FakeAPI()
+        matches=live_engine._matching_open_take_profit(fake,trade)
+        self.assertEqual([x["algoId"] for x in matches],[500])
 
 
 class HedgeRecoveryTests(unittest.TestCase):
@@ -417,13 +569,14 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                 return {}
             def algo_open(self,symbol): return [existing]
         api=Fake()
-        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         aid=live_engine.install_tp_only(api,trade,info,True)
         self.assertEqual(aid,789)
         self.assertEqual(trade["tp"],50200.0)
         self.assertTrue(trade["tp_reused_existing"])
         self.assertEqual(trade["algo_ids"],[789])
-        self.assertEqual(api.posts,1)
+        self.assertEqual(api.posts,0)
         self.assertEqual(api.cancels,0)
 
     def test_minus_4130_does_not_adopt_wrong_hedge_side_or_ambiguous_orders(self):
@@ -436,8 +589,9 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
             def call(self,method,path,params=None,signed=False):
                 raise RuntimeError('HTTP 400: {"code":-4130}')
             def algo_open(self,symbol): return [wrong]
-        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
-        with self.assertRaisesRegex(RuntimeError,"no unique matching order"):
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with self.assertRaisesRegex(RuntimeError,"无法唯一识别"):
             live_engine.install_tp_only(Fake(),trade,info,True)
 
     def test_multiple_matching_take_profits_are_not_adopted(self):
@@ -451,6 +605,6 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                 raise RuntimeError('HTTP 400: {"code":-4130}')
             def algo_open(self,symbol): return [matching,dict(matching,algoId=790)]
         info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
-        with self.assertRaisesRegex(RuntimeError,"no unique matching order"):
+        with self.assertRaisesRegex(RuntimeError,"无法唯一识别"):
             live_engine.install_tp_only(Fake(),trade,info,True)
 
