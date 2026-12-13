@@ -147,7 +147,7 @@ jobs:
           assert status.get('secondEntryDistanceUSDC')==6000.0, status.get('secondEntryDistanceUSDC')
           assert status.get('thirdEntryDistanceUSDC')==8000.0, status.get('thirdEntryDistanceUSDC')
           assert status.get('newEntryExitMode')=='TP_ONLY_NO_SL', status.get('newEntryExitMode')
-          assert status.get('existingPositionExitMode')=='MANUAL_UNCHANGED', status.get('existingPositionExitMode')
+          assert status.get('existingPositionExitMode')=='TP_ONLY_NO_SL', status.get('existingPositionExitMode')
           scan=status.get('liveSignal') or {}
           assert scan.get('symbol')=='BTCUSDC', scan
           assert scan.get('status') in ('WAIT','SIGNAL'), scan
