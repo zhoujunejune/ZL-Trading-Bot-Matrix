@@ -170,7 +170,7 @@ class LiveExecutionSafetyTests(unittest.TestCase):
         tp=fake.orders[1][1]
         self.assertEqual(tp["type"],"TAKE_PROFIT_MARKET")
         self.assertEqual(tp["positionSide"],"LONG")
-        self.assertEqual(tp["quantity"],"1")
+        self.assertEqual(float(tp["quantity"]),1.0)
         self.assertNotIn("closePosition",tp)
         self.assertNotIn("reduceOnly",tp)
         self.assertFalse(any("STOP" in str(x[1].get("type","")) for x in fake.orders if x[0]=="algo"))
@@ -589,7 +589,8 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
             def call(self,method,path,params=None,signed=False):
                 raise RuntimeError('HTTP 400: {"code":-4130}')
             def algo_open(self,symbol): return [wrong]
-        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with self.assertRaisesRegex(RuntimeError,"无法唯一识别"):
             live_engine.install_tp_only(Fake(),trade,info,True)
 
