@@ -1015,7 +1015,7 @@ def snapshot(worker,quotes):
       "leverageConfigured":30,"riskPerTradePercent":None if MANUAL_EXIT_MODE else 25.0,
       "dailyStopLosses":int(state.get("daily_stop_losses",0)),
       "dailyStopLossLimit":None if MANUAL_EXIT_MODE else 10,
-      "exitMode":"TP_ONLY_FOR_NEW_ENTRIES_NO_SL",
+      "exitMode":"TP_ONLY_NO_SL",
       "newEntryExitMode":"TP_ONLY_NO_SL",
       "existingPositionExitMode":"MANUAL_UNCHANGED",
       "perSymbolPositionLimit":6,"perDirectionPositionLimit":3,
