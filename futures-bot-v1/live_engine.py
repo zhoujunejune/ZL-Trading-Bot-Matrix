@@ -12,7 +12,7 @@ import tempfile
 import time
 import traceback
 import uuid
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, ROUND_CEILING, ROUND_FLOOR
 
 import bot
 import live_control
@@ -95,17 +95,36 @@ def directional_add_eligibility(trade, side, price):
     return False, f"等待第{count+1}笔补仓：不利偏离需严格超过{required:.0f} USDC（当前{max(0.0,distance):.2f}）", count
 
 
-def structural_take_profit(api, trade, average_entry):
-    """Recompute V5.7 take-profit from the latest five fully closed 15m candles."""
+MIN_NET_PROFIT_USDC=0.5
+
+
+def structural_take_profit(api, trade, average_entry, info):
+    """Use the 5-candle 15m structure, but never set a TP below the 0.5 USDC estimated net floor."""
     rows=api.candles(trade["symbol"],"15m",100)
     closed,_=_closed_klines(rows,int(time.time()*1000))
-    structure=_structural_target_15m(closed,trade["side"],float(average_entry),lookback=5)
+    entry=float(average_entry)
+    structure=_structural_target_15m(closed,trade["side"],entry,lookback=5)
     if structure is None:
         raise RuntimeError("最近5根已收盘15分钟K线没有可用的结构止盈位")
-    fee_slip=float(average_entry)*(2*float(bot.TAKER_FEE)+float(bot.PAPER_SLIPPAGE))
-    target=structure-fee_slip if trade["side"]=="BUY" else structure+fee_slip
-    if target<=0 or (trade["side"]=="BUY" and target<=average_entry) or (trade["side"]=="SELL" and target>=average_entry):
+
+    # Keep the existing structure-first behavior and cost offset. The profit floor
+    # can move the target farther only when the structure target is too close.
+    fee_slip=entry*(2*float(bot.TAKER_FEE)+2*float(bot.PAPER_SLIPPAGE))
+    structural_target=structure-fee_slip if trade["side"]=="BUY" else structure+fee_slip
+    floor_target=minimum_net_profit_target(
+        trade["side"],entry,float(trade.get("qty") or 0),info,MIN_NET_PROFIT_USDC)
+    target=max(structural_target,floor_target) if trade["side"]=="BUY" else min(structural_target,floor_target)
+    target=_tp_price_tick(target,trade["side"],info)
+    estimated_net=estimate_tp_net_profit(
+        trade["side"],entry,float(trade.get("qty") or 0),target,info)
+    if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
         raise RuntimeError("重新计算的15分钟结构止盈不在有效盈利方向")
+    if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
+        raise RuntimeError("按交易所数量精度和价格档位计算后，止盈目标仍无法达到0.5 USDC预估净利润")
+    trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+    trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
+    trade["tp_floor_adjusted"]=bool(
+        target>structural_target if trade["side"]=="BUY" else target<structural_target)
     return target,structure
 
 def load():
@@ -275,6 +294,59 @@ def _tp_quantity_text(quantity,info):
     if qty<=0 or qty<Decimal(str(lot["minQty"])):
         raise RuntimeError("TP close quantity is below the exchange minimum")
     return format(qty,"f")
+
+
+def _tp_price_tick(price,side,info):
+    filters={x["filterType"]:x for x in info["filters"]}
+    tick=Decimal(str(filters["PRICE_FILTER"]["tickSize"]))
+    rounding=ROUND_CEILING if side=="BUY" else ROUND_FLOOR
+    rounded=(Decimal(str(price))/tick).to_integral_value(rounding=rounding)*tick
+    if rounded<=0:
+        raise RuntimeError("止盈价格精度换算后无效")
+    return float(rounded)
+
+
+def estimate_tp_net_profit(side,entry,quantity,target,info):
+    """Estimated TP net after both-side taker fees and configured slippage allowance."""
+    qty=float(_tp_quantity_text(quantity,info))
+    rate=float(bot.TAKER_FEE)+float(bot.PAPER_SLIPPAGE)
+    if qty<=0 or entry<=0 or target<=0 or rate<0 or rate>=1:
+        raise ValueError("止盈净利润估算参数无效")
+    if side=="BUY":
+        gross=qty*(target-entry)
+    elif side=="SELL":
+        gross=qty*(entry-target)
+    else:
+        raise ValueError("无效止盈方向")
+    estimated_cost=qty*rate*(entry+target)
+    return gross-estimated_cost
+
+
+def minimum_net_profit_target(side,entry,quantity,info,min_net_profit=MIN_NET_PROFIT_USDC):
+    """Solve the trigger price needed for the requested estimated net USDC profit."""
+    qty=float(_tp_quantity_text(quantity,info))
+    entry=float(entry); floor=float(min_net_profit)
+    rate=float(bot.TAKER_FEE)+float(bot.PAPER_SLIPPAGE)
+    if qty<=0 or entry<=0 or floor<=0 or rate<0 or rate>=1:
+        raise ValueError("止盈净利润下限参数无效")
+    if side=="BUY":
+        raw=(floor/qty+(1+rate)*entry)/(1-rate)
+    elif side=="SELL":
+        raw=((1-rate)*entry-floor/qty)/(1+rate)
+    else:
+        raise ValueError("无效止盈方向")
+    if raw<=0:
+        raise RuntimeError("当前仓位数量不足以计算有效的净利润止盈价")
+    target=_tp_price_tick(raw,side,info)
+    # Verify after exchange tick rounding; move one tick outward if necessary.
+    tick=Decimal(str({x["filterType"]:x for x in info["filters"]}["PRICE_FILTER"]["tickSize"]))
+    for _ in range(3):
+        if estimate_tp_net_profit(side,entry,qty,target,info)+1e-9>=floor:
+            return target
+        target=float(Decimal(str(target))+tick if side=="BUY" else Decimal(str(target))-tick)
+        if target<=0:
+            break
+    raise RuntimeError("价格精度换算后无法满足止盈净利润下限")
 
 
 def _submit_tp(api,trade,info,hedge,target):
@@ -800,7 +872,7 @@ def enter(api,state,s,qty,info,hedge,leverage):
         state["pending"]=None
         persist(state)
         try:
-            target,structure=structural_take_profit(api,trade,entry)
+            target,structure=structural_take_profit(api,trade,entry,info)
             if prior:
                 aid=refresh_tp_only(api,trade,info,hedge,target)
             else:
