@@ -360,6 +360,10 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
         raise RuntimeError("同方向存在多个机器人止盈单，拒绝自动清理以免误取消")
     old=owned[0] if owned else None
     old_id=old.get("algoId") if old else None
+    old_target=float(old.get("triggerPrice") or 0) if old else None
+    old_cancelled=False
+    if old and (not old_id or not old_target):
+        raise RuntimeError("机器人旧止盈缺少可恢复的订单ID或触发价；拒绝自动替换")
     new_target=float(new_target)
     try:
         new_id=_submit_tp(api,trade,info,hedge,new_target)
@@ -381,6 +385,7 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
                     symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
                     oldAlgoId=old_id,cancelErrorClass=type(cancel_error).__name__ if cancel_error else None)
             raise RuntimeError("币安拒绝先挂新止盈，旧机器人止盈撤销状态未确认；保留原单并停止新增开仓") from submit_exc
+        old_cancelled=True
         try:
             new_id=_submit_tp(api,trade,info,hedge,new_target)
             if not _wait_tp_present(api,trade,new_id,True):
@@ -409,7 +414,7 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
     if not _wait_tp_present(api,trade,new_id,True):
         # The old TP remains intact; never cancel it while the new order is unconfirmed.
         raise RuntimeError("新止盈未能确认有效；旧止盈保持不动")
-    if old and str(old_id)!=str(new_id):
+    if old and not old_cancelled and str(old_id)!=str(new_id):
         cancel_error=None
         try:
             api.call("DELETE","/fapi/v1/algoOrder",{"symbol":trade["symbol"],"algoId":old_id},signed=True)
