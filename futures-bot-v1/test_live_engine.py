@@ -189,6 +189,34 @@ class LiveExecutionSafetyTests(unittest.TestCase):
         self.assertIsNone(state["pending"])
 
 
+class TakeProfitProfitFloorTests(unittest.TestCase):
+    def setUp(self):
+        self.info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+
+    def test_long_tp_meets_half_usdc_estimated_net_after_costs(self):
+        target=live_engine.minimum_net_profit_target("BUY",50000.0,0.003,self.info,0.5)
+        net=live_engine.estimate_tp_net_profit("BUY",50000.0,0.003,target,self.info)
+        self.assertGreaterEqual(net,0.5)
+        self.assertGreater(target,50000.0)
+
+    def test_short_tp_meets_half_usdc_estimated_net_after_costs(self):
+        target=live_engine.minimum_net_profit_target("SELL",50000.0,0.003,self.info,0.5)
+        net=live_engine.estimate_tp_net_profit("SELL",50000.0,0.003,target,self.info)
+        self.assertGreaterEqual(net,0.5)
+        self.assertLess(target,50000.0)
+
+    def test_minimum_profit_target_rounds_away_from_entry(self):
+        long_target=live_engine.minimum_net_profit_target("BUY",50000.0,0.003,self.info,0.5)
+        short_target=live_engine.minimum_net_profit_target("SELL",50000.0,0.003,self.info,0.5)
+        tick=0.1
+        self.assertAlmostEqual(long_target/tick,round(long_target/tick))
+        self.assertAlmostEqual(short_target/tick,round(short_target/tick))
+        self.assertGreaterEqual(live_engine.estimate_tp_net_profit("BUY",50000,0.003,long_target,self.info),0.5)
+        self.assertGreaterEqual(live_engine.estimate_tp_net_profit("SELL",50000,0.003,short_target,self.info),0.5)
+
+
 class HedgePositionSlotTests(unittest.TestCase):
     def test_long_and_short_have_independent_slots(self):
         self.assertEqual(live_engine.position_key("BTCUSDC","LONG"),"BTCUSDC:LONG")
