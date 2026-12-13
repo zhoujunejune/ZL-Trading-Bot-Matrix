@@ -552,7 +552,7 @@ class StaleManualExitLockRecoveryTests(unittest.TestCase):
 
 
 class ExistingTakeProfitRecoveryTests(unittest.TestCase):
-    def test_reconcile_migrates_legacy_close_all_tp_to_quantity_tp(self):
+    def test_reconcile_preserves_existing_legacy_tp_until_a_new_add(self):
         state=live_engine.blank()
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
                "qty":0.01,"entry":50000.0,"tp":51000.0,"tp_algo_id":500,
@@ -571,26 +571,17 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                 return [{"symbol":"BTCUSDC","positionSide":"LONG",
                          "positionAmt":"0.01","entryPrice":"50000"}]
             def algo_open(self,symbol):return [old_tp,manual_stop]
-            def info(self):
-                return {"BTCUSDC":{"filters":[
-                    {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
-                    {"filterType":"PRICE_FILTER","tickSize":"0.1"}]}}
-        calls=[]
-        def refresh(api,record,info,hedge,target):
-            calls.append((record["positionSide"],target))
-            record["tp"]=target;record["tp_algo_id"]=600
-            record["algo_ids"]=[600]
-            return 600
-        with patch.object(live_engine,"refresh_tp_only",side_effect=refresh), \
-             patch.object(live_engine,"structural_take_profit",return_value=(52000.0,52100.0)), \
+            def call(self,*args,**kwargs):
+                raise AssertionError("Restart reconciliation must not mutate existing orders")
+        with patch.object(live_engine,"refresh_tp_only") as refresh, \
+             patch.object(live_engine,"structural_take_profit") as structural, \
              patch.object(live_engine,"persist",return_value=None):
             unknown=live_engine.reconcile(Fake(),state,True)
         self.assertEqual(unknown,[])
-        self.assertEqual(calls,[("LONG",52000.0)])
-        self.assertEqual(trade["tp_algo_id"],600)
-        self.assertEqual(trade["tp"],52000.0)
-
-
+        self.assertEqual(trade["tp_algo_id"],500)
+        self.assertEqual(trade["tp"],51000.0)
+        refresh.assert_not_called()
+        structural.assert_not_called()
 
     def test_minus_4130_reuses_only_matching_open_take_profit_without_cancel(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
