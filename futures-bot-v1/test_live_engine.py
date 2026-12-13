@@ -552,6 +552,46 @@ class StaleManualExitLockRecoveryTests(unittest.TestCase):
 
 
 class ExistingTakeProfitRecoveryTests(unittest.TestCase):
+    def test_reconcile_migrates_legacy_close_all_tp_to_quantity_tp(self):
+        state=live_engine.blank()
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+               "qty":0.01,"entry":50000.0,"tp":51000.0,"tp_algo_id":500,
+               "algo_ids":[500],"exit_mode":"TP_ONLY"}
+        state["live_positions"]["BTCUSDC:LONG"]=trade
+        old_tp={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
+                "triggerPrice":"51000","algoId":500,"clientAlgoId":"ZLTP_legacy",
+                "algoStatus":"NEW"}
+        manual_stop={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
+                     "orderType":"STOP_MARKET","closePosition":True,
+                     "triggerPrice":"45000","algoId":501,"clientAlgoId":"OWNER_SL",
+                     "algoStatus":"NEW"}
+        class Fake:
+            def positions(self):
+                return [{"symbol":"BTCUSDC","positionSide":"LONG",
+                         "positionAmt":"0.01","entryPrice":"50000"}]
+            def algo_open(self,symbol):return [old_tp,manual_stop]
+            def info(self):
+                return {"BTCUSDC":{"filters":[
+                    {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+                    {"filterType":"PRICE_FILTER","tickSize":"0.1"}]}}
+        calls=[]
+        def refresh(api,record,info,hedge,target):
+            calls.append((record["positionSide"],target))
+            record["tp"]=target;record["tp_algo_id"]=600
+            record["algo_ids"]=[600]
+            return 600
+        with patch.object(live_engine,"refresh_tp_only",side_effect=refresh), \
+             patch.object(live_engine,"structural_take_profit",return_value=(52000.0,52100.0)), \
+             patch.object(live_engine,"persist",return_value=None):
+            unknown=live_engine.reconcile(Fake(),state,True)
+        self.assertEqual(unknown,[])
+        self.assertEqual(calls,[("LONG",52000.0)])
+        self.assertEqual(trade["tp_algo_id"],600)
+        self.assertEqual(trade["tp"],52000.0)
+
+
+
     def test_minus_4130_reuses_only_matching_open_take_profit_without_cancel(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
                "entry":50000.0,"qty":0.01,"tp":50100.0,"algo_ids":[]}
