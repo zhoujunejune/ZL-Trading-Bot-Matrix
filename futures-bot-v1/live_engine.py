@@ -311,17 +311,34 @@ def install_tp_only(api,trade,info,hedge):
     if existing:
         owned=[x for x in existing if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
         if len(existing)!=1 or len(owned)!=1:
-            raise RuntimeError("同方向存在非机器人止盈单或多个止盈单，拒绝覆盖")
+            raise RuntimeError("同方向存在非机器人止盈单，或无法唯一识别止盈单")
         current=owned[0]
         aid=current.get("algoId")
         old_target=float(current.get("triggerPrice") or 0)
         if not aid or old_target<=0:
             raise RuntimeError("Existing bot take-profit order cannot be safely identified")
         trade["tp"]=old_target
+        trade["tp_reused_existing"]=True
+        trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
     else:
-        aid=_submit_tp(api,trade,info,hedge,target)
-        if not _wait_tp_present(api,trade,aid,True):
-            raise RuntimeError("新数量型止盈提交后未能在交易所活动订单中核实")
+        try:
+            aid=_submit_tp(api,trade,info,hedge,target)
+            if not _wait_tp_present(api,trade,aid,True):
+                raise RuntimeError("新数量型止盈提交后未能在交易所活动订单中核实")
+        except Exception as exc:
+            if _binance_error_code(exc)!=-4130:
+                raise
+            fallback=_matching_open_take_profit(api,trade)
+            owned=[x for x in fallback if str(x.get("clientAlgoId") or "").startswith("ZLTP_")]
+            if len(fallback)!=1 or len(owned)!=1:
+                raise RuntimeError("Binance拒绝新止盈，且无法唯一识别可复用的机器人旧止盈单") from exc
+            aid=owned[0].get("algoId")
+            old_target=float(owned[0].get("triggerPrice") or 0)
+            if not aid or old_target<=0:
+                raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
+            trade["tp"]=old_target
+            trade["tp_reused_existing"]=True
+            trade["tp_existing_client_algo_id"]=owned[0].get("clientAlgoId")
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
