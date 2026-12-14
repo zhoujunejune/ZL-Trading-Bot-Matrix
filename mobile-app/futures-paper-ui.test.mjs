@@ -60,13 +60,13 @@ test("live readiness code is not shown as an unresolved restriction after owner 
 });
 
 test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
-  assert.ok(html.includes("新开仓按最近5根已收盘1小时K线结构设置止盈"));
+  assert.ok(html.includes("新开仓按最近12根已收盘1小时K线结构设置止盈"));
   assert.ok(html.includes("机器人不设置止损"));
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("预计净利润目标≥1 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近5根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
+  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
