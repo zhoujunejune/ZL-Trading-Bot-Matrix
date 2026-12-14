@@ -6,6 +6,7 @@ on:
       - feature/haipai-multi-entry-tp-refresh-20261213
       - feature/haipai-tp-min-net-profit-050-20261213
       - feature/haipai-swing-4h-1h-15m-tp1usdc-20261214
+      - feature/haipai-tp-12x1h-20261214
     paths:
       - "futures-bot-v1/**"
       - "mobile-app/**"
