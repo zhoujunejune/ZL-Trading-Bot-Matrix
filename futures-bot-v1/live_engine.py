@@ -27,7 +27,7 @@ SYMBOLS=("BTCUSDC",)
 MANUAL_EXIT_MODE=True
 TP_ONLY_MODE=True
 from mtf_strategy import (signals as user_strategy_signals, signal as user_strategy, diagnose as strategy_diagnose,
-                          STRATEGY_VERSION, _closed_klines, _structural_target_1h)
+                          STRATEGY_VERSION, TP_STRUCTURE_LOOKBACK_1H, _closed_klines, _structural_target_1h)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
 MARKET_STREAM=None
 HEDGE_MODE=False
@@ -99,13 +99,13 @@ MIN_NET_PROFIT_USDC=1.0
 
 
 def structural_take_profit(api, trade, average_entry, info):
-    """Use the 5-candle 1h structure, but never set a TP below the 1 USDC estimated net floor."""
+    """Use the latest 12 closed 1h candles for structure and preserve the 1 USDC estimated net floor."""
     rows=api.candles(trade["symbol"],"1h",100)
     closed,_=_closed_klines(rows,int(time.time()*1000))
     entry=float(average_entry)
-    structure=_structural_target_1h(closed,trade["side"],entry,lookback=5)
+    structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
     if structure is None:
-        raise RuntimeError("最近5根已收盘1小时K线没有可用的结构止盈位")
+        raise RuntimeError("最近12根已收盘1小时K线没有可用的结构止盈位")
 
     # Keep the existing structure-first behavior and cost offset. The profit floor
     # can move the target farther only when the structure target is too close.
