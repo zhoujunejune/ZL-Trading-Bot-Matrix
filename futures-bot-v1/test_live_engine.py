@@ -142,7 +142,7 @@ class LiveExecutionSafetyTests(unittest.TestCase):
             def __init__(self):self.orders=[];self.placed=False
             def positions(self):return [p] if self.placed else []
             def candles(self,symbol,interval,limit=100):
-                return [[0,100,103,99,101,1,0,0,0,0,0,0] for _ in range(5)]
+                return [[0,100,103,99,101,1,0,0,0,0,0,0] for _ in range(12)]
             def algo_open(self,symbol):return list(getattr(self,"algos",[]))
             def call(self,method,path,params=None,signed=False):
                 if method=="POST" and path=="/fapi/v1/order":
@@ -255,7 +255,7 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
             def positions(self):return list(self.rows)
             def info(self):return {"BTCUSDC":{"filters":[]}}
             def candles(self,symbol,interval,limit=100):
-                return [[0,89900,90100,89500,89900,1,0,0,0,0,0,0] for _ in range(5)]
+                return [[0,89900,90100,89500,89900,1,0,0,0,0,0,0] for _ in range(12)]
             def algo_open(self,symbol):return list(getattr(self,"algos",[]))
             def call(self,method,path,params=None,signed=False):
                 if path=="/fapi/v1/marginType":
