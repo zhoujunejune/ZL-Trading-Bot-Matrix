@@ -55,15 +55,15 @@ jobs:
           assert 'version.json' in (root/'aliyun_deploy.py').read_text()
           assert '高标准代理命中率' not in html and '普通信号代理命中率' not in html
           assert 'eventTier(' not in js
-          assert '["30m","15m","5m","1m"]' in js
-          assert 'futuresCheck30m' in html and 'futuresCheck3m' not in html
-          assert '30分钟趋势背景' in html and '15分钟背景参考（不单独阻断）' in html
-          assert '15分钟结构止盈' in html and 'V5.7真实开仓诊断' in html
-          assert 'BTCUSDC 永续短线策略' in html
+          assert '["4h","1h","15m"]' in js
+          assert 'futuresCheck4h' in html and 'futuresCheck1h' in html and 'futuresCheck1hTP' in html
+          assert '4小时主趋势（EMA50/200）' in html and '1小时回调（EMA20/50）' in html
+          assert '15分钟入场确认（EMA9/20）' in html and '1小时结构止盈' in html
+          assert 'BTCUSDC 永续波段策略' in html
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.5.2"' in js
+          assert 'APP_VERSION="1.6.0"' in js
           assert m['name']=='海派 BTCUSDC' and m['short_name']=='海派 BTCUSDC'
           assert '<title>海派 BTCUSDC</title>' in html
           assert m['start_url']=='/app/#futures'
@@ -116,7 +116,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近5根已收盘15分钟K线结构设置止盈'),('/app/app.js','预计净利润目标≥0.5 USDC；不设置止损'),
+          for path,needle in (('/app/','新开仓按最近5根已收盘1小时K线结构设置止盈'),('/app/app.js','预计净利润目标≥1 USDC；不设置止损'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
