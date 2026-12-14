@@ -5,8 +5,8 @@ import time
 
 import websocket
 
-INTERVALS = ("1m", "3m", "5m", "15m", "30m")
-KLINE_STALE_AFTER = {"1m": 5.0, "3m": 8.0, "5m": 10.0, "15m": 20.0, "30m": 30.0}
+INTERVALS = ("15m", "1h", "4h")
+KLINE_STALE_AFTER = {"15m": 20.0, "1h": 90.0, "4h": 300.0}
 KLINE_LIMIT = 500
 STREAM_NAMES = [
     "btcusdc@markPrice@1s",
@@ -174,7 +174,8 @@ class MarketStream:
             max_age = KLINE_STALE_AFTER[interval]
             if (received_at is None or not rows or time.monotonic() - received_at > max_age):
                 return None
-            if len(rows) < min(limit, 55 if interval == "30m" else 30 if interval == "5m" else 25):
+            required_history={"15m":25,"1h":55,"4h":205}[interval]
+            if len(rows) < min(limit, required_history):
                 return None
             return [list(row) for row in rows[-limit:]]
 

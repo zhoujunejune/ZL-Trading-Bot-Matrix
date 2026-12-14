@@ -60,18 +60,18 @@ test("live readiness code is not shown as an unresolved restriction after owner 
 });
 
 test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
-  assert.ok(html.includes("新开仓按最近5根已收盘15分钟K线结构设置止盈"));
+  assert.ok(html.includes("新开仓按最近5根已收盘1小时K线结构设置止盈"));
   assert.ok(html.includes("机器人不设置止损"));
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
-  assert.ok(html.includes("预计净利润目标≥0.5 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","新开仓：最近5根已收盘15分钟结构止盈；预计净利润目标≥0.5 USDC；不设置止损")'));
+  assert.ok(html.includes("预计净利润目标≥1 USDC"));
+  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近5根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
 });
 
-test("live panel exposes current signal scan and concrete no-entry diagnostics",()=>{
+test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
-    "futuresCheck30m","futuresCheck15m","futuresCheck5m","futuresCheck1m","futuresCheck15mTP",
+    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP",
     "futuresBollingerContext","futuresTargetPrice","futuresSignalReason"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
@@ -84,18 +84,17 @@ test("futures check cards never pass an empty CSS class token",()=>{
   assert.ok(!js.includes('card.classList.add(/^通过/.test(message)?"pass":/^未满足|等待|数据不足/.test(message)?"wait":"")'));
 });
 
-test("live panel diagnostics are wired to V5.7 four timeframes plus structural TP, not legacy 3m",()=>{
-  for(const id of ["futuresCheck30m","futuresCheck15m","futuresCheck5m","futuresCheck1m"]) assert.ok(html.includes(`id="${id}"`),id);
-  assert.ok(!html.includes("futuresCheck3m"));
-  assert.ok(js.includes('["30m","15m","5m","1m"].map(tf=>tf+'));
-  for(const key of ["30m趋势","15m趋势确认","5m入场形态","1m入场确认","15m结构止盈"]) assert.ok(js.includes(key),key);
-  assert.ok(html.includes("15分钟背景参考（不单独阻断）"));
-  assert.ok(js.includes("BTCUSDC_SCALP_V5_7_DIAGNOSTICS_ALIGNED_TP_ONLY"));
+test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>{
+  for(const id of ["futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP"]) assert.ok(html.includes(`id="${id}"`),id);
+  assert.ok(js.includes('["4h","1h","15m"].map(tf=>tf+'));
+  for(const key of ["4小时主趋势","1小时回调","15分钟入场确认","1小时结构止盈"]) assert.ok(js.includes(key),key);
+  assert.ok(html.includes("4小时主趋势（EMA50/200）"));
+  assert.ok(js.includes("BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
 
 
-test("live futures UI exposes the 0.5 USDC estimated net-profit floor without inventing old-position estimates",()=>{
+test("live futures UI exposes the 1 USDC estimated net-profit floor without inventing old-position estimates",()=>{
   for(const label of ["止盈净利润目标","当前止盈预计净利润","利润下限外移","旧仓未记录"])
     assert.ok(js.includes(label),label);
   for(const field of ["tp_min_net_profit_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
@@ -104,7 +103,7 @@ test("live futures UI exposes the 0.5 USDC estimated net-profit floor without in
   assert.ok(js.includes('Number(estimated).toFixed(4)+" USDC"'));
   assert.ok(js.includes(':"旧仓未记录，暂不可估算"'));
   assert.ok(js.includes(':"旧仓未记录"'));
-  assert.ok(html.includes("预计净利润目标≥0.5 USDC"));
+  assert.ok(html.includes("预计净利润目标≥1 USDC"));
 });
 
 test("futures position capacity is shown independently for long and short, up to three each",()=>{

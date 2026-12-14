@@ -127,8 +127,8 @@ class LiveExecutionSafetyTests(unittest.TestCase):
              patch.object(live_engine,"strategy_diagnose",return_value={"note":"等待均线条件"}), \
              patch.object(live_engine,"persist",return_value=None):
             live_engine.tick(api,state,True)
-        self.assertEqual(api.candles.call_count,4)
-        self.assertEqual([call.args[1] for call in api.candles.call_args_list],["30m","15m","5m","1m"])
+        self.assertEqual(api.candles.call_count,3)
+        self.assertEqual([call.args[1] for call in api.candles.call_args_list],["4h","1h","15m"])
         self.assertEqual(state["last_scan"]["status"],"WAIT")
         self.assertIn("等待",state["last_scan"]["reason"])
         api.call.assert_not_called()
@@ -247,15 +247,15 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
         state["live_positions"]["BTCUSDC:LONG"]={
             "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":100.0,
             "qty":0.01,"exit_mode":"MANUAL","algo_ids":[]}
-        existing={"symbol":"BTCUSDC","positionSide":"LONG","positionAmt":"0.01","entryPrice":"100"}
-        short={"symbol":"BTCUSDC","positionSide":"SHORT","positionAmt":"-0.01","entryPrice":"99"}
+        existing={"symbol":"BTCUSDC","positionSide":"LONG","positionAmt":"0.01","entryPrice":"90000"}
+        short={"symbol":"BTCUSDC","positionSide":"SHORT","positionAmt":"-0.01","entryPrice":"89900"}
         class Fake:
             def __init__(self):
                 self.rows=[existing];self.margin_modes=[];self.order_params=None
             def positions(self):return list(self.rows)
             def info(self):return {"BTCUSDC":{"filters":[]}}
             def candles(self,symbol,interval,limit=100):
-                return [[0,99,101,98,99,1,0,0,0,0,0,0] for _ in range(5)]
+                return [[0,89900,90100,89500,89900,1,0,0,0,0,0,0] for _ in range(5)]
             def algo_open(self,symbol):return list(getattr(self,"algos",[]))
             def call(self,method,path,params=None,signed=False):
                 if path=="/fapi/v1/marginType":
@@ -272,7 +272,7 @@ class DirectionalMultiPositionEntryTests(unittest.TestCase):
                 return {}
         api=Fake()
         with patch.object(live_engine,"persist",return_value=None), patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
-            entered=live_engine.enter(api,state,{"symbol":"BTCUSDC","side":"SELL","price":99,"tp":98.5,"targetStructure":98.4},0.01,
+            entered=live_engine.enter(api,state,{"symbol":"BTCUSDC","side":"SELL","price":89900,"tp":89700,"targetStructure":89600},0.01,
                 {"filters":[{"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
                             {"filterType":"PRICE_FILTER","tickSize":"0.1"}]},True,30)
         self.assertTrue(entered)

@@ -433,8 +433,8 @@ def tick(api,state):
         return
 
     from mtf_strategy import signal as user_strategy, execution_levels as validate_execution_levels
-    s=user_strategy(api.candles(symbol,"30m",300),api.candles(symbol,"15m"),
-                    api.candles(symbol,"5m"),api.candles(symbol,"1m"))
+    s=user_strategy(api.candles(symbol,"4h",250),api.candles(symbol,"1h",100),
+                    api.candles(symbol,"15m",100))
     if not s:
         return
     signal_key=f'{symbol}-{s["candle_close"]}'

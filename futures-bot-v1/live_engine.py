@@ -27,7 +27,7 @@ SYMBOLS=("BTCUSDC",)
 MANUAL_EXIT_MODE=True
 TP_ONLY_MODE=True
 from mtf_strategy import (signals as user_strategy_signals, signal as user_strategy, diagnose as strategy_diagnose,
-                          STRATEGY_VERSION, _closed_klines, _structural_target_15m)
+                          STRATEGY_VERSION, _closed_klines, _structural_target_1h)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
 MARKET_STREAM=None
 HEDGE_MODE=False
@@ -95,17 +95,17 @@ def directional_add_eligibility(trade, side, price):
     return False, f"等待第{count+1}笔补仓：不利偏离需严格超过{required:.0f} USDC（当前{max(0.0,distance):.2f}）", count
 
 
-MIN_NET_PROFIT_USDC=0.5
+MIN_NET_PROFIT_USDC=1.0
 
 
 def structural_take_profit(api, trade, average_entry, info):
-    """Use the 5-candle 15m structure, but never set a TP below the 0.5 USDC estimated net floor."""
-    rows=api.candles(trade["symbol"],"15m",100)
+    """Use the 5-candle 1h structure, but never set a TP below the 1 USDC estimated net floor."""
+    rows=api.candles(trade["symbol"],"1h",100)
     closed,_=_closed_klines(rows,int(time.time()*1000))
     entry=float(average_entry)
-    structure=_structural_target_15m(closed,trade["side"],entry,lookback=5)
+    structure=_structural_target_1h(closed,trade["side"],entry,lookback=5)
     if structure is None:
-        raise RuntimeError("最近5根已收盘15分钟K线没有可用的结构止盈位")
+        raise RuntimeError("最近5根已收盘1小时K线没有可用的结构止盈位")
 
     # Keep the existing structure-first behavior and cost offset. The profit floor
     # can move the target farther only when the structure target is too close.
@@ -118,9 +118,9 @@ def structural_take_profit(api, trade, average_entry, info):
     estimated_net=estimate_tp_net_profit(
         trade["side"],entry,float(trade.get("qty") or 0),target,info)
     if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
-        raise RuntimeError("重新计算的15分钟结构止盈不在有效盈利方向")
+        raise RuntimeError("重新计算的1小时结构止盈不在有效盈利方向")
     if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
-        raise RuntimeError("按交易所数量精度和价格档位计算后，止盈目标仍无法达到0.5 USDC预估净利润")
+        raise RuntimeError("按交易所数量精度和价格档位计算后，止盈目标仍无法达到1 USDC预估净利润")
     trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
     trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
     trade["tp_floor_adjusted"]=bool(
@@ -981,15 +981,15 @@ def tick(api,state,hedge):
         if not market or market.get("status")!="TRADING" or market.get("contractType")!="PERPETUAL" or market.get("marginAsset")!=bot.margin_asset(sym):
             state["last_scan"]={"status":"BLOCKED","reason":"BTCUSDC 合约市场状态或保证金币种不符合交易要求","updatedAt":int(time.time())}
             persist(state);continue
-        c30=api.candles(sym,"30m",100);c15=api.candles(sym,"15m",100)
-        c5=api.candles(sym,"5m",100);c1=api.candles(sym,"1m",100)
-        side_candidates=user_strategy_signals(c30,c15,c5,c1)
-        diag=strategy_diagnose(c30,c15,c5,c1)
+        c4h=api.candles(sym,"4h",250);c1h=api.candles(sym,"1h",100)
+        c15=api.candles(sym,"15m",100)
+        side_candidates=user_strategy_signals(c4h,c1h,c15)
+        diag=strategy_diagnose(c4h,c1h,c15)
         stream_quote=MARKET_STREAM.snapshot() if MARKET_STREAM else {}
         latest_mark=MARKET_STREAM.latest_mark(max_age=3.0) if MARKET_STREAM else None
         state["last_scan"]={**diag,"status":"WAIT","reason":diag.get("reason") or diag.get("note") or "等待纯开仓策略入场触发",
                             "updatedAt":int(time.time()),"symbol":sym,
-                            "lastPrice":float(latest_mark if latest_mark is not None else (c1[-1][4] if c1 else 0)) or None,
+                            "lastPrice":float(latest_mark if latest_mark is not None else (c15[-1][4] if c15 else 0)) or None,
                             "marketDataSource":"websocket" if latest_mark is not None else "rest_fallback",
                             "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources)}
         if not side_candidates:
@@ -1061,7 +1061,7 @@ def tick(api,state,hedge):
             state["last_scan"].update({"status":"BLOCKED","reason":"交易所已确认本次订单未被接受；本根1分钟信号不重复提交"})
             persist(state)
             continue
-        state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；该方向止盈已按最新15分钟结构更新，机器人不管理止损",
+        state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；该方向止盈已按最新1小时结构更新，机器人不管理止损",
             "entryCount":entry_count(state["live_positions"].get(slot,{})),
             "takeProfit":state["live_positions"].get(slot,{}).get("tp")})
         persist(state)
@@ -1115,7 +1115,7 @@ def main():
     api.market_stream=MARKET_STREAM
     MARKET_STREAM.start()
     bot.log("futures_live_monitor_started",symbols=SYMBOLS,hedgeMode=hedge,armed=False,
-            marketFeed="Binance USD-M WebSocket markPrice@1s + aggTrade + kline_1m/5m/15m/30m")
+            marketFeed="Binance USD-M WebSocket markPrice@1s + aggTrade + kline_15m/1h/4h")
     while True:
         try:tick(api,state,hedge)
         except Exception as exc:
