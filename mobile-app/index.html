@@ -230,14 +230,13 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
    <div class="kvline"><span class="label">信号方向</span><span class="value" id="futuresSignalSide">—</span></div>
    <div class="kvline"><span class="label">信号价 / 最新价</span><span class="value" id="futuresSignalPrices">—</span></div>
    <div class="kvline"><span class="label">策略出场方式</span><span class="value" id="futuresSignalStops">新开仓：结构位自动止盈，不设置止损</span></div>
-   <div class="futures-checks" aria-label="V5.7真实开仓诊断">
-    <div class="futures-check"><span>30分钟趋势背景</span><strong id="futuresCheck30m">—</strong></div>
-    <div class="futures-check"><span>15分钟背景参考（不单独阻断）</span><strong id="futuresCheck15m">—</strong></div>
-    <div class="futures-check"><span>5分钟入场形态</span><strong id="futuresCheck5m">—</strong></div>
-    <div class="futures-check"><span>1分钟入场确认</span><strong id="futuresCheck1m">—</strong></div>
-    <div class="futures-check"><span>15分钟结构止盈</span><strong id="futuresCheck15mTP">—</strong></div>
+   <div class="futures-checks" aria-label="波段策略真实开仓诊断">
+    <div class="futures-check"><span>4小时主趋势（EMA50/200）</span><strong id="futuresCheck4h">—</strong></div>
+    <div class="futures-check"><span>1小时回调（EMA20/50）</span><strong id="futuresCheck1h">—</strong></div>
+    <div class="futures-check"><span>15分钟入场确认（EMA9/20）</span><strong id="futuresCheck15m">—</strong></div>
+    <div class="futures-check"><span>1小时结构止盈</span><strong id="futuresCheck1hTP">—</strong></div>
    </div>
-   <div class="kvline"><span class="label">布林带位置（30m / 15m）</span><span class="value" id="futuresBollingerContext">—</span></div>
+   <div class="kvline"><span class="label">趋势均线参考（4h / 1h）</span><span class="value" id="futuresBollingerContext">—</span></div>
    <div class="kvline"><span class="label">结构止盈参考价</span><span class="value" id="futuresTargetPrice">—</span></div>
    <p class="site-footnote futures-diagnostics" id="futuresSignalReason">等待策略扫描…</p>
    <p class="site-footnote" id="futuresCandleData" hidden></p>
@@ -284,11 +283,11 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="kvline"><span class="label">最大杠杆</span><span class="value" id="futuresLeverage">≤30x</span></div>
   <div class="kvline"><span class="label">新开仓保证金模式</span><span class="value" id="futuresMarginMode">全仓（CROSSED）</span></div>
   <div class="kvline"><span class="label">持仓数量上限</span><span class="value" id="futuresPositionLimit">多空各最多3笔（合计最多6笔）</span></div>
-  <div class="kvline"><span class="label">自动止盈 / 止损</span><span class="value" id="futuresRisk">新开仓预计净利润目标≥0.5 USDC，不设置止损</span></div>
+  <div class="kvline"><span class="label">自动止盈 / 止损</span><span class="value" id="futuresRisk">新开仓预计净利润目标≥1 USDC，不设置止损</span></div>
   <div class="kvline"><span class="label">每日亏损锁定</span><span class="value">不启用</span></div>
   <div class="kvline"><span class="label">止损次数锁定</span><span class="value" id="futuresLossStreak">不启用（手动出场）</span></div>
   <div class="kvline"><span class="label">今日开仓次数</span><span class="value" id="futuresDailyEntries">—</span></div>
-  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓按最近5根已收盘15分钟K线结构设置止盈，预计净利润目标至少0.5 USDC；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
+  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。4小时判断主趋势，1小时等待回调，15分钟收盘确认；新开仓按最近5根已收盘1小时K线结构设置止盈，预计净利润目标至少1 USDC；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
  </div>
  <div class="card">
   <div class="card-title">当前持仓 · 多空各最多3笔</div><p class="site-footnote">每笔显示开仓均价、数量、止盈价、预计净利润及利润下限外移状态。旧仓未保存估算字段时会明确标注，不会用目标值冒充实际预估值。</p>
