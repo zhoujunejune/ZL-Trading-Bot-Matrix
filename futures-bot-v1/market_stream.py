@@ -174,7 +174,8 @@ class MarketStream:
             max_age = KLINE_STALE_AFTER[interval]
             if (received_at is None or not rows or time.monotonic() - received_at > max_age):
                 return None
-            if len(rows) < min(limit, 25):
+            required_history={"15m":25,"1h":55,"4h":205}[interval]
+            if len(rows) < min(limit, required_history):
                 return None
             return [list(row) for row in rows[-limit:]]
 
