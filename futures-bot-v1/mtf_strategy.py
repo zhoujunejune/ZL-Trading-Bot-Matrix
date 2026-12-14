@@ -2,6 +2,7 @@
 import time
 
 STRATEGY_VERSION = "BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H"
+TP_STRUCTURE_LOOKBACK_1H = 12
 
 
 def _ema(values, period):
@@ -94,14 +95,18 @@ def _evaluate(c4h,c1h,c15):
     confirm=bool(trend and e9 is not None and e20_15 is not None and
         ((trend=="BUY" and cl15>e9>e20_15 and cl15>=prev15 and cl15>op15) or
          (trend=="SELL" and cl15<e9<e20_15 and cl15<=prev15 and cl15<op15)))
-    structure=_structural_target_1h(c1h,trend,price,5) if trend else None
+    # Preserve the original five-candle eligibility check so entry conditions do not change.
+    # The displayed TP reference and post-fill TP calculation use the wider 12-candle structure.
+    signal_structure=_structural_target_1h(c1h,trend,price,5) if trend else None
+    structure=_structural_target_1h(c1h,trend,price,TP_STRUCTURE_LOOKBACK_1H) if trend else None
     offset=price*(2*0.0005+0.0002)
+    signal_target=(signal_structure-offset if trend=="BUY" else signal_structure+offset) if signal_structure is not None else None
     target=(structure-offset if trend=="BUY" else structure+offset) if structure is not None else None
-    target_ok=target is not None and ((trend=="BUY" and target>price) or (trend=="SELL" and target<price))
+    target_ok=signal_target is not None and ((trend=="BUY" and signal_target>price) or (trend=="SELL" and signal_target<price))
     checks={"4小时主趋势":"通过：4小时EMA50/EMA200及斜率确认"+("做多" if trend=="BUY" else "做空") if trend else "未满足：4小时主趋势不明确",
             "1小时回调":"通过："+str(setup) if pull else "未满足：等待价格回踩1小时EMA20/EMA50区域并收盘恢复趋势方向",
             "15分钟入场确认":"通过：15分钟收盘方向与EMA9/EMA20确认" if confirm else "未满足：等待15分钟收盘方向与EMA9/EMA20确认",
-            "1小时结构止盈":"通过：最近5根已收盘1小时K线结构目标有效" if target_ok else "未满足：最近5根1小时K线没有有效方向目标"}
+            "1小时结构止盈":"通过：最近12根已收盘1小时K线结构目标有效" if target is not None else "未满足：最近12根1小时K线没有可用结构目标"}
     candidate=None
     if trend and pull and confirm and target_ok:
         stamp=int(c15[-1][0])
@@ -110,7 +115,7 @@ def _evaluate(c4h,c1h,c15):
                    "strategy_version":STRATEGY_VERSION,
                    "snapshot":{"ema50_4h":e50,"ema200_4h":e200,"trend4h":trend,
                     "ema20_1h":e20,"ema50_1h":e50_1,"setup1h":setup,"ema9_15m":e9,
-                    "ema20_15m":e20_15,"entryTrigger15m":True,"tpMode":"1H_FIVE_CANDLE_STRUCTURE",
+                    "ema20_15m":e20_15,"entryTrigger15m":True,"tpMode":"1H_TWELVE_CANDLE_STRUCTURE",
                     "exitMode":"TP_ONLY_NO_SL"}}
         checks["开仓条件"]="通过：4小时趋势、1小时回调、15分钟确认全部通过"
     return {"checks":checks,"side":trend,"setup":setup,"signal":candidate,"target":target,

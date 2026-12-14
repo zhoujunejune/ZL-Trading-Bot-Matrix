@@ -728,3 +728,21 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"无法唯一识别"):
             live_engine.install_tp_only(Fake(),trade,info,True)
 
+
+
+class TwelveCandleTakeProfitTests(unittest.TestCase):
+    def test_structural_take_profit_uses_twelve_closed_hourly_candles(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
+             patch.object(live_engine,"_structural_target_1h",return_value=51000.0) as structure, \
+             patch.object(live_engine,"minimum_net_profit_target",return_value=52000.0), \
+             patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2):
+            target,level=live_engine.structural_take_profit(api,trade,50000.0,{})
+        structure.assert_called_once_with(list(range(12)),"BUY",50000.0,
+                                          lookback=live_engine.TP_STRUCTURE_LOOKBACK_1H)
+        self.assertEqual(live_engine.TP_STRUCTURE_LOOKBACK_1H,12)
+        self.assertEqual(level,51000.0)
+        self.assertEqual(target,52000.0)
