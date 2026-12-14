@@ -8,6 +8,7 @@ on:
       - feature/haipai-swing-4h-1h-15m-tp1usdc-20261214
     paths:
       - "futures-bot-v1/**"
+      - "mobile-app/**"
       - ".github/workflows/zl-futures-bot-v1-test.yml"
   workflow_dispatch:
 permissions:
@@ -28,6 +29,10 @@ jobs:
       - name: Run unit tests without network or trading keys
         working-directory: futures-bot-v1
         run: python -m unittest discover -v -p 'test_*.py'
+      - name: Validate mobile app scripts and UI regression tests
+        run: |
+          node --check mobile-app/app.js
+          node --test mobile-app/futures-paper-ui.test.mjs mobile-app/genius-position.test.mjs mobile-app/manual-real-trade-counter.test.mjs
       - name: Check inline browser JavaScript syntax
         working-directory: futures-bot-v1
         run: |
