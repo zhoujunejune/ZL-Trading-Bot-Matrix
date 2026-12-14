@@ -1,5 +1,5 @@
 name: Haipai BTCUSDC post-deploy read-only verification
-# Triggered after V5.7 diagnostics-aligned production deployment.
+# Read-only verification for the 4h/1h/15m BTCUSDC swing strategy release.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
@@ -95,6 +95,10 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
+              assert status['strategyVersion']=='BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H', 'STRATEGY_VERSION_MISMATCH'
+              kline_status=(status['marketStream'].get('klines') or {})
+              for tf in ('15m','1h','4h'):
+                  assert (kline_status.get(tf) or {}).get('fresh') is True, 'KLINE_STREAM_STALE_'+tf
               assert status['halted'] is False, 'ENGINE_HALTED'
               assert status['pendingOrderUncertain'] is False, 'PENDING_ORDER_UNCERTAIN'
               assert status['perSymbolPositionLimit']==6, 'PER_SYMBOL_LIMIT_MISMATCH'
