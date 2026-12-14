@@ -69,9 +69,9 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近5根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
 });
 
-test("live panel exposes current signal scan and concrete no-entry diagnostics",()=>{
+test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
-    "futuresCheck30m","futuresCheck15m","futuresCheck5m","futuresCheck1m","futuresCheck15mTP",
+    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP",
     "futuresBollingerContext","futuresTargetPrice","futuresSignalReason"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
@@ -94,7 +94,7 @@ test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>
 });
 
 
-test("live futures UI exposes the 0.5 USDC estimated net-profit floor without inventing old-position estimates",()=>{
+test("live futures UI exposes the 1 USDC estimated net-profit floor without inventing old-position estimates",()=>{
   for(const label of ["止盈净利润目标","当前止盈预计净利润","利润下限外移","旧仓未记录"])
     assert.ok(js.includes(label),label);
   for(const field of ["tp_min_net_profit_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
@@ -103,7 +103,7 @@ test("live futures UI exposes the 0.5 USDC estimated net-profit floor without in
   assert.ok(js.includes('Number(estimated).toFixed(4)+" USDC"'));
   assert.ok(js.includes(':"旧仓未记录，暂不可估算"'));
   assert.ok(js.includes(':"旧仓未记录"'));
-  assert.ok(html.includes("预计净利润目标≥0.5 USDC"));
+  assert.ok(html.includes("预计净利润目标≥1 USDC"));
 });
 
 test("futures position capacity is shown independently for long and short, up to three each",()=>{
