@@ -41,17 +41,17 @@ class MarketStreamTests(unittest.TestCase):
         import time
         now = int(time.time() * 1000)
         stream = MarketStream()
-        payload = {"stream":"btcusdc@kline_1m","data":{
+        payload = {"stream":"btcusdc@kline_15m","data":{
             "e":"kline","E":now,"s":"BTCUSDC","k":{
-                "t":now-now%60000,"T":now-now%60000+59999,"s":"BTCUSDC","i":"1m",
+                "t":now-now%900000,"T":now-now%900000+899999,"s":"BTCUSDC","i":"15m",
                 "o":"65000","c":"65020","h":"65030","l":"64990","v":"12.5",
                 "n":30,"x":False,"q":"812500","V":"7","Q":"455000"}}}
         stream._on_message(None, json.dumps(payload))
-        rows = stream.get_klines("1m", 1)
+        rows = stream.get_klines("15m", 1)
         self.assertIsNotNone(rows)
         self.assertEqual(rows[-1][4], "65020")
         self.assertFalse(rows[-1][11])
-        self.assertTrue(stream.snapshot()["klines"]["1m"]["fresh"])
+        self.assertTrue(stream.snapshot()["klines"]["15m"]["fresh"])
 
     def test_stale_mark_is_not_used_even_when_trade_stream_is_active(self):
         stream=MarketStream()
