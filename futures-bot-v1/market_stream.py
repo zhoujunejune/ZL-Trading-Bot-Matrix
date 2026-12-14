@@ -5,8 +5,8 @@ import time
 
 import websocket
 
-INTERVALS = ("1m", "3m", "5m", "15m", "30m")
-KLINE_STALE_AFTER = {"1m": 5.0, "3m": 8.0, "5m": 10.0, "15m": 20.0, "30m": 30.0}
+INTERVALS = ("15m", "1h", "4h")
+KLINE_STALE_AFTER = {"15m": 20.0, "1h": 90.0, "4h": 300.0}
 KLINE_LIMIT = 500
 STREAM_NAMES = [
     "btcusdc@markPrice@1s",
