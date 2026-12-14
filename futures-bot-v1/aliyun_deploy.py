@@ -85,7 +85,7 @@ bash futures-bot-v1/install_aliyun.sh
 # Risk-lock recovery is deliberately excluded from deployment. Existing halt state is preserved.
 # Read-only production market-stream diagnostic via the local status endpoint.
 python3 - <<'PY'
-import json, time, urllib.request
+import json, subprocess, time, urllib.request
 url='http://127.0.0.1:10000/status'
 last=None
 payload=None
@@ -98,7 +98,7 @@ for attempt in range(20):
         klines=stream.get('klines') or {{}}
         ready=bool(stream.get('fresh') and all(
             (klines.get(tf) or {{}}).get('fresh')
-            for tf in ('1m','5m','15m','30m')
+            for tf in ('15m','1h','4h')
         ))
         if ready:
             break
