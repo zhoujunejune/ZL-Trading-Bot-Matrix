@@ -96,7 +96,7 @@ jobs:
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
               assert status['strategyVersion']=='BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H', 'STRATEGY_VERSION_MISMATCH'
-              kline_status=(status['marketStream'].get('klines') or {})
+              kline_status=(ms.get('klines') or {})
               for tf in ('15m','1h','4h'):
                   assert (kline_status.get(tf) or {}).get('fresh') is True, 'KLINE_STREAM_STALE_'+tf
               assert status['halted'] is False, 'ENGINE_HALTED'
