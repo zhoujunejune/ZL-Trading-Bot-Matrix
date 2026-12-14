@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.0"; // Swing strategy diagnostics: 4h/1h/15m; web-only release.
+const APP_VERSION="1.6.1"; // Swing strategy diagnostics: 4h/1h/15m; 12x1h structural TP.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -606,7 +606,7 @@ function renderFuturesStatus(s){
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近5根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损");
+ put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损");
  const checks=scan.checks||{};
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
@@ -663,7 +663,7 @@ function renderFuturesStatus(s){
  const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").length;
  const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").length;
  put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单 "+longCount+"/3（剩余 "+Math.max(0,3-longCount)+"） · 空单 "+shortCount+"/3（剩余 "+Math.max(0,3-shortCount)+"）":"需先切换币安双向持仓模式");
- put("futuresRisk","最近5根已收盘1小时结构止盈 · 预计净利润目标≥1 USDC · 不设止损");
+ put("futuresRisk","最近12根已收盘1小时结构止盈 · 预计净利润目标≥1 USDC · 不设止损");
  put("futuresDailyEntries",String(s.liveEntriesToday??s.entriesToday??"—"));
  const lossCount=s.liveConsecutiveLosses??s.dailyStopLosses??s.consecutiveLosses;
  const lossLimit=s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit);
