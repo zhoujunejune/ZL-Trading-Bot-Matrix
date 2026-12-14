@@ -1,4 +1,4 @@
-""""BTCUSDC swing model: 4h trend, 1h pullback, 15m confirmation."""
+"""BTCUSDC swing model: 4h trend, 1h pullback, 15m confirmation."""
 import time
 
 STRATEGY_VERSION = "BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H"
