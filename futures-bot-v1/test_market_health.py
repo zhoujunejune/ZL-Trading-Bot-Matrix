@@ -13,9 +13,9 @@ class MarketFreshnessTests(unittest.TestCase):
         data=market_health.snapshot(True,now=1000)
         self.assertEqual(data["status"],"waiting_first_market_data")
         self.assertIsNone(data["lastSuccessAt"])
-    def test_fresh_5m_candle(self):
+    def test_fresh_15m_candle(self):
         result=market_health.record("/fapi/v1/klines",
-                  {"symbol":"BTCUSDC","interval":"5m"},
+                  {"symbol":"BTCUSDC","interval":"15m"},
                   [[900000,0,0,0,"100"]],now=1000)
         self.assertTrue(result)
         s=market_health.snapshot(True,now=1030)
@@ -28,16 +28,16 @@ class MarketFreshnessTests(unittest.TestCase):
                 self.assertTrue(market_health.record("/fapi/v1/klines",
                     {"symbol":"BTCUSDC","interval":interval},
                     [[900000,0,0,0,"100",0,999999]],now=1000))
-    def test_usdc_5m_candle(self):
+    def test_usdc_15m_candle(self):
         self.assertTrue(market_health.record("/fapi/v1/klines",
-              {"symbol":"BTCUSDC","interval":"5m"},
+              {"symbol":"BTCUSDC","interval":"15m"},
               [[900000,0,0,0,"100"]],now=1000))
         self.assertEqual(market_health.snapshot(True,now=1010)["symbol"],"BTCUSDC")
     def test_stale_input_not_counted_as_success(self):
         self.assertFalse(market_health.record("/fapi/v1/klines",
-                          {"symbol":"BTCUSDC","interval":"5m"},
-                          [[1000,0,0,0,"100"]],now=1000))
-        self.assertEqual(market_health.snapshot(True,now=1000)["status"],"waiting_first_market_data")
+                          {"symbol":"BTCUSDC","interval":"15m"},
+                          [[0,0,0,0,"100"]],now=2000))
+        self.assertEqual(market_health.snapshot(True,now=2000)["status"],"waiting_first_market_data")
     def test_success_becomes_stale_without_refresh(self):
         market_health.record("/fapi/v1/premiumIndex",{"symbol":"BTCUSDC"},
                              {"markPrice":"100","time":1000000},now=1000)
