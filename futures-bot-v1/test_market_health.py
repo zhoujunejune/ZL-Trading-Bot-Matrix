@@ -23,7 +23,7 @@ class MarketFreshnessTests(unittest.TestCase):
         self.assertEqual(s["lastSuccessAgeSeconds"],30)
         self.assertEqual(s["symbol"],"BTCUSDC")
     def test_all_mtf_intervals_are_observed(self):
-        for interval in ("1m","15m","30m"):
+        for interval in ("15m","1h","4h"):
             with self.subTest(interval=interval):
                 self.assertTrue(market_health.record("/fapi/v1/klines",
                     {"symbol":"BTCUSDC","interval":interval},
