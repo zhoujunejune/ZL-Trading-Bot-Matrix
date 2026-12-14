@@ -139,7 +139,7 @@ def diagnose(c4h,c1h,c15,now_ms=None):
     ages={k:max(0,round((now_ms-v)/1000,1)) if v is not None else None for k,v in closes.items()}
     unmet=[f"{k}：{v}" for k,v in checks.items() if not v.startswith("通过")]
     reason="全部真实开仓条件通过，已形成候选信号" if ev.get("signal") else "；".join(unmet) if unmet else ev.get("data_error") or "等待有效入场条件"
-    return {"status":"SIGNAL" if ev.get("signal") else "WAIT","reason":reason,"checks":checks,"signal":ev.get("signal"),
+    return {"status":"SIGNAL" if ev.get("signal") else "WAIT","strategyVersion":STRATEGY_VERSION,"reason":reason,"checks":checks,"signal":ev.get("signal"),
             "klineCount":counts,"formingKlinesExcluded":{k:x[1] for k,x in zip(("4h","1h","15m"),filtered)},
             "candleCloseAt":closes,"candleAgeSeconds":ages,"requiredKlines":{"4h":205,"1h":55,"15m":25},
             "side":ev.get("side"),"setup":ev.get("setup"),"targetPrice":ev.get("target"),
