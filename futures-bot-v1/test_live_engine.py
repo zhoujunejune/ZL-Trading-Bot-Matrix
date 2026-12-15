@@ -662,6 +662,43 @@ class StaleManualExitLockRecoveryTests(unittest.TestCase):
         save.assert_not_called()
         disarm.assert_not_called()
 
+    def test_known_5m_cache_keyerror_recovers_only_after_tp_is_persistently_identified(self):
+        state=live_engine.blank()
+        state["halt"]=True
+        state["halt_reason"]="Live cycle failure: KeyError: '5m'"
+        state["live_positions"]["BTCUSDC:LONG"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+            "qty":0.002,"entry":50950.1,"exit_mode":"TP_ONLY",
+            "tp":51500.0,"tp_algo_id":2000001838580012
+        }
+        with patch.object(live_engine,"persist") as save, \
+             patch.object(live_engine.live_control,"save_enabled") as disarm:
+            recovered=live_engine.recover_stale_manual_exit_lock(state)
+        self.assertTrue(recovered)
+        self.assertFalse(state["halt"])
+        self.assertIsNone(state["halt_reason"])
+        self.assertEqual(state["live_positions"]["BTCUSDC:LONG"]["tp_algo_id"],2000001838580012)
+        self.assertTrue(state["halt_recovery_audit"][-1]["exchangeOrdersUntouched"])
+        self.assertTrue(state["halt_recovery_audit"][-1]["liveTradingSwitchRemainsOff"])
+        save.assert_called_once_with(state)
+        disarm.assert_called_once_with(False)
+
+    def test_known_5m_cache_keyerror_does_not_recover_without_tp_identity(self):
+        state=live_engine.blank()
+        state["halt"]=True
+        state["halt_reason"]="Live cycle failure: KeyError: '5m'"
+        state["live_positions"]["BTCUSDC:LONG"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+            "qty":0.002,"entry":50950.1,"exit_mode":"TP_ONLY","tp_algo_id":None
+        }
+        with patch.object(live_engine,"persist") as save, \
+             patch.object(live_engine.live_control,"save_enabled") as disarm:
+            recovered=live_engine.recover_stale_manual_exit_lock(state)
+        self.assertFalse(recovered)
+        self.assertTrue(state["halt"])
+        save.assert_not_called()
+        disarm.assert_not_called()
+
     def test_unrelated_lock_reason_is_not_cleared(self):
         state=live_engine.blank()
         state["halt"]=True
