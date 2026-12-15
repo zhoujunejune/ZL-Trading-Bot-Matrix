@@ -112,14 +112,14 @@ class SwingStrategyTests(unittest.TestCase):
               patch.object(mtf_strategy,"_atr",return_value=10.0)):
             accepted=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNotNone(accepted["signal"])
-        self.assertTrue(accepted["checks"]["5分钟时机确认"].startswith("通过"))
+        self.assertTrue(accepted["checks"]["5分钟入场触发"].startswith("通过"))
         rows5[-1]=candle(29*300000,102,103,99,100,300000)
         with (patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
               patch.object(mtf_strategy,"_ema",side_effect=side_effect),
               patch.object(mtf_strategy,"_atr",return_value=10.0)):
             rejected=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNone(rejected["signal"])
-        self.assertTrue(rejected["checks"]["5分钟时机确认"].startswith("未满足"))
+        self.assertTrue(rejected["checks"]["5分钟入场触发"].startswith("未满足"))
 
     def test_five_minute_diagnostics_fail_closed_when_data_is_missing(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),[],now_ms=10**12)
