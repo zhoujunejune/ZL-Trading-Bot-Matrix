@@ -1,4 +1,6 @@
 import unittest
+from unittest.mock import patch
+import mtf_strategy
 from mtf_strategy import _closed_klines, _structural_target_1h, execution_levels, signal, signals, diagnose, STRATEGY_VERSION
 from live_engine import STRATEGY_VERSION as LIVE_ENGINE_STRATEGY_VERSION
 
@@ -27,6 +29,24 @@ class SwingStrategyTests(unittest.TestCase):
         rows=[candle(i*3600000,100,h,l,100,3600000) for i,(h,l) in enumerate([(108,92),(107,93),(106,94),(105,95),(104,96),(103,97),(102,98),(101,99)])]
         self.assertEqual(_structural_target_1h(rows,"BUY",100),101)
         self.assertEqual(_structural_target_1h(rows,"SELL",100),99)
+    def test_entry_gate_uses_twelve_candle_target_when_latest_five_have_no_target(self):
+        rows4=flat(230,14400000,100)
+        rows1=[candle(i*3600000,100,101,99,100,3600000) for i in range(100)]
+        # Only the older seven candles in the 12-candle window contain a target above entry.
+        for i in range(88,95):
+            rows1[i]=candle(i*3600000,100,110,99,100,3600000)
+        rows1[-1]=candle(99*3600000,100,101,99,101,3600000)
+        rows15=flat(100,900000,100)
+        rows15[-2]=candle(98*900000,100,102,99,101,900000)
+        rows15[-1]=candle(99*900000,100,103,99,102,900000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)), \\
+             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,101.0,100.0]), \\
+             patch.object(mtf_strategy,"_atr",return_value=10.0):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15)
+        self.assertIsNotNone(result["signal"])
+        self.assertAlmostEqual(result["signal"]["targetStructure"],110.0)
+        self.assertTrue(result["checks"]["1小时结构止盈"].startswith("通过"))
+
     def test_stop_math_helper_unchanged(self):
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)
         self.assertAlmostEqual(execution_levels("SELL",48000,47000)["stop"],48400)
