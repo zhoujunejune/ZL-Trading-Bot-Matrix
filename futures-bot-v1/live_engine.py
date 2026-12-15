@@ -1,6 +1,7 @@
 """BTCUSDC real-order engine using BTCUSDC_USER_STRATEGY_V1.
 Real orders remain disabled unless the owner switch is explicitly enabled.
-Never adopts foreign positions, retries uncertain entries, or fabricates fills.
+Registers existing BTCUSDC account positions in the shared TP/add-entry ledger by design;
+reconciles uncertain entries before any retry and never fabricates fills.
 """
 import datetime as dt
 from zoneinfo import ZoneInfo
@@ -148,10 +149,10 @@ def structural_take_profit(api, trade, average_entry, info):
     if structure is None:
         raise RuntimeError("最近12根已收盘1小时K线没有可用的结构止盈位")
 
-    # Keep the existing structure-first behavior and cost offset. The profit floor
-    # can move the target farther only when the structure target is too close.
-    fee_slip=entry*(2*float(bot.TAKER_FEE)+2*float(bot.PAPER_SLIPPAGE))
-    structural_target=structure-fee_slip if trade["side"]=="BUY" else structure+fee_slip
+    # The net-profit estimator already deducts both-side fees and slippage.
+    # Keep the structural level unchanged; only the minimum-net-profit floor
+    # may move the trigger farther when the structure target is too close.
+    structural_target=structure
     floor_target=minimum_net_profit_target(
         trade["side"],entry,float(trade.get("qty") or 0),info,MIN_NET_PROFIT_USDC)
     target=max(structural_target,floor_target) if trade["side"]=="BUY" else min(structural_target,floor_target)
@@ -1112,8 +1113,9 @@ def tick(api,state,hedge):
         state["last_scan"]["executionLevels"]={"valid":True,"entryPrice":price,"exitMode":"MANUAL"}
         asset=bot.margin_asset(sym)
         wallet=available[asset]
-        # The user-entered amount is isolated margin in USDC. Keep the
-        # existing server-side leverage unchanged; size notional = margin × leverage.
+        # The user-entered amount is the per-entry margin budget in USDC.
+        # The account remains Cross margin; keep configured leverage unchanged.
+        # Size notional = user-entered margin budget × leverage.
         if margin_usdc>wallet:
             state["last_scan"].update({"status":"BLOCKED","reason":"设置的单笔保证金超过当前 USDC 可用余额"})
             persist(state);continue
