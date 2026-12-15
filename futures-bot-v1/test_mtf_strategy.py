@@ -57,7 +57,8 @@ class SwingStrategyTests(unittest.TestCase):
             result=mtf_strategy._evaluate(rows4,rows1,rows15)
         self.assertIsNotNone(result["signal"])
         self.assertAlmostEqual(result["signal"]["targetStructure"],110.0)
-        self.assertEqual(result["signal"]["targetStructure"],110.0)\n        self.assertIn("结构位有效",result["checks"]["1小时结构止盈"])
+        self.assertEqual(result["signal"]["targetStructure"],110.0)
+        self.assertIn("结构位有效",result["checks"]["1小时结构止盈"])
 
     def test_recent_hourly_pullback_can_confirm_on_later_closed_hour(self):
         rows4=flat(230,14400000,100)
