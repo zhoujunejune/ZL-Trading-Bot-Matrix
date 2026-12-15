@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
