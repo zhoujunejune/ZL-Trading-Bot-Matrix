@@ -25,7 +25,7 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <h2>真实交易总开关</h2><div id="switch" style="font-size:25px;font-weight:800" class="bad">读取中</div>
 <div class="row"><button id="start" onclick="toggle(true)">开启实盘自动交易</button><button class="off" id="stop" onclick="toggle(false)">关闭实盘新开仓</button></div>
 <div id="message" aria-live="polite"></div>
-<small>仅 BTCUSDC 永续。手动出场模式：机器人只提交开仓单，不创建或管理止盈、止损委托；平仓由你自行在交易所处理。服务重启后实盘开关自动关闭。</small>
+<small>仅 BTCUSDC 永续。机器人自动维护自己创建的止盈委托，不创建、修改或撤销止损委托；止损由你在币安手动管理。不会接管或撤销你的手动止盈止损。服务重启后实盘开关自动关闭。</small>
 </section>
 <section class="card" id="live-params">
 <h2>每笔开仓投入金额</h2><p class="muted">仅填写每笔投入的保证金，单位 USDC。系统按当前服务器已有杠杆配置计算下单数量；这里不提供也不修改杠杆。</p>
@@ -46,7 +46,7 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 </div><div class="muted" id="blocker" style="margin-top:10px"></div></section>
 <section class="card"><h2>BTCUSDC 行情（实时价格）</h2><div id="prices" class="grid">加载中…</div>
 <small>只监控 BTCUSDC 一个交易品种；最多一笔机器人记录的实盘持仓。关闭开关只停止新的开仓，不会替你平仓。</small></section>
-<section class="card"><h2>交易所实盘持仓（手动出场）</h2><div id="positions">加载中…</div>
+<section class="card"><h2>交易所实盘持仓（机器人止盈 / 手动止损）</h2><div id="positions">加载中…</div>
 <small>仅显示机器人已记录并核对的持仓。显示价格和浮动盈亏为估算，订单成交以币安记录为准。</small></section>
 <section class="card"><h2>近期实盘平仓记录</h2><div id="trades">加载中…</div>
 <small>历史模拟交易不计入实盘盈亏。遇到订单结果不明、未归属真实持仓或交易所 API 异常时暂停新开仓，防止重复下单。</small></section>
@@ -132,7 +132,7 @@ async function saveParams(){
 async function toggle(enabled){
  if(busy)return;
  if(enabled&&paramsDirty){$("message").textContent="请先保存新设置的杠杆与投资比例，再开启实盘。";return}
- if(enabled&&!confirm("确认开启 BTCUSDC 永续实盘开仓？机器人只负责开仓，不设置止盈止损；平仓需要你自行操作，可能损失全部投入保证金。"))return;
+ if(enabled&&!confirm("确认开启 BTCUSDC 永续实盘开仓？机器人会按策略开仓并自动维护机器人自己的止盈委托；不会创建、修改或撤销止损委托，止损由你自行管理。请确认账户与风险。"))return;
  busy=true;$("start").disabled=true;$("stop").disabled=true;$("message").textContent="正在校验账户并保存…";
  try{
   const r=await fetch("/api/control",{method:"POST",credentials:"same-origin",
