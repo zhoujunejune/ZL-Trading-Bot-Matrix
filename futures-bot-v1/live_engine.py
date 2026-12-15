@@ -1269,7 +1269,7 @@ def add_entry_monitor_snapshot(state,quotes):
     signal_fresh=scan_fresh and signal_status in ("SIGNAL","CANDIDATE","ORDERING")
     result={}
     for side in ("BUY","SELL"):
-        slot=position_key("BTCUSDC",position_side(side,True))
+        slot=position_key("BTCUSDC",position_side(side,HEDGE_MODE))
         trade=state.get("live_positions",{}).get(slot)
         if trade and str(trade.get("side") or "").upper()!=side:
             trade=None
