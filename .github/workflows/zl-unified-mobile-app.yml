@@ -63,7 +63,7 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.0"' in js
+          assert 'APP_VERSION="1.6.1"' in js
           assert m['name']=='海派 BTCUSDC' and m['short_name']=='海派 BTCUSDC'
           assert '<title>海派 BTCUSDC</title>' in html
           assert m['start_url']=='/app/#futures'
