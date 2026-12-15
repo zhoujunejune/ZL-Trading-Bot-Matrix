@@ -1257,6 +1257,8 @@ def add_entry_monitor_snapshot(state,quotes):
     for side in ("BUY","SELL"):
         slot=position_key("BTCUSDC",position_side(side,HEDGE_MODE))
         trade=state.get("live_positions",{}).get(slot)
+        if trade and str(trade.get("side") or "").upper()!=side:
+            trade=None
         count=entry_count(trade) if trade else 0
         expected=count+1
         required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC if count==2 else None
