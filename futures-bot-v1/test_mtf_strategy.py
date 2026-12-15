@@ -39,9 +39,11 @@ class SwingStrategyTests(unittest.TestCase):
         rows15=flat(100,900000,100)
         rows15[-2]=candle(98*900000,100,102,99,101,900000)
         rows15[-1]=candle(99*900000,100,103,99,102,900000)
-        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)), \\
-             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,101.0,100.0]), \\
-             patch.object(mtf_strategy,"_atr",return_value=10.0):
+        with (
+            patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
+            patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,101.0,100.0]),
+            patch.object(mtf_strategy,"_atr",return_value=10.0),
+        ):
             result=mtf_strategy._evaluate(rows4,rows1,rows15)
         self.assertIsNotNone(result["signal"])
         self.assertAlmostEqual(result["signal"]["targetStructure"],110.0)
