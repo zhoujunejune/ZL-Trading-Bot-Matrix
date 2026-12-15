@@ -912,3 +912,34 @@ class SignalConsumptionTests(unittest.TestCase):
         self.assertTrue(live_engine.claim_signal_for_entry(state,slot,key,True))
         self.assertEqual(state["last_signals"][slot],key)
         self.assertFalse(live_engine.claim_signal_for_entry(state,slot,key,True))
+
+
+class AddEntryV2SignalAndAuditTests(unittest.TestCase):
+    def test_strategy_signal_must_belong_to_current_closed_15m_candle_window(self):
+        now=1_800_000_000_000
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000},now))
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-16*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-31*60*1000-1},now))
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-30*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-14*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now+1},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({},now))
+
+    def test_add_entry_state_events_are_deduplicated_per_signal_and_capped(self):
+        state=live_engine.blank()
+        trade={"side":"BUY","positionSide":"LONG","entry":90000.0,
+               "entry_orders":[{"price":90000.0,"qty":0.01}]}
+        self.assertTrue(live_engine.record_add_entry_event(
+            state,"READY","BTCUSDC:LONG",trade,signalKey="signal-1"))
+        self.assertFalse(live_engine.record_add_entry_event(
+            state,"READY","BTCUSDC:LONG",trade,signalKey="signal-1"))
+        for index in range(110):
+            live_engine.record_add_entry_event(state,"DISTANCE_TRIGGERED","BTCUSDC:LONG",trade,
+                                               signalKey=f"distance-{index}")
+        self.assertEqual(len(state["add_entry_history"]),100)
+        self.assertEqual(state["add_entry_history"][-1]["signalKey"],"distance-109")
+
+    def test_atr_reference_is_unavailable_without_closed_hourly_history(self):
+        result=live_engine.add_entry_volatility_reference([],50000.0,now_ms=1_800_000_000_000)
+        self.assertFalse(result["available"])
+        self.assertTrue(result["reason"])

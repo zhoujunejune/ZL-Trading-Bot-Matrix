@@ -49,6 +49,54 @@ def position_key(symbol, position_side):
 MAX_ENTRIES_PER_DIRECTION=3
 SECOND_ENTRY_DISTANCE_USDC=6000.0
 THIRD_ENTRY_DISTANCE_USDC=8000.0
+ADD_SIGNAL_MAX_AGE_MS=31*60*1000
+
+
+def add_entry_signal_is_fresh(candidate, now_ms=None):
+    """A 15m signal is valid only for its closed candle and a short handoff window."""
+    now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
+    try:
+        candle_open=int(candidate.get("candle_close") or 0)
+    except (TypeError,ValueError,OverflowError):
+        return False
+    age=now_ms-candle_open
+    # The strategy field is the 15m candle OPEN timestamp. A closed candle
+    # remains the latest confirmed signal throughout the following 15m bar;
+    # allow that full 30m open-to-next-close window plus one minute of handoff.
+    return candle_open>0 and 15*60*1000<=age<=ADD_SIGNAL_MAX_AGE_MS
+
+
+def record_add_entry_event(state, event, slot, trade=None, **details):
+    """Append one deduplicated, durable add-entry state transition."""
+    signal_key=details.get("signalKey")
+    history=state.setdefault("add_entry_history",[])
+    if signal_key and any(x.get("event")==event and x.get("slot")==slot
+                          and x.get("signalKey")==signal_key for x in history[-30:]):
+        return False
+    row={"event":event,"slot":slot,"side":(trade or {}).get("side") or details.pop("side",None),
+         "positionSide":(trade or {}).get("positionSide"),
+         "entryCount":entry_count(trade) if trade else details.pop("entryCount",None),
+         "at":int(time.time()),**details}
+    history.append(row)
+    state["add_entry_history"]=history[-100:]
+    return True
+
+
+def add_entry_volatility_reference(candles, price, now_ms=None):
+    """Expose closed-1h ATR as context only; it never changes the fixed add gate."""
+    closed,_=_closed_klines(candles,int(time.time()*1000) if now_ms is None else int(now_ms))
+    if len(closed)<15 or not price or float(price)<=0:
+        return {"available":False,"reason":"至少需要15根已收盘1小时K线"}
+    true_ranges=[]
+    previous=float(closed[-15][4])
+    for row in closed[-14:]:
+        high=float(row[2]);low=float(row[3]);close=float(row[4])
+        true_ranges.append(max(high-low,abs(high-previous),abs(low-previous)))
+        previous=close
+    atr=sum(true_ranges)/len(true_ranges)
+    current=float(price)
+    return {"available":True,"timeframe":"1h","atrUSDC":round(atr,4),
+            "atrPercent":round(atr/current*100,4),"distanceInATR":None,"referenceOnly":True}
 
 
 def _entry_ledger(trade):
@@ -1056,9 +1104,14 @@ def tick(api,state,hedge):
             persist(state);continue
         c4h=api.candles(sym,"4h",250);c1h=api.candles(sym,"1h",100)
         c15=api.candles(sym,"15m",100)
-        side_candidates=user_strategy_signals(c4h,c1h,c15)
+        raw_side_candidates=user_strategy_signals(c4h,c1h,c15)
+        now_ms=int(time.time()*1000)
+        side_candidates=[candidate for candidate in raw_side_candidates
+                         if add_entry_signal_is_fresh(candidate,now_ms)]
+        stale_signal_count=len(raw_side_candidates)-len(side_candidates)
         diag=strategy_diagnose(c4h,c1h,c15)
         gate_price=float(api.mark(sym))
+        volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None
         preview_qty=0.0
         preview_status="等待有效的12根已收盘1小时摆动结构位"
@@ -1113,7 +1166,9 @@ def tick(api,state,hedge):
                             "estimatedTakeProfitEntryPrice":gate_price if preview else None,
                             "estimatedTakeProfitQty":preview_qty if preview else None,
                             "estimatedTakeProfitStatus":preview_status,
-                            "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources)}
+                            "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
+                            "addEntryVolatility":volatility_reference,
+                            "staleStrategySignalsDiscarded":stale_signal_count}
         if not side_candidates:
             persist(state);continue
         candidate_sides=[]
@@ -1130,9 +1185,16 @@ def tick(api,state,hedge):
             activation=state.get("add_entry_eligibility",{}).get(slot)
             allowed,gate_reason,prior_count=directional_add_eligibility(
                 existing,candidate["side"],gate_price,activation)
-            if allowed and claim_signal_for_entry(state,slot,key,True):
+            if allowed and state["last_signals"].get(slot)!=key:
                 candidate["execution_price"]=gate_price
                 candidate["add_entry_count"]=prior_count+1
+                if existing and prior_count>0:
+                    record_add_entry_event(state,"READY",slot,existing,
+                        signalKey=key,signalCandleOpenAt=candidate.get("candle_close"),
+                        signalAgeSeconds=max(0,round((int(time.time()*1000)-int(candidate.get("candle_close") or 0))/1000,1)),
+                        referencePrice=(activation or {}).get("referencePrice"),
+                        distanceUSDC=(activation or {}).get("distanceUSDC"),
+                        requiredDistanceUSDC=(activation or {}).get("requiredDistanceUSDC"))
                 candidates.append((candidate,key,market,slot))
             elif not allowed:
                 state["last_scan"]["addEntryGate"]={"allowed":False,"entryCount":prior_count,
@@ -1143,6 +1205,9 @@ def tick(api,state,hedge):
         state["last_scan"]={**state["last_scan"],"status":"SIGNAL",
             "side":first["side"],"candidateSides":candidate_sides,
             "signalPrice":first["price"],
+            "signalCandleOpenAt":first.get("candle_close"),
+            "signalAgeSeconds":max(0,round((int(time.time()*1000)-int(first.get("candle_close") or 0))/1000,1)),
+            "signalFresh":add_entry_signal_is_fresh(first),
             "reason":block_reason or "多周期确认通过；新仓仅设置结构止盈",
             "setup":first.get("setup"),"exitMode":"TP_ONLY_NO_SL"}
         persist(state)
@@ -1155,7 +1220,9 @@ def tick(api,state,hedge):
     for s,key,market,slot in candidates:
         if not live_control.read()["enabled"]:break
         sym=s["symbol"]
-        state["last_scan"]={"status":"CANDIDATE","reason":"策略信号和已激活的方向补仓资格均满足，正在核验交易所数量规则",
+        if not claim_signal_for_entry(state,slot,key,True):
+            continue
+        state["last_scan"]={"status":"CANDIDATE","reason":"当前15分钟策略信号与已激活的方向补仓资格均满足，正在核验交易所数量规则",
                             "side":s["side"],"signalPrice":s["price"],
                             "entryCount":s.get("add_entry_count",1),
                             "executionPrice":s.get("execution_price"),
@@ -1178,13 +1245,31 @@ def tick(api,state,hedge):
         if q<=0:
             state["last_scan"].update({"status":"BLOCKED","reason":"该保证金对应的下单数量未达到币安最小下单量或精度要求"})
             persist(state);continue
-        state["last_scan"].update({"status":"ORDERING","reason":"信号与风控检查通过，正在提交订单"})
+        state["last_scan"].update({"status":"ORDERING","reason":"15分钟信号与补仓条件通过，正在提交订单"})
+        if entry_count(state["live_positions"].get(slot,{}))>0:
+            record_add_entry_event(state,"ORDER_PENDING",slot,state["live_positions"].get(slot),
+                                   signalKey=key,executionPrice=price,requestedQty=q)
         persist(state)
-        entered=enter(api,state,s,q,market,hedge,controls["leverage"])
+        try:
+            entered=enter(api,state,s,q,market,hedge,controls["leverage"])
+        except Exception as entry_exc:
+            if entry_count(state["live_positions"].get(slot,{}))>0:
+                record_add_entry_event(state,"FAILED",slot,state["live_positions"].get(slot),
+                    signalKey=key,errorClass=type(entry_exc).__name__,error=str(entry_exc)[:180])
+                persist(state)
+            raise
         if not entered:
-            state["last_scan"].update({"status":"BLOCKED","reason":"交易所已确认本次订单未被接受；本根1分钟信号不重复提交"})
+            if entry_count(state["live_positions"].get(slot,{}))>0:
+                record_add_entry_event(state,"ORDER_REJECTED",slot,state["live_positions"].get(slot),
+                    signalKey=key,executionPrice=price,requestedQty=q)
+            state["last_scan"].update({"status":"BLOCKED","reason":"交易所已确认本次订单未被接受；本根15分钟信号不重复提交"})
             persist(state)
             continue
+        filled_trade=state["live_positions"].get(slot)
+        if filled_trade and entry_count(filled_trade)>1:
+            record_add_entry_event(state,"FILLED",slot,filled_trade,
+                signalKey=key,fillAveragePrice=filled_trade.get("entry"),
+                positionQty=filled_trade.get("qty"),takeProfit=filled_trade.get("tp"))
         state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；该方向止盈已按最新1小时结构更新，机器人不管理止损",
             "entryCount":entry_count(state["live_positions"].get(slot,{})),
             "takeProfit":state["live_positions"].get(slot,{}).get("tp")})
@@ -1289,7 +1374,7 @@ def add_entry_monitor_snapshot(state,quotes):
         activation_valid=(isinstance(activation,dict) and
             activation.get("entryCount")==expected and activation.get("side")==side)
         threshold_met=bool(activation_valid)
-        signal_matched=bool(signal_fresh and signal_side==side)
+        signal_matched=bool(signal_fresh and scan.get("signalFresh",True) is not False and signal_side==side)
         if not trade:
             status="NO_POSITION"
             reason="当前方向没有持仓，补仓规则尚不适用"
@@ -1317,7 +1402,11 @@ def add_entry_monitor_snapshot(state,quotes):
             "thresholdTriggered":threshold_met,"signalMatched":signal_matched,
             "canAdd":bool(status=="READY"),"status":status,"reason":reason,
             "activation":activation if activation_valid else None,
-            "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh
+            "volatilityReference":(scan.get("addEntryVolatility") or {}),
+            "distanceInATR":(round(distance/float((scan.get("addEntryVolatility") or {}).get("atrUSDC")),3)
+                if distance is not None and float((scan.get("addEntryVolatility") or {}).get("atrUSDC") or 0)>0 else None),
+            "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh,
+            "signalAgeSeconds":scan.get("signalAgeSeconds"),"signalFresh":signal_fresh
         }
     return result
 

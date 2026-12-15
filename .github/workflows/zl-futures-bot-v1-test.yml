@@ -10,6 +10,7 @@ on:
       - hotfix/haipai-tp12-test-fixtures-20261214
       - fix/haipai-latched-add-eligibility-20261215
       - fix/haipai-live-sizing-ui-audit-20261215
+      - feat/haipai-add-entry-v2-20261215
       - fix/haipai-tp-structure-ui-20261215
       - fix/haipai-ci-state-isolation-position-count-ui-20261215
       - hotfix/haipai-tp4130-production-20261212
