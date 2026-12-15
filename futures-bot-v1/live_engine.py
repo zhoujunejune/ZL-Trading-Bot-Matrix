@@ -95,6 +95,14 @@ def directional_add_eligibility(trade, side, price):
     return False, f"等待第{count+1}笔补仓：不利偏离需严格超过{required:.0f} USDC（当前{max(0.0,distance):.2f}）", count
 
 
+def claim_signal_for_entry(state, slot, key, eligible):
+    """Consume a candle signal only after its directional add gate passes."""
+    if state["last_signals"].get(slot)==key or not eligible:
+        return False
+    state["last_signals"][slot]=key
+    return True
+
+
 MIN_NET_PROFIT_USDC=1.0
 
 
@@ -1006,12 +1014,11 @@ def tick(api,state,hedge):
             gate_price=float(api.mark(sym))
             existing=state["live_positions"].get(slot)
             allowed,gate_reason,prior_count=directional_add_eligibility(existing,candidate["side"],gate_price)
-            state["last_signals"][slot]=key
-            if allowed:
+            if allowed and claim_signal_for_entry(state,slot,key,True):
                 candidate["execution_price"]=gate_price
                 candidate["add_entry_count"]=prior_count+1
                 candidates.append((candidate,key,market,slot))
-            else:
+            elif not allowed:
                 state["last_scan"]["addEntryGate"]={"allowed":False,"entryCount":prior_count,
                     "reason":gate_reason,"executionPrice":gate_price}
                 bot.log("futures_directional_add_gate_wait",symbol=sym,positionSide=ps,
