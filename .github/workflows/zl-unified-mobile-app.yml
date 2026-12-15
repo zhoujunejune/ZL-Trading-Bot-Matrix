@@ -63,7 +63,7 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.1"' in js
+          assert 'APP_VERSION="1.6.2"' in js
           assert m['name']=='海派 BTCUSDC' and m['short_name']=='海派 BTCUSDC'
           assert '<title>海派 BTCUSDC</title>' in html
           assert m['start_url']=='/app/#futures'
@@ -116,7 +116,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近5根已收盘1小时K线结构设置止盈'),('/app/app.js','预计净利润目标≥1 USDC；不设置止损'),
+          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','预计净利润目标≥1 USDC；不设置止损'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
