@@ -493,7 +493,7 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(trade["tp_algo_id"],restored[0]["algoId"])
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
-    def test_owner_delegated_manual_tp_is_replaced_and_manual_sl_is_preserved(self):
+    def test_manual_tp_and_manual_sl_are_never_cancelled_during_refresh(self):
         api=self.FakeAPI()
         api.algos=[{"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                     "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
@@ -509,9 +509,10 @@ class TakeProfitReplacementTests(unittest.TestCase):
                          {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
             new_id=live_engine.refresh_tp_only(api,trade,info,True,52000.0)
-        self.assertEqual(api.deleted,["900"])
-        self.assertTrue(any(str(x["algoId"])==str(new_id) and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
+        self.assertEqual(api.deleted,[])
+        self.assertTrue(any(str(x["algoId"])=="900" and x["clientAlgoId"]=="MANUAL_TP" for x in api.algos))
         self.assertTrue(any(str(x["algoId"])=="901" and x["orderType"]=="STOP_MARKET" for x in api.algos))
+        self.assertTrue(any(str(x["algoId"])==str(new_id) and x["clientAlgoId"].startswith("ZLTP_") for x in api.algos))
 
     def test_take_profit_matching_never_matches_stop_loss(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG"}
@@ -742,23 +743,36 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
         refresh.assert_not_called()
         structural.assert_not_called()
 
-    def test_recovered_manual_tp_is_adopted_when_persisted_target_is_missing(self):
+    def test_recovered_manual_tp_is_not_adopted_or_cancelled(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
-               "entry":50000.0,"qty":0.01,"tp":None,"algo_ids":[]}
+               "entry":50000.0,"qty":0.01,"tp":50100.0,"algo_ids":[]}
         existing={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                   "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
                   "triggerPrice":"51500.0","algoId":789,"clientAlgoId":"MANUAL_TP",
                   "algoStatus":"NEW"}
         class Fake:
-            def call(self,*args,**kwargs):
-                raise AssertionError("Existing TP adoption must not submit or cancel orders")
-            def algo_open(self,symbol): return [existing]
-        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"}]}
-        aid=live_engine.install_tp_only(Fake(),trade,info,True)
-        self.assertEqual(aid,789)
-        self.assertEqual(trade["tp"],51500.0)
-        self.assertEqual(trade["tp_algo_id"],789)
-        self.assertEqual(trade["exit_mode"],"TP_ONLY")
+            def __init__(self): self.algos=[existing]; self.deleted=[]
+            def call(self,method,path,params=None,signed=False):
+                if method=="POST" and path=="/fapi/v1/algoOrder":
+                    row={**existing,"closePosition":False,"quantity":params["quantity"],
+                         "triggerPrice":params["triggerPrice"],"algoId":790,
+                         "clientAlgoId":params["clientAlgoId"]}
+                    self.algos.append(row)
+                    return {"algoId":790}
+                if method=="DELETE":
+                    self.deleted.append(str(params["algoId"]))
+                    raise AssertionError("Manual TP must never be cancelled")
+                raise AssertionError("Unexpected request")
+            def algo_open(self,symbol): return list(self.algos)
+        api=Fake()
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            aid=live_engine.install_tp_only(api,trade,info,True)
+        self.assertEqual(aid,790)
+        self.assertEqual(trade["tp_algo_id"],790)
+        self.assertTrue(any(str(x["algoId"])=="789" for x in api.algos))
+        self.assertEqual(api.deleted,[])
 
     def test_minus_4130_reuses_only_matching_open_take_profit_without_cancel(self):
         trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
@@ -807,7 +821,7 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                "entry":50000.0,"qty":0.01,"tp":50100.0,"algo_ids":[]}
         matching={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                   "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
-                  "triggerPrice":"50200.0","algoId":789,"algoStatus":"NEW"}
+                  "triggerPrice":"50200.0","algoId":789,"clientAlgoId":"ZLTP_first","algoStatus":"NEW"}
         class Fake:
             def call(self,method,path,params=None,signed=False):
                 raise RuntimeError('HTTP 400: {"code":-4130}')
@@ -900,7 +914,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertEqual(used,50200.0)
         self.assertGreater(target,50000.0)
 
-    def test_invalid_scanned_pivot_fails_closed_without_unconfirmed_fallback(self):
+    def test_missing_structural_pivot_uses_verified_minimum_net_profit_fallback(self):
         info={"filters":[
             {"filterType":"PRICE_FILTER","tickSize":"0.1"},
             {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
@@ -909,10 +923,16 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         api=MagicMock()
         api.candles.return_value=[]
         with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
-             patch.object(live_engine,"_structural_target_1h",return_value=None):
-            with self.assertRaisesRegex(RuntimeError,"没有确认的有效摆动止盈位"):
-                live_engine.structural_take_profit(
-                    api,trade,50000.0,info,preferred_structure=49900.0)
+             patch.object(live_engine,"_structural_target_1h",return_value=None), \
+             patch.object(live_engine,"minimum_net_profit_target",return_value=50150.0), \
+             patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2):
+            target,structure=live_engine.structural_take_profit(
+                api,trade,50000.0,info,preferred_structure=49900.0)
+        self.assertEqual(target,50150.0)
+        self.assertIsNone(structure)
+        self.assertEqual(trade["tp_structure_fallback"],"minimum_net_profit_floor")
+        self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],1.0)
 
     def test_preview_and_post_fill_use_identical_long_short_cost_calculation(self):
         info={"filters":[
