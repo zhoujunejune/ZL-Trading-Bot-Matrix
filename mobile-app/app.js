@@ -596,12 +596,12 @@ function renderFuturesStatus(s){
  const klineSummary=["4h","1h","15m"].map(tf=>tf+":"+(klineSources[tf]==="websocket"?"WS":klineSources[tf]==="rest_fallback"?"REST补偿":"待接收")).join(" / ");
  const feedAge=feed.messageAgeSeconds==null?"—":Number(feed.messageAgeSeconds).toFixed(2)+"秒";
  const flow=Number(feed.aggressiveBuyQtySinceConnect||0).toFixed(4)+" / "+Number(feed.aggressiveSellQtySinceConnect||0).toFixed(4)+" BTC";
- put("futuresMarketFeed",feedState+" · Micro Scalper行情 "+klineSummary+" · 最近消息 "+feedAge);
+ put("futuresMarketFeed",feedState+" · BTCUSDC行情 "+klineSummary+" · 最近消息 "+feedAge);
  put("futuresAggFlow",flow);
  const scan=s.liveSignal||{};
- const scanLabels={WAIT:"等待策略条件",SIGNAL:"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
+ const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -612,7 +612,10 @@ function renderFuturesStatus(s){
   ["futuresCheck4h",checks["4小时主趋势"]],
   ["futuresCheck1h",checks["1小时回调"]],
   ["futuresCheck15m",checks["15分钟入场确认"]],
-  ["futuresCheck1hTP",checks["1小时结构止盈"]]
+  ["futuresCheck1hTP",checks["1小时结构止盈"]],
+  ["futuresCheckAdd",scan.addEntryGate?.allowed===false?
+    (scan.addEntryGate.reason||"等待对应方向补仓资格"):
+    scan.status==="SIGNAL"?"通过：当前方向首笔/补仓资格满足":"策略信号形成后核验首笔/补仓资格"]
  ];
  for(const [id,value] of checkRows){
   const el=$(id),message=value||"等待数据";
