@@ -67,6 +67,9 @@ jobs:
                   'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion')
               }
               print('API_STATUS',json.dumps(status,ensure_ascii=False))
+              print('LIVE_SIGNAL_DIAGNOSTIC',json.dumps(d.get('liveSignal') or {},ensure_ascii=False))
+              print('PREFLIGHT_DIAGNOSTIC',json.dumps(d.get('preflight') or {},ensure_ascii=False))
+              print('WALLET_DIAGNOSTIC',json.dumps(d.get('futuresWallet') or {},ensure_ascii=False))
               # Emit halt and recovery diagnostics before any assertion can stop the script.
               base=Path('/var/lib/zl-futures-bot')
               state_path=base/'btcusdc-live-state.json'
