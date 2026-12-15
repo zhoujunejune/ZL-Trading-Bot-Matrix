@@ -1,4 +1,4 @@
-"""BTCUSDC V3.2: independent trend-continuation new entries and 15m/5m reversal adds."""
+"""BTCUSDC V3.3: 15m primary new-entry trigger with 5m countertrend veto."""
 import time
 
 STRATEGY_VERSION = "BTCUSDC_SWING_V3_3_15M_PRIMARY_5M_ASSIST_TP_FLOOR"

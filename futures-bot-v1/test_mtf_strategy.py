@@ -119,12 +119,12 @@ class SwingStrategyTests(unittest.TestCase):
               patch.object(mtf_strategy,"_atr",return_value=10.0)):
             rejected=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNotNone(rejected["signal"])
-        self.assertTrue(rejected["checks"]["5分钟入场触发"].startswith("未满足"))
+        self.assertTrue(rejected["checks"]["5分钟辅助确认"].startswith("通过"))
 
     def test_five_minute_diagnostics_fail_closed_when_data_is_missing(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),[],now_ms=10**12)
         self.assertEqual(d["klineCount"]["5m"],0)
-        self.assertIn("5分钟入场触发",d["checks"])
+        self.assertIn("5分钟辅助确认",d["checks"])
         self.assertTrue(d["checks"]["5分钟入场触发"].startswith("数据不足"))
 
     def test_stop_math_helper_unchanged(self):
