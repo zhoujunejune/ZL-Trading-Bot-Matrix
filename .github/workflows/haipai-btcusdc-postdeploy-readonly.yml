@@ -153,10 +153,15 @@ jobs:
           api=bot.API()
           dual=api.call('GET','/fapi/v1/positionSide/dual',signed=True)
           positions=api.positions()
+          risk_v2=api.call('GET','/fapi/v2/positionRisk',signed=True)
           algos=api.algo_open('BTCUSDC')
           orders=api.call('GET','/fapi/v1/openOrders',{'symbol':'BTCUSDC'},signed=True)
           print('BINANCE_STATE',json.dumps({
               'positionMode':dual.get('dualSidePosition'),
+              'positionRiskV2':[{'symbol':p.get('symbol'),'positionSide':p.get('positionSide'),
+                  'amount':p.get('positionAmt'),'leverage':p.get('leverage'),
+                  'marginType':p.get('marginType'),'isolated':p.get('isolated')}
+                  for p in risk_v2 if p.get('symbol')=='BTCUSDC' and abs(float(p.get('positionAmt') or 0))>1e-10],
               'positions':[{'symbol':p.get('symbol'),'positionSide':p.get('positionSide'),
                             'amount':p.get('positionAmt'),'entryPrice':p.get('entryPrice'),
                             'leverage':p.get('leverage'),'marginType':p.get('marginType'),
