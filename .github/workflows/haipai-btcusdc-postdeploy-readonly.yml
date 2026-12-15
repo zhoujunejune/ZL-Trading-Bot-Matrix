@@ -119,7 +119,7 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
-              assert status['strategyVersion']=='BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H', 'STRATEGY_VERSION_MISMATCH'
+              assert status['strategyVersion']=='BTCUSDC_SWING_V3_3_15M_PRIMARY_5M_ASSIST_TP_FLOOR', 'STRATEGY_VERSION_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'

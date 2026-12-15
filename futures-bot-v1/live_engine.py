@@ -1233,9 +1233,9 @@ def tick(api,state,hedge):
         volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None
         preview_qty=0.0
-        preview_status="等待有效的12根已收盘1小时摆动结构位"
+        preview_status="等待有效的方向和入场条件"
         structure=diag.get("structureTargetPrice")
-        if structure is not None and diag.get("side") in ("BUY","SELL"):
+        if diag.get("side") in ("BUY","SELL"):
             if margin_usdc is None or margin_usdc<=0:
                 preview_status="请先在前台设置每笔保证金"
             else:
@@ -1243,10 +1243,19 @@ def tick(api,state,hedge):
                     preview_qty=entry_quantity(margin_usdc,gate_price,market,controls["leverage"])
                     if preview_qty<=0:
                         preview_status="当前金额对应数量未达到币安最小下单量或精度要求"
-                    else:
+                    elif structure is not None:
                         preview=estimate_structural_take_profit(
                             diag["side"],gate_price,preview_qty,structure,market)
                         preview_status="按当前价格、保证金、数量精度及双边手续费/滑点估算；成交后按真实均价和数量重算"
+                    else:
+                        floor_target=minimum_net_profit_target(
+                            diag["side"],gate_price,preview_qty,market,MIN_NET_PROFIT_USDC)
+                        floor_net=estimate_tp_net_profit(
+                            diag["side"],gate_price,preview_qty,floor_target,market)
+                        preview={"structure":None,"target":floor_target,
+                                 "estimated_net_profit_usdc":round(floor_net,8),
+                                 "floor_adjusted":True}
+                        preview_status="无有效1小时结构位；按当前数量精度及双边成本估算，使用1 USDC预估净利润兜底；成交后按真实持仓重算"
                 except Exception as exc:
                     preview_status="暂不可估算："+str(exc)[:100]
         # Distance activation is independent from either signal engine. Once crossed,

@@ -1,7 +1,7 @@
 """BTCUSDC V3.2: independent trend-continuation new entries and 15m/5m reversal adds."""
 import time
 
-STRATEGY_VERSION = "BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H"
+STRATEGY_VERSION = "BTCUSDC_SWING_V3_3_15M_PRIMARY_5M_ASSIST_TP_FLOOR"
 TP_STRUCTURE_LOOKBACK_1H = 12
 RECENT_PULLBACK_LOOKBACK_1H = 4
 PULLBACK_TOUCH_ATR = 0.75
@@ -90,17 +90,16 @@ def _evaluate(c4h,c1h,c15,c5=None):
     counts={"4h":len(c4h),"1h":len(c1h),"15m":len(c15)}
     mins={"4h":205,"1h":55,"15m":25}
     if c5 is not None:
-        counts["5m"]=len(c5)
-        mins["5m"]=26
+        counts["5m"]=len(c5); mins["5m"]=26
     missing=[f"{k}数据不足（{counts[k]}/{mins[k]}根K线）" for k in mins if counts[k]<mins[k]]
     if missing:
         checks={"4小时主趋势":f"数据不足：{counts['4h']}/{mins['4h']}根" if counts['4h']<mins['4h'] else "等待计算",
-                "1小时回调":"等待有效K线数据",
-                "1小时趋势背景":"等待有效K线数据",
+                "1小时回调":"等待有效K线数据（非必需条件）","1小时趋势背景":"等待有效K线数据",
                 "15分钟入场形态":"等待有效K线数据",
-                **({"5分钟入场触发":"数据不足：至少需要26根已收盘5分钟K线"} if c5 is not None and len(c5)<26 else {}),
-                "1小时结构止盈":"等待有效K线数据"}
-        return {"checks":checks,"side":None,"setup":None,"signal":None,"data_error":"；".join(missing),"target":None}
+                **({"5分钟辅助确认":"数据不足：至少需要26根已收盘5分钟K线"} if c5 is not None and len(c5)<26 else {}),
+                "1小时结构止盈":"不作为开仓硬性条件；成交后使用结构位或1 USDC净利润兜底"}
+        return {"checks":checks,"side":None,"setup":None,"setup15":None,"signal":None,
+                "data_error":"；".join(missing),"target":None}
     price=float(c15[-1][4])
     trend,e50,e200=_trend_direction(c4h)
     c1=_series(c1h);e20=_ema(c1,20);e50_1=_ema(c1,50);atr1=_atr(c1h)
@@ -109,17 +108,15 @@ def _evaluate(c4h,c1h,c15,c5=None):
     recent=c1h[-RECENT_PULLBACK_LOOKBACK_1H:]
     if trend and atr1 and e20 is not None and e50_1 is not None and len(recent)==RECENT_PULLBACK_LOOKBACK_1H:
         if trend=="BUY":
-            touched=any(float(r[3])<=e20+PULLBACK_TOUCH_ATR*atr1 and
-                        float(r[3])>=e50_1-0.50*atr1 for r in recent)
+            touched=any(float(r[3])<=e20+PULLBACK_TOUCH_ATR*atr1 and float(r[3])>=e50_1-0.50*atr1 for r in recent)
             pull=touched and cl1>e20
             pull_setup="1H_RECENT_TREND_PULLBACK_RECLAIM" if pull else None
-            hourly_context=cl1>e20 and e20>=e50_1-0.35*atr1
+            hourly_context=cl1>=e20-0.25*atr1 and e20>=e50_1-0.75*atr1
         else:
-            touched=any(float(r[2])>=e20-PULLBACK_TOUCH_ATR*atr1 and
-                        float(r[2])<=e50_1+0.50*atr1 for r in recent)
+            touched=any(float(r[2])>=e20-PULLBACK_TOUCH_ATR*atr1 and float(r[2])<=e50_1+0.50*atr1 for r in recent)
             pull=touched and cl1<e20
             pull_setup="1H_RECENT_TREND_PULLBACK_REJECT" if pull else None
-            hourly_context=cl1<e20 and e20<=e50_1+0.35*atr1
+            hourly_context=cl1<=e20+0.25*atr1 and e20<=e50_1+0.75*atr1
     else:
         hourly_context=False
     setup=pull_setup or ("1H_TREND_CONTINUATION_CONTEXT" if hourly_context else None)
@@ -130,67 +127,45 @@ def _evaluate(c4h,c1h,c15,c5=None):
     prev15_high=max(float(r[2]) for r in c15[-6:-1])
     prev15_low=min(float(r[3]) for r in c15[-6:-1])
     if trend=="BUY":
-        aligned15=e9 is not None and e20_15 is not None and e9>e20_15 and cl15>e9
-        bullish15=cl15>op15 and cl15>=prev15
-        reclaim15=bool(atr15 and lo15<=e9+0.25*atr15 and cl15>e9 and cl15>op15)
-        breakout15=cl15>prev15_high and cl15>op15
-        confirm=bool(aligned15 and (bullish15 or reclaim15 or breakout15))
+        continuation=bool(e20_15 is not None and cl15>e20_15 and cl15>op15 and cl15>=prev15)
+        reclaim=bool(atr15 and e9 is not None and lo15<=e9+0.40*atr15 and cl15>e9 and cl15>op15)
+        breakout=bool(cl15>prev15_high and cl15>op15)
+        confirm=continuation or reclaim or breakout
+        setup15=("15M_PULLBACK_RECLAIM" if reclaim else "15M_STRUCTURE_BREAKOUT" if breakout else "15M_TREND_CONTINUATION" if continuation else None)
     elif trend=="SELL":
-        aligned15=e9 is not None and e20_15 is not None and e9<e20_15 and cl15<e9
-        bearish15=cl15<op15 and cl15<=prev15
-        reject15=bool(atr15 and hi15>=e9-0.25*atr15 and cl15<e9 and cl15<op15)
-        breakdown15=cl15<prev15_low and cl15<op15
-        confirm=bool(aligned15 and (bearish15 or reject15 or breakdown15))
+        continuation=bool(e20_15 is not None and cl15<e20_15 and cl15<op15 and cl15<=prev15)
+        reject=bool(atr15 and e9 is not None and hi15>=e9-0.40*atr15 and cl15<e9 and cl15<op15)
+        breakdown=bool(cl15<prev15_low and cl15<op15)
+        confirm=continuation or reject or breakdown
+        setup15=("15M_PULLBACK_REJECTION" if reject else "15M_STRUCTURE_BREAKDOWN" if breakdown else "15M_TREND_CONTINUATION" if continuation else None)
     else:
-        confirm=False
-    setup15=("15M_PULLBACK_RECLAIM" if (trend=="BUY" and 'reclaim15' in locals() and reclaim15) or
-             (trend=="SELL" and 'reject15' in locals() and reject15) else
-             "15M_STRUCTURE_BREAKOUT" if (trend=="BUY" and 'breakout15' in locals() and breakout15) or
-             (trend=="SELL" and 'breakdown15' in locals() and breakdown15) else
-             "15M_TREND_CONTINUATION" if confirm else None)
+        confirm=False;setup15=None
 
-    e9_5=e20_5=None
-    confirm5=True if c5 is None else False
-    trigger5=None
-    if c5 is not None and len(c5)>=26:
-        c5c=_series(c5);e9_5=_ema(c5c,9);e20_5=_ema(c5c,20);atr5=_atr(c5)
-        op5=float(c5[-1][1]);hi5=float(c5[-1][2]);lo5=float(c5[-1][3])
-        cl5=float(c5[-1][4]);prev5=float(c5[-2][4])
-        prev5_high=max(float(r[2]) for r in c5[-6:-1])
-        prev5_low=min(float(r[3]) for r in c5[-6:-1])
+    e9_5=e20_5=None;trigger5=None;confirm5=True;countertrend5=False
+    if c5 is not None:
+        c5c=_series(c5);e9_5=_ema(c5c,9);e20_5=_ema(c5c,20)
+        op5=float(c5[-1][1]);cl5=float(c5[-1][4]);prev5=float(c5[-2][4])
         if trend=="BUY":
-            aligned5=e9_5 is not None and e20_5 is not None and e9_5>e20_5 and cl5>e9_5
-            impulse5=aligned5 and cl5>op5 and cl5>=prev5
-            reclaim5=bool(atr5 and e20_5 is not None and lo5<=e20_5+0.25*atr5 and cl5>e9_5 and cl5>op5)
-            breakout5=bool(e9_5 is not None and cl5>prev5_high and cl5>e9_5 and cl5>op5)
-            if impulse5: trigger5="5M_EMA_CONTINUATION"
-            elif reclaim5: trigger5="5M_EMA20_RECLAIM"
-            elif breakout5: trigger5="5M_MICRO_BREAKOUT"
+            countertrend5=bool(e9_5 is not None and e20_5 is not None and e9_5<e20_5 and cl5<e20_5 and cl5<op5 and cl5<prev5)
+            trigger5="5M_COUNTERTREND_VETO" if countertrend5 else ("5M_SUPPORT" if e9_5 is not None and cl5>=e9_5 else "5M_NEUTRAL")
         elif trend=="SELL":
-            aligned5=e9_5 is not None and e20_5 is not None and e9_5<e20_5 and cl5<e9_5
-            impulse5=aligned5 and cl5<op5 and cl5<=prev5
-            reject5=bool(atr5 and e20_5 is not None and hi5>=e20_5-0.25*atr5 and cl5<e9_5 and cl5<op5)
-            breakdown5=bool(e9_5 is not None and cl5<prev5_low and cl5<e9_5 and cl5<op5)
-            if impulse5: trigger5="5M_EMA_CONTINUATION"
-            elif reject5: trigger5="5M_EMA20_REJECTION"
-            elif breakdown5: trigger5="5M_MICRO_BREAKDOWN"
-        confirm5=trigger5 is not None
+            countertrend5=bool(e9_5 is not None and e20_5 is not None and e9_5>e20_5 and cl5>e20_5 and cl5>op5 and cl5>prev5)
+            trigger5="5M_COUNTERTREND_VETO" if countertrend5 else ("5M_SUPPORT" if e9_5 is not None and cl5<=e9_5 else "5M_NEUTRAL")
+        confirm5=not countertrend5
 
     structure=_structural_target_1h(c1h,trend,price,TP_STRUCTURE_LOOKBACK_1H) if trend else None
-    target=structure
-    target_ok=target is not None and ((trend=="BUY" and target>price) or (trend=="SELL" and target<price))
+    target_ok=structure is not None and ((trend=="BUY" and structure>price) or (trend=="SELL" and structure<price))
     checks={"4小时主趋势":"通过：4小时EMA50/EMA200及斜率确认"+("做多" if trend=="BUY" else "做空") if trend else "未满足：4小时主趋势不明确",
-            "1小时回调":"通过："+str(pull_setup) if pull else "未触发独立回调（不再作为必需条件）",
-            "1小时趋势背景":"通过："+str(setup) if hourly_context else "未满足：1小时收盘未保持在趋势方向EMA20一侧，或EMA20/EMA50结构偏离过大",
-            "15分钟入场形态":"通过："+str(setup15) if confirm else "未满足：等待趋势方向的均线延续、回踩收复或局部结构突破",
-            **({"5分钟入场触发":"通过："+str(trigger5) if confirm5 else "未满足：等待均线延续、EMA20回踩收复或局部结构突破"} if c5 is not None else {}),
-            "1小时结构止盈":"通过：最近12根已收盘1小时K线结构目标有效" if target_ok else "未满足：最近12根1小时K线结构目标无效或不在盈利方向"}
+            "1小时回调":"通过："+str(pull_setup) if pull else "未触发（辅助信息，不是开仓必需条件）",
+            "1小时趋势背景":"通过：方向背景在容差范围内" if hourly_context else "未满足：1小时背景明显偏离4小时方向",
+            "15分钟入场形态":"通过："+str(setup15) if confirm else "未满足：等待15分钟趋势延续、回踩收复/拒绝或局部结构突破",
+            **({"5分钟辅助确认":"否决：5分钟出现明确反向排列及反向动能" if countertrend5 else "通过：5分钟未出现强反向动能（辅助确认，不要求完整均线排列）"} if c5 is not None else {}),
+            "1小时结构止盈":"结构位有效，成交后按真实持仓重算" if target_ok else "无有效结构位：允许入场，成交后使用1 USDC预估净利润兜底"}
     candidate=None
-    if trend and hourly_context and confirm and confirm5 and target_ok:
-        stamp=int(c15[-1][0])
-        timing_stamp=int(c5[-1][0]) if c5 is not None else None
-        candidate={"symbol":"BTCUSDC","side":trend,"price":price,"tp":target,"targetStructure":structure,
-                   "candle_close":stamp,"timing_candle_open":timing_stamp,
+    if trend and hourly_context and confirm and confirm5:
+        stamp=int(c15[-1][0]);timing_stamp=int(c5[-1][0]) if c5 is not None else None
+        candidate={"symbol":"BTCUSDC","side":trend,"price":price,"tp":structure,
+                   "targetStructure":structure,"candle_close":stamp,"timing_candle_open":timing_stamp,
                    "setup":setup,"setup15":setup15,"trigger5":trigger5,
                    "setup_id":f"{STRATEGY_VERSION}-{trend}-{stamp}-{timing_stamp or 0}",
                    "strategy_version":STRATEGY_VERSION,
@@ -198,14 +173,14 @@ def _evaluate(c4h,c1h,c15,c5=None):
                     "ema20_1h":e20,"ema50_1h":e50_1,"setup1h":setup,"setup15m":setup15,
                     "ema9_15m":e9,"ema20_15m":e20_15,"ema9_5m":e9_5,"ema20_5m":e20_5,
                     "entryTrigger15m":True,"entryTiming5m":c5 is not None,
-                    "trigger5m":trigger5,"tpMode":"1H_TWELVE_CANDLE_STRUCTURE",
+                    "trigger5m":trigger5,"tpMode":"1H_STRUCTURE_OR_1USDC_NET_FLOOR",
                     "exitMode":"TP_ONLY_NO_SL"}}
-        checks["开仓条件"]="通过：4小时趋势、1小时趋势背景、15分钟多类型形态及5分钟多类型触发全部通过"
+        checks["开仓条件"]="通过：4小时方向、放宽后1小时背景、15分钟主触发及5分钟反向动能否决均通过"
     return {"checks":checks,"side":trend,"setup":setup,"setup15":setup15,
-            "signal":candidate,"target":target,"structureTargetPrice":structure,
+            "signal":candidate,"target":structure,"structureTargetPrice":structure,
             "ema50_4h":e50,"ema200_4h":e200,"ema20_1h":e20,"ema50_1h":e50_1,
             "ema9_15m":e9,"ema20_15m":e20_15,"ema9_5m":e9_5,"ema20_5m":e20_5,
-            "timingConfirmed5m":confirm5,"trigger5m":trigger5 if c5 is not None else None}
+            "timingConfirmed5m":confirm5,"trigger5m":trigger5}
 
 
 
@@ -330,7 +305,7 @@ def diagnose(c4h,c1h,c15,c5=None,now_ms=None):
             "structureTargetPrice":ev.get("structureTargetPrice"),
             "estimatedTakeProfitPrice":None,"estimatedTakeProfitNetUSDC":None,
             "estimatedTakeProfitStatus":"等待按当前保证金和交易所精度估算",
-            "entryModel":"4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER" if c5 is not None else "4H_TREND_1H_CONTEXT_15M_MULTI_SETUP",
+            "entryModel":"4H_TREND_1H_RELAXED_CONTEXT_15M_PRIMARY_5M_ASSIST" if c5 is not None else "4H_TREND_1H_RELAXED_CONTEXT_15M_PRIMARY",
             "bollingerModel":"NOT_USED_FOR_DIRECTION",
             "exitMode":"TP_ONLY_NO_SL","ema50_4h":ev.get("ema50_4h"),"ema200_4h":ev.get("ema200_4h"),
             "ema20_1h":ev.get("ema20_1h"),"ema50_1h":ev.get("ema50_1h"),
