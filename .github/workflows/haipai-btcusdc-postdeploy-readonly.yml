@@ -230,3 +230,5 @@ jobs:
           else:
               raise SystemExit("Post-deploy read-only verification timed out")
           PY
+
+# Re-run after V3.1 backend service has completed startup; read-only verification only.
