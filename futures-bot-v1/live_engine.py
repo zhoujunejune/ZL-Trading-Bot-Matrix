@@ -49,7 +49,7 @@ def position_key(symbol, position_side):
 MAX_ENTRIES_PER_DIRECTION=3
 SECOND_ENTRY_DISTANCE_USDC=6000.0
 THIRD_ENTRY_DISTANCE_USDC=8000.0
-ADD_SIGNAL_MAX_AGE_MS=17*60*1000
+ADD_SIGNAL_MAX_AGE_MS=31*60*1000
 
 
 def add_entry_signal_is_fresh(candidate, now_ms=None):
@@ -60,9 +60,10 @@ def add_entry_signal_is_fresh(candidate, now_ms=None):
     except (TypeError,ValueError,OverflowError):
         return False
     age=now_ms-candle_open
-    # candle_close is the strategy's 15m candle open timestamp; 17m allows
-    # one minute of scheduling/API handoff after the candle's 15m lifetime.
-    return candle_open>0 and 0<=age<=ADD_SIGNAL_MAX_AGE_MS
+    # The strategy field is the 15m candle OPEN timestamp. A closed candle
+    # remains the latest confirmed signal throughout the following 15m bar;
+    # allow that full 30m open-to-next-close window plus one minute of handoff.
+    return candle_open>0 and 15*60*1000<=age<=ADD_SIGNAL_MAX_AGE_MS
 
 
 def record_add_entry_event(state, event, slot, trade=None, **details):
