@@ -165,3 +165,11 @@ test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle hi
     assert.ok(js.includes(label),label);
   assert.ok(js.includes('APP_VERSION="1.6.7"'));
 });
+
+
+test("V3.2 UI separates the new-entry and add-entry signal explanations",()=>{
+ assert.ok(js.includes('独立信号V3.2'));
+ assert.ok(js.includes('m.addSignalChecks?.["15分钟补仓形态"]'));
+ assert.ok(js.includes('m.addSignalChecks?.["5分钟补仓确认"]'));
+ assert.ok(js.includes('m.addSignalReason||m.reason'));
+});
