@@ -208,6 +208,91 @@ def _evaluate(c4h,c1h,c15,c5=None):
             "timingConfirmed5m":confirm5,"trigger5m":trigger5 if c5 is not None else None}
 
 
+
+def add_signal_diagnose(c15,c5,side,now_ms=None):
+    """Independent add-entry signal: 15m reversal/stabilization + 5m confirmation.
+
+    Deliberately does not require the 4h trend, 1h trend-context gate, or a
+    profitable 1h structural TP pivot. Price-distance eligibility remains a
+    separate execution gate in live_engine.
+    """
+    now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
+    if side not in ("BUY","SELL"):
+        return {"status":"WAIT","side":side,"reason":"无效方向","checks":{},"signal":None}
+    a,_=_closed_klines(c15,now_ms)
+    b,_=_closed_klines(c5,now_ms)
+    checks={}
+    if len(a)<25 or len(b)<26:
+        checks["15分钟补仓形态"]="数据不足：至少需要25根已收盘15分钟K线" if len(a)<25 else "通过：K线数量充足"
+        checks["5分钟补仓确认"]="数据不足：至少需要26根已收盘5分钟K线" if len(b)<26 else "通过：K线数量充足"
+        return {"status":"WAIT","side":side,"reason":"；".join(v for v in checks.values() if not v.startswith("通过")),
+                "checks":checks,"signal":None,"klineCount":{"15m":len(a),"5m":len(b)}}
+    c15v=_series(a); e9=_ema(c15v,9); atr15=_atr(a)
+    op15=float(a[-1][1]); hi15=float(a[-1][2]); lo15=float(a[-1][3])
+    cl15=float(a[-1][4]); prev15=float(a[-2][4])
+    prior_high=max(float(x[2]) for x in a[-6:-1])
+    prior_low=min(float(x[3]) for x in a[-6:-1])
+    if side=="BUY":
+        reclaim15=bool(atr15 and e9 is not None and lo15<=e9+0.30*atr15 and cl15>e9 and cl15>op15)
+        stabilize15=bool(cl15>op15 and cl15>=prev15 and e9 is not None and cl15>e9)
+        break15=cl15>prior_high and cl15>op15
+        setup15=("15M_ADD_RECLAIM" if reclaim15 else
+                 "15M_ADD_STABILIZATION" if stabilize15 else
+                 "15M_ADD_STRUCTURE_BREAK" if break15 else None)
+    else:
+        reject15=bool(atr15 and e9 is not None and hi15>=e9-0.30*atr15 and cl15<e9 and cl15<op15)
+        stabilize15=bool(cl15<op15 and cl15<=prev15 and e9 is not None and cl15<e9)
+        break15=cl15<prior_low and cl15<op15
+        setup15=("15M_ADD_REJECTION" if reject15 else
+                 "15M_ADD_STABILIZATION" if stabilize15 else
+                 "15M_ADD_STRUCTURE_BREAK" if break15 else None)
+    checks["15分钟补仓形态"]=("通过："+setup15) if setup15 else "未满足：等待持仓方向的15分钟止跌/止涨、均线收复/拒绝或局部结构突破"
+
+    c5v=_series(b); e9_5=_ema(c5v,9); e20_5=_ema(c5v,20); atr5=_atr(b)
+    op5=float(b[-1][1]); hi5=float(b[-1][2]); lo5=float(b[-1][3])
+    cl5=float(b[-1][4]); prev5=float(b[-2][4])
+    prior5_high=max(float(x[2]) for x in b[-6:-1])
+    prior5_low=min(float(x[3]) for x in b[-6:-1])
+    trigger5=None
+    if side=="BUY":
+        impulse=bool(e9_5 is not None and cl5>op5 and cl5>=prev5 and cl5>e9_5)
+        reclaim=bool(atr5 and e20_5 is not None and e9_5 is not None and
+                     lo5<=e20_5+0.30*atr5 and cl5>e9_5 and cl5>op5)
+        breakout=bool(e9_5 is not None and cl5>prior5_high and cl5>e9_5 and cl5>op5)
+        trigger5=("5M_ADD_EMA_CONTINUATION" if impulse else
+                  "5M_ADD_EMA20_RECLAIM" if reclaim else
+                  "5M_ADD_MICRO_BREAKOUT" if breakout else None)
+    else:
+        impulse=bool(e9_5 is not None and cl5<op5 and cl5<=prev5 and cl5<e9_5)
+        reject=bool(atr5 and e20_5 is not None and e9_5 is not None and
+                    hi5>=e20_5-0.30*atr5 and cl5<e9_5 and cl5<op5)
+        breakdown=bool(e9_5 is not None and cl5<prior5_low and cl5<e9_5 and cl5<op5)
+        trigger5=("5M_ADD_EMA_CONTINUATION" if impulse else
+                  "5M_ADD_EMA20_REJECTION" if reject else
+                  "5M_ADD_MICRO_BREAKDOWN" if breakdown else None)
+    checks["5分钟补仓确认"]=("通过："+trigger5) if trigger5 else "未满足：等待5分钟同方向动能、EMA20收复/拒绝或微观结构突破"
+    candidate=None
+    if setup15 and trigger5:
+        stamp=int(a[-1][0]); timing=int(b[-1][0])
+        candidate={"symbol":"BTCUSDC","side":side,"price":cl15,
+                   "candle_close":stamp,"timing_candle_open":timing,
+                   "setup":"INDEPENDENT_ADD_SIGNAL","setup15":setup15,
+                   "trigger5":trigger5,"entry_type":"ADD",
+                   "setup_id":f"BTCUSDC_ADD_V1-{side}-{stamp}-{timing}",
+                   "strategy_version":"BTCUSDC_ADD_V1_15M_REVERSAL_5M_CONFIRM"}
+    unmet=[v for v in checks.values() if not v.startswith("通过")]
+    return {"status":"SIGNAL" if candidate else "WAIT","side":side,
+            "reason":"15分钟补仓形态与5分钟同向确认通过" if candidate else "；".join(unmet),
+            "checks":checks,"signal":candidate,
+            "klineCount":{"15m":len(a),"5m":len(b)},
+            "candleOpenAt":{"15m":int(a[-1][0]),"5m":int(b[-1][0])},
+            "setup15":setup15,"trigger5":trigger5}
+
+
+def add_signals(c15,c5,now_ms=None):
+    """Return independent add-signal diagnostics for both position directions."""
+    return {side:add_signal_diagnose(c15,c5,side,now_ms) for side in ("BUY","SELL")}
+
 def signals(c4h,c1h,c15,c5=None,now_ms=None):
     now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
     source=(c4h,c1h,c15) if c5 is None else (c4h,c1h,c15,c5)
