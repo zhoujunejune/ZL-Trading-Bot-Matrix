@@ -18,7 +18,7 @@ class AddEntryReplayTests(unittest.TestCase):
     def test_short_third_add_uses_weighted_average_after_two_fills(self):
         result = replay_add_entry_gate([
             {"timestamp": 1, "price": 106001, "signal_side": "SELL"},
-            {"timestamp": 2, "price": 98001, "signal_side": "SELL"},
+            {"timestamp": 2, "price": 114002, "signal_side": "SELL"},
         ], 100000, "SELL")
         self.assertEqual(result["entry_count"], 3)
         self.assertAlmostEqual(result["weighted_average"], (100000+106001+98001)/3)
