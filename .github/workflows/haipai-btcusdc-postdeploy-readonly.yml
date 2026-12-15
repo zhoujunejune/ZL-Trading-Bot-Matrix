@@ -1,5 +1,5 @@
 name: Haipai BTCUSDC post-deploy read-only verification
-# Read-only verification for the 4h/1h/15m BTCUSDC swing strategy with 12-candle hourly TP.
+# Read-only verification for the 4h/1h/15m/5m BTCUSDC V3.1 continuation strategy with 12-candle hourly TP.
 # Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 on:
   push:
@@ -104,7 +104,7 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
-              assert status['strategyVersion']=='BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H', 'STRATEGY_VERSION_MISMATCH'
+              assert status['strategyVersion']=='BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H', 'STRATEGY_VERSION_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'
