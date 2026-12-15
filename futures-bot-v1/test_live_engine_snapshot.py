@@ -4,6 +4,43 @@ import live_engine
 
 
 class LiveEngineSnapshotTests(unittest.TestCase):
+    def test_add_entry_monitor_explains_distance_and_signal_independently(self):
+        state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:BOTH"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"BOTH",
+            "entry":90000.0,"qty":0.01,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
+        }
+        state["add_entry_eligibility"]["BTCUSDC:BOTH"]={
+            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
+            "referencePrice":90000.0,"distanceUSDC":6001.0,
+            "requiredDistanceUSDC":6000.0,"triggeredAt":100
+        }
+        state["last_scan"]={"status":"WAIT","side":"BUY","lastPrice":84000.0,
+                            "updatedAt":int(__import__("time").time())}
+        monitor=live_engine.add_entry_monitor_snapshot(state,{})
+        long=monitor["LONG"]
+        short=monitor["SHORT"]
+        self.assertEqual(long["entryCount"],1)
+        self.assertTrue(long["thresholdTriggered"])
+        self.assertFalse(long["signalMatched"])
+        self.assertEqual(long["status"],"WAIT_SIGNAL")
+        self.assertEqual(long["requiredDistanceUSDC"],6000.0)
+        self.assertEqual(short["status"],"NO_POSITION")
+
+    def test_add_entry_monitor_requires_strictly_latched_distance_and_current_signal(self):
+        state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:BOTH"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"BOTH",
+            "entry":90000.0,"qty":0.01,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
+        }
+        state["last_scan"]={"status":"SIGNAL","side":"BUY","lastPrice":84000.0,
+                            "updatedAt":int(__import__("time").time())}
+        monitor=live_engine.add_entry_monitor_snapshot(state,{})
+        self.assertEqual(monitor["LONG"]["status"],"WAIT_DISTANCE")
+        self.assertFalse(monitor["LONG"]["canAdd"])
+
     def test_live_snapshot_exposes_saved_per_entry_margin(self):
         state=live_engine.blank()
         with (
