@@ -163,5 +163,5 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.5"'));
+  assert.ok(js.includes('APP_VERSION="1.6.6"'));
 });
