@@ -943,3 +943,15 @@ class AddEntryV2SignalAndAuditTests(unittest.TestCase):
         result=live_engine.add_entry_volatility_reference([],50000.0,now_ms=1_800_000_000_000)
         self.assertFalse(result["available"])
         self.assertTrue(result["reason"])
+
+
+class AddEntryLifecycleEntryNumberTests(unittest.TestCase):
+    def test_lifecycle_event_can_report_next_attempted_entry_number(self):
+        state=live_engine.blank()
+        trade={"side":"BUY","positionSide":"LONG","entry":90000.0,
+               "entry_orders":[{"price":90000.0,"qty":0.01}]}
+        live_engine.record_add_entry_event(state,"READY","BTCUSDC:LONG",trade,
+                                           signalKey="signal-next",entryCount=2)
+        self.assertEqual(state["add_entry_history"][-1]["entryCount"],2)
+
+
