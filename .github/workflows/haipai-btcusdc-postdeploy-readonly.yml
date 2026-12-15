@@ -104,6 +104,17 @@ jobs:
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
               assert status['strategyVersion']=='BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H', 'STRATEGY_VERSION_MISMATCH'
+              live_signal=d.get('liveSignal') or {}
+              for field in ('structureTargetPrice','estimatedTakeProfitPrice',
+                            'estimatedTakeProfitNetUSDC','estimatedTakeProfitStatus'):
+                  assert field in live_signal, 'TP_DIAGNOSTIC_FIELD_MISSING_'+field
+              assert live_signal.get('estimatedTakeProfitStatus'), 'TP_ESTIMATE_STATUS_EMPTY'
+              print('SHARED_TP_DIAGNOSTICS_PRESENT',json.dumps({
+                  key:live_signal.get(key) for key in (
+                      'structureTargetPrice','estimatedTakeProfitPrice',
+                      'estimatedTakeProfitNetUSDC','estimatedTakeProfitFloorAdjusted',
+                      'estimatedTakeProfitStatus')
+              },ensure_ascii=False))
               kline_status=(ms.get('klines') or {})
               for tf in ('15m','1h','4h'):
                   assert (kline_status.get(tf) or {}).get('fresh') is True, 'KLINE_STREAM_STALE_'+tf
