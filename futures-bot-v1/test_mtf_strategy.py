@@ -56,7 +56,7 @@ class SwingStrategyTests(unittest.TestCase):
         # has already resumed below EMA20 but did not itself touch the zone.
         rows1[-3]=candle(97*3600000,98,96,94,95,3600000)
         rows1[-2]=candle(98*3600000,95,96,93,94,3600000)
-        rows1[-1]=candle(99*3600000,94,95,92,93,3600000)
+        rows1[-1]=candle(99*3600000,94,95,87,93,3600000)
         rows15=flat(100,900000,90)
         rows15[-2]=candle(98*900000,91,92,89,90,900000)
         rows15[-1]=candle(99*900000,90,91,88,89,900000)
