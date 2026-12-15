@@ -593,7 +593,7 @@ function renderFuturesStatus(s){
  const feed=s.marketStream||{};
  const feedState=feed.connected&&feed.fresh?"标记价格WebSocket正常":feed.connected?"标记价格WebSocket数据过期":"标记价格WebSocket未连接";
  const klineSources=s.liveSignal?.candleDataSources||{};
- const klineSummary=["4h","1h","15m"].map(tf=>tf+":"+(klineSources[tf]==="websocket"?"WS":klineSources[tf]==="rest_fallback"?"REST补偿":"待接收")).join(" / ");
+ const klineSummary=["4h","1h","15m","5m"].map(tf=>tf+":"+(klineSources[tf]==="websocket"?"WS":klineSources[tf]==="rest_fallback"?"REST补偿":"待接收")).join(" / ");
  const feedAge=feed.messageAgeSeconds==null?"—":Number(feed.messageAgeSeconds).toFixed(2)+"秒";
  const flow=Number(feed.aggressiveBuyQtySinceConnect||0).toFixed(4)+" / "+Number(feed.aggressiveSellQtySinceConnect||0).toFixed(4)+" BTC";
  put("futuresMarketFeed",feedState+" · BTCUSDC行情 "+klineSummary+" · 最近消息 "+feedAge);
@@ -601,7 +601,7 @@ function renderFuturesStatus(s){
  const scan=s.liveSignal||{};
  const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=/BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H/.test(strategyVersion)?"波段V3":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
