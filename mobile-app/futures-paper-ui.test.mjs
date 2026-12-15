@@ -71,7 +71,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
-    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP",
+    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP","futuresCheckAdd",
     "futuresBollingerContext","futuresTargetPrice","futuresSignalReason"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
