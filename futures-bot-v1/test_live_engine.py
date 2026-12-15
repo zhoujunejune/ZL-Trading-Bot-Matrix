@@ -919,7 +919,9 @@ class AddEntryV2SignalAndAuditTests(unittest.TestCase):
         now=1_800_000_000_000
         self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000},now))
         self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-16*60*1000},now))
-        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-17*60*1000-1},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-31*60*1000-1},now))
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-30*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-14*60*1000},now))
         self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now+1},now))
         self.assertFalse(live_engine.add_entry_signal_is_fresh({},now))
 
