@@ -139,12 +139,17 @@ class SwingStrategyTests(unittest.TestCase):
     def test_v31_allows_trend_continuation_without_a_fresh_hourly_pullback(self):
         rows4=flat(230,14400000,100)
         rows1=[candle(i*3600000,100,102,99,101,3600000) for i in range(100)]
+        rows1[88]=candle(88*3600000,100,102,98,101,3600000)
+        rows1[89]=candle(89*3600000,100,103,98,101,3600000)
+        rows1[90]=candle(90*3600000,100,110,98,101,3600000)
+        rows1[91]=candle(91*3600000,100,103,98,101,3600000)
+        rows1[92]=candle(92*3600000,100,102,98,101,3600000)
         rows15=flat(100,900000,100)
         rows15[-2]=candle(98*900000,100,102,99,101,900000)
         rows15[-1]=candle(99*900000,100,104,100,103,900000)
         with (
             patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
-            patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,101.0,100.0]),
+            patch.object(mtf_strategy,"_ema",side_effect=[90.0,85.0,101.0,100.0]),
             patch.object(mtf_strategy,"_atr",return_value=10.0),
         ):
             result=mtf_strategy._evaluate(rows4,rows1,rows15)
