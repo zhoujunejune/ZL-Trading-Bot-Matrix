@@ -299,42 +299,93 @@ if __name__=="__main__":unittest.main()
 
 
 class DirectionalThreeEntryGateTests(unittest.TestCase):
-    def test_long_second_entry_requires_strictly_more_than_6000(self):
-        trade={"side":"BUY","entry":100000.0,"qty":1.0,"exit_mode":"TP_ONLY",
+    def test_long_second_entry_latches_after_strict_6000_cross_and_survives_retrace(self):
+        trade={"side":"BUY","entry":100000.0,"qty":1.0,
                "entry_orders":[{"price":100000.0,"qty":1.0}]}
-        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",94000.0)[0])
-        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",93999.99)[0])
+        state=live_engine.blank()
+        self.assertFalse(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",94000.0))
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",93999.99))
+        activation=state["add_entry_eligibility"]["BTCUSDC:LONG"]
+        self.assertTrue(live_engine.directional_add_eligibility(
+            trade,"BUY",98000.0,activation)[0])
+        self.assertFalse(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",98000.0))
+        self.assertEqual(state["add_entry_eligibility"]["BTCUSDC:LONG"],activation)
 
-    def test_short_second_entry_requires_strictly_more_than_6000(self):
-        trade={"side":"SELL","entry":100000.0,"qty":1.0,"exit_mode":"TP_ONLY",
+    def test_short_second_entry_latches_after_strict_6000_cross_and_survives_retrace(self):
+        trade={"side":"SELL","entry":100000.0,"qty":1.0,
                "entry_orders":[{"price":100000.0,"qty":1.0}]}
-        self.assertFalse(live_engine.directional_add_eligibility(trade,"SELL",106000.0)[0])
-        self.assertTrue(live_engine.directional_add_eligibility(trade,"SELL",106000.01)[0])
+        state=live_engine.blank()
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:SHORT",trade,"SELL",106000.01))
+        activation=state["add_entry_eligibility"]["BTCUSDC:SHORT"]
+        self.assertTrue(live_engine.directional_add_eligibility(
+            trade,"SELL",102000.0,activation)[0])
 
     def test_third_entry_uses_exchange_weighted_average_and_strict_8000(self):
-        trade={"side":"BUY","entry":90000.0,"qty":2.0,"exit_mode":"TP_ONLY",
+        trade={"side":"BUY","entry":90000.0,"qty":2.0,
                "entry_orders":[{"price":100000.0,"qty":1.0},{"price":80000.0,"qty":1.0}]}
-        self.assertFalse(live_engine.directional_add_eligibility(trade,"BUY",82000.0)[0])
-        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",81999.99)[0])
+        state=live_engine.blank()
+        self.assertFalse(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",82000.0))
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",81999.99))
+        self.assertTrue(live_engine.directional_add_eligibility(
+            trade,"BUY",89000.0,state["add_entry_eligibility"]["BTCUSDC:LONG"])[0])
 
     def test_third_short_entry_uses_exchange_weighted_average_and_strict_8000(self):
-        trade={"side":"SELL","entry":90000.0,"qty":2.0,"exit_mode":"TP_ONLY",
+        trade={"side":"SELL","entry":90000.0,"qty":2.0,
                "entry_orders":[{"price":80000.0,"qty":1.0},{"price":100000.0,"qty":1.0}]}
-        self.assertFalse(live_engine.directional_add_eligibility(trade,"SELL",98000.0)[0])
-        self.assertTrue(live_engine.directional_add_eligibility(trade,"SELL",98000.01)[0])
+        state=live_engine.blank()
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:SHORT",trade,"SELL",98000.01))
+        self.assertTrue(live_engine.directional_add_eligibility(
+            trade,"SELL",91000.0,state["add_entry_eligibility"]["BTCUSDC:SHORT"])[0])
+
+    def test_activation_is_directional_and_persistent_across_restart(self):
+        long_trade={"side":"BUY","entry":100000.0,"qty":1.0,
+                    "entry_orders":[{"price":100000.0,"qty":1.0}]}
+        short_trade={"side":"SELL","entry":100000.0,"qty":1.0,
+                     "entry_orders":[{"price":100000.0,"qty":1.0}]}
+        state=live_engine.blank()
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",long_trade,"BUY",93999.0))
+        self.assertFalse(live_engine.directional_add_eligibility(
+            short_trade,"SELL",106001.0,None)[0])
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"state.json"
+            with patch.object(live_engine,"STATE_FILE",path):
+                live_engine.persist(state)
+                restored=live_engine.load()
+        activation=restored["add_entry_eligibility"]["BTCUSDC:LONG"]
+        self.assertTrue(live_engine.directional_add_eligibility(
+            long_trade,"BUY",99000.0,activation)[0])
+        self.assertNotIn("BTCUSDC:SHORT",restored["add_entry_eligibility"])
+
+    def test_activation_is_consumed_only_by_successful_add_and_next_level_rearms(self):
+        trade={"side":"BUY","entry":100000.0,"qty":1.0,
+               "entry_orders":[{"price":100000.0,"qty":1.0}]}
+        state=live_engine.blank()
+        live_engine.refresh_add_entry_eligibility(state,"BTCUSDC:LONG",trade,"BUY",93999.0)
+        state["add_entry_eligibility"].pop("BTCUSDC:LONG")
+        two_entry_trade={"side":"BUY","entry":97000.0,"qty":2.0,
+            "entry_orders":[{"price":100000.0,"qty":1.0},{"price":94000.0,"qty":1.0}]}
+        self.assertTrue(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",two_entry_trade,"BUY",88999.0))
+        self.assertEqual(state["add_entry_eligibility"]["BTCUSDC:LONG"]["entryCount"],3)
 
     def test_three_entries_is_a_hard_directional_limit(self):
-        trade={"side":"BUY","entry":90000.0,"qty":3.0,"exit_mode":"TP_ONLY",
+        trade={"side":"BUY","entry":90000.0,"qty":3.0,
                "entry_orders":[{"price":100000.0},{"price":90000.0},{"price":80000.0}]}
-        allowed,reason,count=live_engine.directional_add_eligibility(trade,"BUY",1.0)
+        state=live_engine.blank()
+        self.assertFalse(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:LONG",trade,"BUY",1.0))
+        allowed,reason,count=live_engine.directional_add_eligibility(trade,"BUY",1.0,None)
         self.assertFalse(allowed)
         self.assertEqual(count,3)
         self.assertIn("3笔",reason)
-
-    def test_manual_positions_follow_the_same_add_distance_rule(self):
-        trade={"side":"BUY","entry":100000.0,"qty":1.0,"exit_mode":"MANUAL",
-               "external":True,"entry_orders":[{"price":100000.0}]}
-        self.assertTrue(live_engine.directional_add_eligibility(trade,"BUY",93999.0)[0])
 
 
 class TakeProfitReplacementTests(unittest.TestCase):
