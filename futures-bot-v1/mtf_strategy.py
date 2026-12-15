@@ -89,6 +89,9 @@ def execution_levels(side,entry,target,leverage=30.0,loss_fraction=0.25):
 def _evaluate(c4h,c1h,c15,c5=None):
     counts={"4h":len(c4h),"1h":len(c1h),"15m":len(c15)}
     mins={"4h":205,"1h":55,"15m":25}
+    if c5 is not None:
+        counts["5m"]=len(c5)
+        mins["5m"]=26
     missing=[f"{k}数据不足（{counts[k]}/{mins[k]}根K线）" for k in mins if counts[k]<mins[k]]
     if missing:
         checks={"4小时主趋势":f"数据不足：{counts['4h']}/{mins['4h']}根" if counts['4h']<mins['4h'] else "等待计算",
