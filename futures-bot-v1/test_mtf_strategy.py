@@ -51,7 +51,7 @@ class SwingStrategyTests(unittest.TestCase):
 
     def test_recent_hourly_pullback_can_confirm_on_later_closed_hour(self):
         rows4=flat(230,14400000,100)
-        rows1=[candle(i*3600000,98,99,97,98,3600000) for i in range(100)]
+        rows1=[candle(i*3600000,89,90,88,89,3600000) for i in range(100)]
         # A pullback touch occurred two closed candles ago; latest candle
         # has already resumed below EMA20 but did not itself touch the zone.
         rows1[-3]=candle(97*3600000,98,96,94,95,3600000)
