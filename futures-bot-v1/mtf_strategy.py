@@ -111,12 +111,12 @@ def _evaluate(c4h,c1h,c15,c5=None):
             touched=any(float(r[3])<=e20+PULLBACK_TOUCH_ATR*atr1 and float(r[3])>=e50_1-0.50*atr1 for r in recent)
             pull=touched and cl1>e20
             pull_setup="1H_RECENT_TREND_PULLBACK_RECLAIM" if pull else None
-            hourly_context=cl1>=e20-0.25*atr1 and e20>=e50_1-0.75*atr1
+            hourly_context=cl1>=e20-0.75*atr1 and e20>=e50_1-0.75*atr1
         else:
             touched=any(float(r[2])>=e20-PULLBACK_TOUCH_ATR*atr1 and float(r[2])<=e50_1+0.50*atr1 for r in recent)
             pull=touched and cl1<e20
             pull_setup="1H_RECENT_TREND_PULLBACK_REJECT" if pull else None
-            hourly_context=cl1<=e20+0.25*atr1 and e20<=e50_1+0.75*atr1
+            hourly_context=cl1<=e20+0.75*atr1 and e20<=e50_1+0.75*atr1
     else:
         hourly_context=False
     setup=pull_setup or ("1H_TREND_CONTINUATION_CONTEXT" if hourly_context else None)
