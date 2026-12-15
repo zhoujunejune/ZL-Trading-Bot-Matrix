@@ -66,7 +66,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("预计净利润目标≥1 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟形成形态 · 5分钟确认时机；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
+  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时趋势背景 · 15分钟多类型形态 · 5分钟多类型触发；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
@@ -87,11 +87,11 @@ test("futures check cards never pass an empty CSS class token",()=>{
 test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>{
   for(const id of ["futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck5m","futuresCheck1hTP"]) assert.ok(html.includes(`id="${id}"`),id);
   assert.ok(js.includes('["4h","1h","15m","5m"].map(tf=>tf+'));
-  for(const key of ["4小时主趋势","1小时回调","15分钟入场确认","5分钟时机确认","1小时结构止盈"]) assert.ok(js.includes(key),key);
+  for(const key of ["4小时主趋势","1小时趋势背景","15分钟入场形态","5分钟入场触发","1小时结构止盈"]) assert.ok(js.includes(key),key);
   assert.ok(html.includes("4小时主趋势（EMA50/200）"));
-  assert.ok(html.includes("5分钟时机确认（EMA9/20）"));
-  assert.ok(js.includes('checks["5分钟时机确认"]'));
-  assert.ok(js.includes("BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H"));
+  assert.ok(html.includes("5分钟入场触发（多类型）"));
+  assert.ok(js.includes('checks["5分钟入场触发"]'));
+  assert.ok(js.includes("BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
 
@@ -145,7 +145,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.6"'));
+  assert.ok(js.includes('APP_VERSION="1.6.7"'));
 });
 
 
