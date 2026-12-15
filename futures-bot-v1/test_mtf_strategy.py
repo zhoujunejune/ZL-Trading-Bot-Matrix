@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -48,6 +48,39 @@ class SwingStrategyTests(unittest.TestCase):
         self.assertIsNotNone(result["signal"])
         self.assertAlmostEqual(result["signal"]["targetStructure"],110.0)
         self.assertTrue(result["checks"]["1小时结构止盈"].startswith("通过"))
+
+    def test_recent_hourly_pullback_can_confirm_on_later_closed_hour(self):
+        rows4=flat(230,14400000,100)
+        rows1=[candle(i*3600000,98,99,97,98,3600000) for i in range(100)]
+        # A pullback touch occurred two closed candles ago; latest candle
+        # has already resumed below EMA20 but did not itself touch the zone.
+        rows1[-3]=candle(97*3600000,98,96,94,95,3600000)
+        rows1[-2]=candle(98*3600000,95,96,93,94,3600000)
+        rows1[-1]=candle(99*3600000,94,95,87,93,3600000)
+        rows15=flat(100,900000,90)
+        rows15[-2]=candle(98*900000,91,92,89,90,900000)
+        rows15[-1]=candle(99*900000,90,91,88,89,900000)
+        with (
+            patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)),
+            patch.object(mtf_strategy,"_ema",side_effect=[100.0,110.0,90.0,95.0]),
+            patch.object(mtf_strategy,"_atr",return_value=10.0),
+        ):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15)
+        self.assertTrue(result["checks"]["1小时回调"].startswith("通过"))
+        self.assertEqual(result["setup"],"1H_RECENT_TREND_PULLBACK_REJECT")
+        self.assertIsNotNone(result["signal"])
+
+    def test_recent_pullback_rejects_when_no_touch_in_window(self):
+        rows4=flat(230,14400000,100)
+        rows1=[candle(i*3600000,98,99,97,98,3600000) for i in range(100)]
+        rows15=flat(100,900000,90)
+        with (
+            patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)),
+            patch.object(mtf_strategy,"_ema",side_effect=[100.0,110.0,90.0,95.0]),
+            patch.object(mtf_strategy,"_atr",return_value=10.0),
+        ):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15)
+        self.assertFalse(result["checks"]["1小时回调"].startswith("通过"))
 
     def test_stop_math_helper_unchanged(self):
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)

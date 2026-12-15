@@ -1,8 +1,10 @@
 """BTCUSDC swing model: 4h trend, 1h pullback, 15m confirmation."""
 import time
 
-STRATEGY_VERSION = "BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H"
+STRATEGY_VERSION = "BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H"
 TP_STRUCTURE_LOOKBACK_1H = 12
+RECENT_PULLBACK_LOOKBACK_1H = 4
+PULLBACK_TOUCH_ATR = 0.75
 
 
 def _ema(values, period):
@@ -80,16 +82,22 @@ def _evaluate(c4h,c1h,c15):
     trend,e50,e200=_trend_direction(c4h)
     c1=_series(c1h);e20=_ema(c1,20);e50_1=_ema(c1,50);atr=_atr(c1h)
     op,hi,lo,cl=map(float,(c1h[-1][1],c1h[-1][2],c1h[-1][3],c1h[-1][4]))
-    prev=float(c1h[-2][4]);pull=False;setup=None
-    if trend and atr and e20 is not None and e50_1 is not None:
+    pull=False;setup=None
+    # A pullback may occur in any of the latest four CLOSED 1h candles.
+    # The latest 1h close must still be back on the 4h trend side of EMA20;
+    # the 15m confirmation remains the actual entry trigger.
+    recent=c1h[-RECENT_PULLBACK_LOOKBACK_1H:]
+    if trend and atr and e20 is not None and e50_1 is not None and len(recent)==RECENT_PULLBACK_LOOKBACK_1H:
         if trend=="BUY":
-            touched=lo<=e20+0.35*atr and lo>=e50_1-0.50*atr
-            pull=touched and cl>e20 and cl>op and cl>=prev
-            setup="1H_TREND_PULLBACK_RECLAIM" if pull else None
+            touched=any(float(r[3])<=e20+PULLBACK_TOUCH_ATR*atr and
+                        float(r[3])>=e50_1-0.50*atr for r in recent)
+            pull=touched and cl>e20
+            setup="1H_RECENT_TREND_PULLBACK_RECLAIM" if pull else None
         else:
-            touched=hi>=e20-0.35*atr and hi<=e50_1+0.50*atr
-            pull=touched and cl<e20 and cl<op and cl<=prev
-            setup="1H_TREND_PULLBACK_REJECT" if pull else None
+            touched=any(float(r[2])>=e20-PULLBACK_TOUCH_ATR*atr and
+                        float(r[2])<=e50_1+0.50*atr for r in recent)
+            pull=touched and cl<e20
+            setup="1H_RECENT_TREND_PULLBACK_REJECT" if pull else None
     c15c=_series(c15);e9=_ema(c15c,9);e20_15=_ema(c15c,20)
     op15=float(c15[-1][1]);cl15=float(c15[-1][4]);prev15=float(c15[-2][4])
     confirm=bool(trend and e9 is not None and e20_15 is not None and
@@ -101,7 +109,7 @@ def _evaluate(c4h,c1h,c15):
     target=(structure-offset if trend=="BUY" else structure+offset) if structure is not None else None
     target_ok=target is not None and ((trend=="BUY" and target>price) or (trend=="SELL" and target<price))
     checks={"4小时主趋势":"通过：4小时EMA50/EMA200及斜率确认"+("做多" if trend=="BUY" else "做空") if trend else "未满足：4小时主趋势不明确",
-            "1小时回调":"通过："+str(setup) if pull else "未满足：等待价格回踩1小时EMA20/EMA50区域并收盘恢复趋势方向",
+            "1小时回调":"通过："+str(setup) if pull else "未满足：最近4根已收盘1小时K线内出现EMA20/EMA50回调触及，且最新1小时收盘恢复趋势方向",
             "15分钟入场确认":"通过：15分钟收盘方向与EMA9/EMA20确认" if confirm else "未满足：等待15分钟收盘方向与EMA9/EMA20确认",
             "1小时结构止盈":"通过：最近12根已收盘1小时K线结构目标有效" if target_ok else "未满足：最近12根1小时K线结构目标无效或不在盈利方向"}
     candidate=None
