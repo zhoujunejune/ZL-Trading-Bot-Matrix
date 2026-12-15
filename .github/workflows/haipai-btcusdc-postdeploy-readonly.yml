@@ -64,7 +64,7 @@ jobs:
                   'secondEntryDistanceUSDC':d.get('secondEntryDistanceUSDC'),
                   'thirdEntryDistanceUSDC':d.get('thirdEntryDistanceUSDC'),
                   'marketStream':{k:ms.get(k) for k in ('connected','fresh','markPriceStreamConnected')},
-                  'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion')
+                  'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion'),'liveSizing':d.get('liveSizing')
               }
               print('API_STATUS',json.dumps(status,ensure_ascii=False))
               print('LIVE_SIGNAL_DIAGNOSTIC',json.dumps(d.get('liveSignal') or {},ensure_ascii=False))
@@ -87,6 +87,11 @@ jobs:
                           'tpAlgoId':t.get('tp_algo_id')} for slot,t in pos.items() if isinstance(t,dict)],
                       'pending':bool(x.get('pending'))
                   },ensure_ascii=False))
+              sizing_path=base/'live-sizing.json'
+              if sizing_path.exists():
+                  print('LIVE_SIZING_FILE_DIAGNOSTIC',json.dumps(json.loads(sizing_path.read_text()),ensure_ascii=False))
+              else:
+                  print('LIVE_SIZING_FILE_DIAGNOSTIC',json.dumps({'exists':False}))
               if control_path.exists():
                   x=json.loads(control_path.read_text())
                   print('LIVE_SWITCH_DIAGNOSTIC',json.dumps({'enabled':x.get('enabled'),'revision':x.get('revision')}))
@@ -146,12 +151,16 @@ jobs:
           PYTHONPATH="$WD/futures-bot-v1" /opt/zl-futures-bot/venv/bin/python - <<'PY3'
           import json,bot
           api=bot.API()
+          dual=api.call('GET','/fapi/v1/positionSide/dual',signed=True)
           positions=api.positions()
           algos=api.algo_open('BTCUSDC')
           orders=api.call('GET','/fapi/v1/openOrders',{'symbol':'BTCUSDC'},signed=True)
           print('BINANCE_STATE',json.dumps({
+              'positionMode':dual.get('dualSidePosition'),
               'positions':[{'symbol':p.get('symbol'),'positionSide':p.get('positionSide'),
-                            'amount':p.get('positionAmt'),'entryPrice':p.get('entryPrice')}
+                            'amount':p.get('positionAmt'),'entryPrice':p.get('entryPrice'),
+                            'leverage':p.get('leverage'),'marginType':p.get('marginType'),
+                            'isolated':p.get('isolated'),'isolatedWallet':p.get('isolatedWallet')}
                            for p in positions if p.get('symbol')=='BTCUSDC'],
               'openStandardOrders':len(orders),
               'openAlgoOrders':[{'algoId':a.get('algoId'),'side':a.get('side'),
