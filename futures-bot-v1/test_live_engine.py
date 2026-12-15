@@ -915,14 +915,20 @@ class SignalConsumptionTests(unittest.TestCase):
 
 
 class AddEntryV2SignalAndAuditTests(unittest.TestCase):
-    def test_strategy_signal_must_belong_to_current_closed_15m_candle_window(self):
+    def test_strategy_signal_requires_fresh_closed_15m_setup_and_5m_timing_candle(self):
         now=1_800_000_000_000
-        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000},now))
-        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-16*60*1000},now))
-        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-31*60*1000-1},now))
-        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-30*60*1000},now))
-        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-14*60*1000},now))
-        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now+1},now))
+        timing={"timing_candle_open":now-5*60*1000}
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000,**timing},now))
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-16*60*1000,**timing},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-31*60*1000-1,**timing},now))
+        self.assertTrue(live_engine.add_entry_signal_is_fresh({"candle_close":now-30*60*1000,**timing},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-14*60*1000,**timing},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now+1,**timing},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000,
+            "timing_candle_open":now-12*60*1000},now))
+        self.assertFalse(live_engine.add_entry_signal_is_fresh({"candle_close":now-15*60*1000,
+            "timing_candle_open":now+1},now))
         self.assertFalse(live_engine.add_entry_signal_is_fresh({},now))
 
     def test_add_entry_state_events_are_deduplicated_per_signal_and_capped(self):
