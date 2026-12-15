@@ -309,7 +309,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
  </div>
  <div class="card" id="futuresAddMonitorCard">
   <div class="card-title">补仓监控 · 实时条件判断</div>
-  <p class="site-footnote">只展示机器人现有补仓规则的执行状态，不会单独触发下单。价格距离必须严格超过阈值，并同时出现当前有效的原策略同方向信号。1小时ATR仅作波动率参考，不改变6000/8000 USDC固定补仓条件。</p>
+  <p class="site-footnote">新开仓与补仓使用独立信号引擎。补仓必须先严格超过6000/8000 USDC价格门槛，再出现15分钟持仓方向止跌/止涨形态和5分钟同向确认；价格门槛及每方向3笔上限不变。1小时ATR仅作参考。</p>
   <div id="futuresAddMonitor" class="records"><div class="mini">等待补仓监控数据…</div></div>
   <div class="card-title" style="margin-top:16px">补仓触发记录</div>
   <div id="futuresAddHistory" class="records"><div class="mini">等待补仓事件…</div></div>

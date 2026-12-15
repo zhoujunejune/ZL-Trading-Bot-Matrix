@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 import mtf_strategy
-from mtf_strategy import _closed_klines, _structural_target_1h, execution_levels, signal, signals, diagnose, STRATEGY_VERSION
+from mtf_strategy import (_closed_klines, _structural_target_1h, execution_levels, signal, signals, diagnose, STRATEGY_VERSION, add_signal_diagnose)
 from live_engine import STRATEGY_VERSION as LIVE_ENGINE_STRATEGY_VERSION
 
 
@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -158,3 +158,40 @@ class SwingStrategyTests(unittest.TestCase):
         self.assertIsNotNone(result["signal"])
         self.assertEqual(result["setup"],"1H_TREND_CONTINUATION_CONTEXT")
 
+
+
+class IndependentAddSignalTests(unittest.TestCase):
+    def test_add_signal_is_independent_of_four_hour_and_one_hour_trend_gates(self):
+        rows15=flat(40,900000,100)
+        rows5=flat(40,300000,100)
+        rows15[-1]=candle(39*900000,99,102,98,101,900000)
+        rows5[-1]=candle(39*300000,99,102,98,101,300000)
+        with patch.object(mtf_strategy,"_ema",side_effect=[100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",side_effect=[10.0,10.0]):
+            result=add_signal_diagnose(rows15,rows5,"BUY",now_ms=10**12)
+        self.assertEqual(result["status"],"SIGNAL")
+        self.assertEqual(result["signal"]["side"],"BUY")
+        self.assertEqual(result["signal"]["entry_type"],"ADD")
+        self.assertTrue(result["checks"]["15分钟补仓形态"].startswith("通过"))
+        self.assertTrue(result["checks"]["5分钟补仓确认"].startswith("通过"))
+
+    def test_short_add_signal_uses_independent_bearish_reversal(self):
+        rows15=flat(40,900000,100)
+        rows5=flat(40,300000,100)
+        rows15[-1]=candle(39*900000,101,102,98,99,900000)
+        rows5[-1]=candle(39*300000,101,102,98,99,300000)
+        with patch.object(mtf_strategy,"_ema",side_effect=[100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",side_effect=[10.0,10.0]):
+            result=add_signal_diagnose(rows15,rows5,"SELL",now_ms=10**12)
+        self.assertEqual(result["status"],"SIGNAL")
+        self.assertEqual(result["signal"]["side"],"SELL")
+        self.assertTrue(result["checks"]["15分钟补仓形态"].startswith("通过"))
+        self.assertTrue(result["checks"]["5分钟补仓确认"].startswith("通过"))
+
+    def test_add_signal_fails_closed_without_both_closed_timeframes(self):
+        rows15=flat(40,900000,100)
+        rows5=flat(10,300000,100)
+        result=add_signal_diagnose(rows15,rows5,"BUY",now_ms=10**12)
+        self.assertEqual(result["status"],"WAIT")
+        self.assertIsNone(result["signal"])
+        self.assertIn("5分钟补仓确认",result["checks"])

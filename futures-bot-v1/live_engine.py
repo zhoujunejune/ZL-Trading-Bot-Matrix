@@ -27,7 +27,8 @@ SYMBOLS=("BTCUSDC",)
 # Bot-owned positions use one direction-level structural take-profit, refreshed after each add.
 MANUAL_EXIT_MODE=True
 TP_ONLY_MODE=True
-from mtf_strategy import (signals as user_strategy_signals, signal as user_strategy, diagnose as strategy_diagnose,
+from mtf_strategy import (signals as user_strategy_signals, add_signals as user_add_signals,
+                          signal as user_strategy, diagnose as strategy_diagnose,
                           STRATEGY_VERSION, TP_STRUCTURE_LOOKBACK_1H, _closed_klines, _structural_target_1h)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
 MARKET_STREAM=None
@@ -1113,12 +1114,25 @@ def tick(api,state,hedge):
         c4h=api.candles(sym,"4h",250);c1h=api.candles(sym,"1h",100)
         c15=api.candles(sym,"15m",100)
         c5=api.candles(sym,"5m",100)
-        raw_side_candidates=user_strategy_signals(c4h,c1h,c15,c5)
         now_ms=int(time.time()*1000)
-        side_candidates=[candidate for candidate in raw_side_candidates
-                         if add_entry_signal_is_fresh(candidate,now_ms)]
-        stale_signal_count=len(raw_side_candidates)-len(side_candidates)
+        raw_new_candidates=user_strategy_signals(c4h,c1h,c15,c5)
+        new_candidates=[x for x in raw_new_candidates if add_entry_signal_is_fresh(x,now_ms)]
+        new_by_side={x["side"]:x for x in new_candidates}
+        stale_new_count=len(raw_new_candidates)-len(new_candidates)
         diag=strategy_diagnose(c4h,c1h,c15,c5)
+        add_diagnostics=user_add_signals(c15,c5,now_ms)
+        add_by_side={}
+        for add_side,add_diag in add_diagnostics.items():
+            add_candidate=add_diag.get("signal")
+            if add_candidate and add_entry_signal_is_fresh(add_candidate,now_ms):
+                add_by_side[add_side]=add_candidate
+                add_diag["signalFresh"]=True
+            elif add_candidate:
+                add_diag["signalFresh"]=False
+                add_diag["reason"]="补仓形态已出现，但信号已超出有效窗口"
+                add_diag["signal"]=None
+            else:
+                add_diag["signalFresh"]=False
         gate_price=float(api.mark(sym))
         volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None
@@ -1139,7 +1153,8 @@ def tick(api,state,hedge):
                         preview_status="按当前价格、保证金、数量精度及双边手续费/滑点估算；成交后按真实均价和数量重算"
                 except Exception as exc:
                     preview_status="暂不可估算："+str(exc)[:100]
-        # Monitor both open directions every worker tick. Once crossed, the activation is durably latched until that add fills.
+        # Distance activation is independent from either signal engine. Once crossed,
+        # the original strict 6000/8000 USDC eligibility remains latched until a fill.
         for gate_side in ("BUY","SELL"):
             gate_slot=position_key(sym,position_side(gate_side,hedge))
             gate_trade=state["live_positions"].get(gate_slot)
@@ -1164,62 +1179,77 @@ def tick(api,state,hedge):
                     distanceUSDC=activation["distanceUSDC"])
         stream_quote=MARKET_STREAM.snapshot() if MARKET_STREAM else {}
         latest_mark=MARKET_STREAM.latest_mark(max_age=3.0) if MARKET_STREAM else None
-        state["last_scan"]={**diag,"status":"WAIT","reason":diag.get("reason") or diag.get("note") or "等待纯开仓策略入场触发",
-                            "updatedAt":int(time.time()),"symbol":sym,
-                            "lastPrice":float(latest_mark if latest_mark is not None else (c15[-1][4] if c15 else 0)) or None,
-                            "marketDataSource":"websocket" if latest_mark is not None else "rest_fallback",
-                            "structureTargetPrice":structure,
-                            "estimatedTakeProfitPrice":preview.get("target") if preview else None,
-                            "estimatedTakeProfitNetUSDC":preview.get("estimated_net_profit_usdc") if preview else None,
-                            "estimatedTakeProfitFloorAdjusted":preview.get("floor_adjusted") if preview else None,
-                            "estimatedTakeProfitEntryPrice":gate_price if preview else None,
-                            "estimatedTakeProfitQty":preview_qty if preview else None,
-                            "estimatedTakeProfitStatus":preview_status,
-                            "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
-                            "addEntryVolatility":volatility_reference,
-                            "staleStrategySignalsDiscarded":stale_signal_count}
-        if not side_candidates:
-            persist(state);continue
-        candidate_sides=[]
-        for candidate in side_candidates:
+        state["last_scan"]={**diag,"status":"WAIT",
+            "reason":diag.get("reason") or diag.get("note") or "等待独立新开仓信号",
+            "updatedAt":int(time.time()),"symbol":sym,
+            "lastPrice":float(latest_mark if latest_mark is not None else (c15[-1][4] if c15 else 0)) or None,
+            "marketDataSource":"websocket" if latest_mark is not None else "rest_fallback",
+            "structureTargetPrice":structure,
+            "estimatedTakeProfitPrice":preview.get("target") if preview else None,
+            "estimatedTakeProfitNetUSDC":preview.get("estimated_net_profit_usdc") if preview else None,
+            "estimatedTakeProfitFloorAdjusted":preview.get("floor_adjusted") if preview else None,
+            "estimatedTakeProfitEntryPrice":gate_price if preview else None,
+            "estimatedTakeProfitQty":preview_qty if preview else None,
+            "estimatedTakeProfitStatus":preview_status,
+            "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
+            "addEntryVolatility":volatility_reference,
+            "staleStrategySignalsDiscarded":stale_new_count,
+            "newEntryDiagnostics":diag,
+            "addEntryDiagnostics":add_diagnostics,
+            "newEntrySignalSides":list(new_by_side.keys())}
+        for side in ("BUY","SELL"):
+            slot=position_key(sym,position_side(side,hedge))
+            existing=state["live_positions"].get(slot)
+            # Existing directions consume only their independent reversal/add signal.
+            # Flat directions consume only the original V3.1 new-entry signal.
+            candidate=(add_by_side.get(side) if existing else new_by_side.get(side))
+            if not candidate:
+                continue
+            candidate=dict(candidate)
             candidate["symbol"]=sym
-            ps=position_side(candidate["side"],hedge)
-            slot=position_key(sym,ps)
-            candidate_sides.append(ps)
-            key=str(sym)+"-"+ps+"-"+str(candidate["candle_close"])
+            candidate["entry_type"]="ADD" if existing else "NEW"
+            key=f"{sym}-{position_side(side,hedge)}-{candidate['entry_type']}-{candidate.get('candle_close')}-{candidate.get('timing_candle_open')}"
             if state["last_signals"].get(slot)==key:
                 continue
-            gate_price=float(api.mark(sym))
-            existing=state["live_positions"].get(slot)
+            execution_price=float(api.mark(sym))
             activation=state.get("add_entry_eligibility",{}).get(slot)
             allowed,gate_reason,prior_count=directional_add_eligibility(
-                existing,candidate["side"],gate_price,activation)
-            if allowed and state["last_signals"].get(slot)!=key:
-                candidate["execution_price"]=gate_price
+                existing,side,execution_price,activation)
+            if allowed:
+                candidate["execution_price"]=execution_price
                 candidate["add_entry_count"]=prior_count+1
                 if existing and prior_count>0:
                     record_add_entry_event(state,"READY",slot,existing,
                         signalKey=key,entryCount=prior_count+1,
                         signalCandleOpenAt=candidate.get("candle_close"),
-                        signalAgeSeconds=max(0,round((int(time.time()*1000)-int(candidate.get("candle_close") or 0))/1000,1)),
+                        signalAgeSeconds=max(0,round((now_ms-int(candidate.get("candle_close") or 0))/1000,1)),
                         referencePrice=(activation or {}).get("referencePrice"),
                         distanceUSDC=(activation or {}).get("distanceUSDC"),
-                        requiredDistanceUSDC=(activation or {}).get("requiredDistanceUSDC"))
+                        requiredDistanceUSDC=(activation or {}).get("requiredDistanceUSDC"),
+                        addSignalSetup=candidate.get("setup15"),
+                        addSignalTrigger=candidate.get("trigger5"))
                 candidates.append((candidate,key,market,slot))
-            elif not allowed:
-                state["last_scan"]["addEntryGate"]={"allowed":False,"entryCount":prior_count,
-                    "reason":gate_reason,"executionPrice":gate_price}
-                bot.log("futures_directional_add_gate_wait",symbol=sym,positionSide=ps,
-                        entryCount=prior_count,price=gate_price,reason=gate_reason)
-        first=side_candidates[0]
-        state["last_scan"]={**state["last_scan"],"status":"SIGNAL",
-            "side":first["side"],"candidateSides":candidate_sides,
-            "signalPrice":first["price"],
-            "signalCandleOpenAt":first.get("candle_close"),
-            "signalAgeSeconds":max(0,round((int(time.time()*1000)-int(first.get("candle_close") or 0))/1000,1)),
-            "signalFresh":add_entry_signal_is_fresh(first),
-            "reason":block_reason or "多周期确认通过；新仓仅设置结构止盈",
-            "setup":first.get("setup"),"exitMode":"TP_ONLY_NO_SL"}
+            else:
+                state["last_scan"].setdefault("addEntryGates",{})[side]={
+                    "allowed":False,"entryCount":prior_count,"reason":gate_reason,
+                    "executionPrice":execution_price}
+                bot.log("futures_directional_add_gate_wait",symbol=sym,positionSide=position_side(side,hedge),
+                        entryCount=prior_count,price=execution_price,reason=gate_reason)
+        if new_candidates:
+            first=new_candidates[0]
+            state["last_scan"].update({"newEntrySignalSide":first["side"],
+                "newEntrySignalPrice":first["price"],"newEntrySignalFresh":True})
+        if candidates:
+            first_candidate=candidates[0][0]
+            state["last_scan"].update({"status":"SIGNAL","side":first_candidate["side"],
+                "signalPrice":first_candidate.get("price"),
+                "signalType":first_candidate.get("entry_type"),"signalFresh":True,
+                "reason":("独立补仓信号与原有价格距离资格均通过" if first_candidate.get("entry_type")=="ADD"
+                          else "V3.1新开仓信号通过"),
+                "setup":first_candidate.get("setup15") or first_candidate.get("setup"),
+                "exitMode":"TP_ONLY_NO_SL"})
+        elif new_candidates:
+            state["last_scan"].update({"status":"WAIT","reason":"新开仓信号已出现；当前方向已有持仓或执行条件未满足"})
         persist(state)
         if block_reason:
             continue
@@ -1387,7 +1417,10 @@ def add_entry_monitor_snapshot(state,quotes):
         activation_valid=(isinstance(activation,dict) and
             activation.get("entryCount")==expected and activation.get("side")==side)
         threshold_met=bool(activation_valid)
-        signal_matched=bool(signal_fresh and scan.get("signalFresh",True) is not False and signal_side==side)
+        add_diag=(scan.get("addEntryDiagnostics") or {}).get(side) or {}
+        add_candidate=add_diag.get("signal") or {}
+        add_signal_fresh=bool(scan_fresh and add_diag.get("signalFresh") is True and add_candidate.get("side")==side)
+        signal_matched=bool(add_signal_fresh)
         if not trade:
             status="NO_POSITION"
             reason="当前方向没有持仓，补仓规则尚不适用"
@@ -1419,7 +1452,14 @@ def add_entry_monitor_snapshot(state,quotes):
             "distanceInATR":(round(distance/float((scan.get("addEntryVolatility") or {}).get("atrUSDC")),3)
                 if distance is not None and float((scan.get("addEntryVolatility") or {}).get("atrUSDC") or 0)>0 else None),
             "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh,
-            "signalAgeSeconds":scan.get("signalAgeSeconds"),"signalFresh":signal_fresh
+            "signalAgeSeconds":(max(0,round((time.time()*1000-int(add_candidate.get("candle_close") or 0))/1000,1))
+                if add_candidate.get("candle_close") else None),
+            "signalFresh":add_signal_fresh,
+            "addSignalStatus":add_diag.get("status"),
+            "addSignalReason":add_diag.get("reason"),
+            "addSignalChecks":add_diag.get("checks") or {},
+            "addSignalSetup":add_diag.get("setup15"),
+            "addSignalTrigger":add_diag.get("trigger5")
         }
     return result
 

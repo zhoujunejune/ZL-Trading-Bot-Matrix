@@ -66,7 +66,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("预计净利润目标≥1 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时趋势背景 · 15分钟多类型形态 · 5分钟多类型触发；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
+  assert.ok(js.includes('put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；原有价格门槛不变；结构位TP，不设置SL")'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
@@ -145,7 +145,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.7"'));
+  assert.ok(js.includes('APP_VERSION="1.6.8"'));
 });
 
 
@@ -163,5 +163,13 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.7"'));
+  assert.ok(js.includes('APP_VERSION="1.6.8"'));
+});
+
+
+test("V3.2 UI separates the new-entry and add-entry signal explanations",()=>{
+ assert.ok(js.includes('独立信号V3.2'));
+ assert.ok(js.includes('m.addSignalChecks?.["15分钟补仓形态"]'));
+ assert.ok(js.includes('m.addSignalChecks?.["5分钟补仓确认"]'));
+ assert.ok(js.includes('m.addSignalReason||m.reason'));
 });
