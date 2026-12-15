@@ -230,12 +230,27 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
         closed,_=_closed_klines(rows,int(time.time()*1000))
         structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
     if structure is None:
-        raise RuntimeError("最近12根已收盘1小时K线没有确认的有效摆动止盈位")
+        # A filled position must not be left without a refreshed TP merely because
+        # the recent hourly window has no confirmed pivot beyond the new average.
+        # Use the existing net-profit floor as a deterministic fallback. The prior
+        # bot TP remains active until the replacement order is verified.
+        target=minimum_net_profit_target(
+            trade["side"],entry,float(trade.get("qty") or 0),info,MIN_NET_PROFIT_USDC)
+        estimated_net=estimate_tp_net_profit(
+            trade["side"],entry,float(trade.get("qty") or 0),target,info)
+        if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
+            raise RuntimeError("无有效结构位，且净利润下限止盈计算未通过验证")
+        trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+        trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
+        trade["tp_floor_adjusted"]=True
+        trade["tp_structure_fallback"]="minimum_net_profit_floor"
+        return target,None
     estimate=estimate_structural_take_profit(
         trade["side"],entry,float(trade.get("qty") or 0),structure,info)
     trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
     trade["tp_estimated_net_profit_usdc"]=estimate["estimated_net_profit_usdc"]
     trade["tp_floor_adjusted"]=estimate["floor_adjusted"]
+    trade.pop("tp_structure_fallback",None)
     return estimate["target"],structure
 
 def load():
@@ -390,14 +405,24 @@ def flatten(api,exchange_position,hedge):
     bot.log("futures_emergency_close_sent",symbol=sym)
 
 def _matching_open_take_profit(api,trade):
-    """Return only active close-position TP orders matching this hedge slot."""
+    """Return only active bot-owned TP orders matching this symbol/hedge slot.
+
+    Ownership is established by the persisted algoId or the bot's immutable
+    clientAlgoId namespace. Direction/type alone is never sufficient: manual
+    take-profit and all stop orders must remain untouched.
+    """
     expected_side="SELL" if trade["side"]=="BUY" else "BUY"
     expected_position=trade.get("positionSide","BOTH")
+    tracked_id=str(trade.get("tp_algo_id") or "")
     matches=[]
     for order in api.algo_open(trade["symbol"]):
         order_type=str(order.get("orderType") or order.get("type") or "").upper()
+        client_id=str(order.get("clientAlgoId") or "")
+        algo_id=str(order.get("algoId") or "")
+        bot_owned=(bool(tracked_id) and algo_id==tracked_id) or client_id.startswith(("ZLTP_","ZLT_"))
         close_position=str(order.get("closePosition",False)).lower()=="true"
-        if (order.get("symbol")==trade["symbol"]
+        if (bot_owned
+                and order.get("symbol")==trade["symbol"]
                 and order.get("side")==expected_side
                 and str(order.get("positionSide","BOTH"))==str(expected_position)
                 and order_type=="TAKE_PROFIT_MARKET"
@@ -1002,7 +1027,8 @@ def enter(api,state,s,qty,info,hedge,leverage):
         persist(state)
         try:
             target,structure=structural_take_profit(
-                api,trade,entry,info,preferred_structure=s.get("targetStructure"))
+                api,trade,entry,info,
+                preferred_structure=s.get("targetStructure") or trade.get("target_structure"))
             if prior:
                 aid=refresh_tp_only(api,trade,info,hedge,target)
             else:
