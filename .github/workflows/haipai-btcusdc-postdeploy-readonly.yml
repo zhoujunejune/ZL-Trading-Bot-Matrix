@@ -105,6 +105,19 @@ jobs:
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
               assert status['strategyVersion']=='BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H', 'STRATEGY_VERSION_MISMATCH'
               live_signal=d.get('liveSignal') or {}
+              add_monitor=d.get('addEntryMonitor') or {}
+              assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'
+              for direction in ('LONG','SHORT'):
+                  row=add_monitor.get(direction)
+                  assert isinstance(row,dict), 'ADD_ENTRY_MONITOR_DIRECTION_MISSING_'+direction
+                  for field in ('status','entryCount','thresholdTriggered','signalMatched',
+                                'currentAdverseDistanceUSDC','requiredDistanceUSDC',
+                                'volatilityReference','distanceInATR','signalAgeSeconds'):
+                      assert field in row, 'ADD_ENTRY_MONITOR_FIELD_MISSING_'+direction+'_'+field
+              add_history=d.get('addEntryHistory') or []
+              assert isinstance(add_history,list), 'ADD_ENTRY_HISTORY_INVALID'
+              print('ADD_ENTRY_MONITOR_DIAGNOSTIC',json.dumps(add_monitor,ensure_ascii=False))
+              print('ADD_ENTRY_HISTORY_DIAGNOSTIC',json.dumps(add_history[-30:],ensure_ascii=False))
               for field in ('structureTargetPrice','estimatedTakeProfitPrice',
                             'estimatedTakeProfitNetUSDC','estimatedTakeProfitStatus'):
                   assert field in live_signal, 'TP_DIAGNOSTIC_FIELD_MISSING_'+field
