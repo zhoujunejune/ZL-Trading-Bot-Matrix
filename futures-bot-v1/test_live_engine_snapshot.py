@@ -86,8 +86,8 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
         state=live_engine.blank()
         state["live_positions"]["BTCUSDC:LONG"]={
             "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
-            "entry":90000.0,"qty":0.02,
-            "entry_orders":[{"price":90000.0,"qty":0.01},{"price":88000.0,"qty":0.01}]
+            "entry":90000.0,"qty":0.01,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
         }
         state["add_entry_eligibility"]["BTCUSDC:LONG"]={
             "entryCount":2,"side":"BUY","triggerPrice":83999.0,
