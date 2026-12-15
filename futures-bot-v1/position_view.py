@@ -1,5 +1,7 @@
 """Paper position view, exactly matching the persisted simulated trade journal.
 
+The live dashboard also consumes the verified TP diagnostic fields below.
+
 No fabricated prices or PnL without a fresh quote. Uses marked price and the
 same estimated 0.05% per-side taker fee as the existing paper settlement.
 """
