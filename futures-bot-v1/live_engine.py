@@ -160,12 +160,22 @@ def estimate_structural_take_profit(side,entry,quantity,structure,info):
             "floor_adjusted":bool(target>structure if side=="BUY" else target<structure)}
 
 
-def structural_take_profit(api, trade, average_entry, info):
-    """Use 12 closed 1h candles and the same TP calculator used by the pre-entry estimate."""
-    rows=api.candles(trade["symbol"],"1h",100)
-    closed,_=_closed_klines(rows,int(time.time()*1000))
+def structural_take_profit(api, trade, average_entry, info, preferred_structure=None):
+    """Use the scanned confirmed pivot when still valid; otherwise re-scan 12 closed 1h candles."""
     entry=float(average_entry)
-    structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
+    preferred=None
+    try:
+        preferred=float(preferred_structure) if preferred_structure is not None else None
+    except (TypeError,ValueError,OverflowError):
+        preferred=None
+    preferred_valid=(preferred is not None and preferred>0 and
+        ((trade["side"]=="BUY" and preferred>entry) or
+         (trade["side"]=="SELL" and preferred<entry)))
+    structure=preferred if preferred_valid else None
+    if structure is None:
+        rows=api.candles(trade["symbol"],"1h",100)
+        closed,_=_closed_klines(rows,int(time.time()*1000))
+        structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
     if structure is None:
         raise RuntimeError("最近12根已收盘1小时K线没有确认的有效摆动止盈位")
     estimate=estimate_structural_take_profit(
@@ -930,7 +940,8 @@ def enter(api,state,s,qty,info,hedge,leverage):
         state["pending"]=None
         persist(state)
         try:
-            target,structure=structural_take_profit(api,trade,entry,info)
+            target,structure=structural_take_profit(
+                api,trade,entry,info,preferred_structure=s.get("targetStructure"))
             if prior:
                 aid=refresh_tp_only(api,trade,info,hedge,target)
             else:
