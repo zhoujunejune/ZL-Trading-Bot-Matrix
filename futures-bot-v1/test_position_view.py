@@ -46,6 +46,29 @@ class PositionViewTests(unittest.TestCase):
     def test_corrupt_side_and_prices_fail_closed(self):
         self.assertIsNone(view({**TRADE,"side":"WAIT"},quote(100200)))
         self.assertIsNone(view({**TRADE,"stop":105000},quote(100200)))
+    def test_live_tp_diagnostics_are_exposed_without_fabricating_missing_values(self):
+        trade={**TRADE,"paper":False,"exit_mode":"TP_ONLY","tp":101000,
+               "tp_algo_id":"2000001234567","tp_min_net_profit_usdc":1.0,
+               "tp_estimated_net_profit_usdc":1.23,"tp_floor_adjusted":True,
+               "tp_structure_fallback":"minimum_net_profit_floor",
+               "tp_structure_fallback_reason":"structure_lookup_error:Timeout"}
+        result=view(trade,quote(100200))
+        self.assertEqual(result["takeProfitPrice"],101000)
+        self.assertEqual(result["takeProfitAlgoId"],"2000001234567")
+        self.assertTrue(result["takeProfitTracked"])
+        self.assertEqual(result["takeProfitMinNetProfitUSDC"],1.0)
+        self.assertEqual(result["takeProfitEstimatedNetProfitUSDC"],1.23)
+        self.assertTrue(result["takeProfitFloorAdjusted"])
+        self.assertEqual(result["takeProfitStructureFallbackReason"],"structure_lookup_error:Timeout")
+
+    def test_missing_tp_diagnostics_remain_unknown_not_success(self):
+        result=view({**TRADE,"paper":False,"tp":None},quote(100200))
+        self.assertIsNone(result["takeProfitAlgoId"])
+        self.assertFalse(result["takeProfitTracked"])
+        self.assertIsNone(result["takeProfitMinNetProfitUSDC"])
+        self.assertIsNone(result["takeProfitEstimatedNetProfitUSDC"])
+        self.assertIsNone(result["takeProfitFloorAdjusted"])
+
 
 if __name__=="__main__":
     unittest.main()

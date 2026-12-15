@@ -88,9 +88,17 @@ async function refresh(){
   const poses=d.positionDetails||[];
   $("positions").innerHTML=poses.length?poses.map(p=>
    '<div class="box" style="margin:8px 0"><div class="row"><strong>'+esc(p.symbol)+'</strong><strong class="'+(p.side==="BUY"?"good":"bad")+'">'+(p.side==="BUY"?"多单":"空单")+'</strong></div>'+
-   '<div class="grid"><div><small>实际开仓价</small><b>'+fmt(p.entryPrice)+'</b></div><div><small>实时标记价</small><b>'+fmt(p.markPrice)+'</b></div>'+
-   '<div><small>出场方式</small><b>手动管理</b></div>'+
-   '<div><small>持仓数量</small><b>'+fmt(p.quantity)+'</b></div><div><small>估算浮盈亏</small><b>'+fmt(p.estimatedNetPnl)+'</b></div></div></div>').join(""):"当前没有机器人确认持有的实盘仓位";
+   '<div class="grid"><div><small>真实持仓均价</small><b>'+fmt(p.entryPrice)+'</b></div><div><small>实时标记价</small><b>'+fmt(p.markPrice)+'</b></div>'+
+   '<div><small>机器人止盈触发价</small><b>'+fmt(p.takeProfitPrice)+'</b></div>'+
+   '<div><small>持仓数量</small><b>'+fmt(p.quantity)+'</b></div>'+
+   '<div><small>预计止盈净利润（估算）</small><b>'+fmt(p.takeProfitEstimatedNetProfitUSDC)+' USDC</b></div>'+
+   '<div><small>最低净利润要求</small><b>'+fmt(p.takeProfitMinNetProfitUSDC)+' USDC</b></div>'+
+   '<div><small>止盈委托跟踪</small><b>'+(p.takeProfitTracked?("已记录 Algo ID "+esc(p.takeProfitAlgoId)):"尚无机器人止盈ID")+'</b></div>'+
+   '<div><small>最低利润兜底调整</small><b>'+(p.takeProfitFloorAdjusted===true?"已调整":p.takeProfitFloorAdjusted===false?"未调整":"待同步")+'</b></div></div>'+
+   '<div class="muted" style="margin-top:10px;font-size:13px">'+
+   (p.takeProfitStructureFallbackReason?("结构位回退："+(String(p.takeProfitStructureFallbackReason).startsWith("structure_lookup_error:")?"K线查询异常，已切换最低净利润兜底":"未找到有效结构位，已切换最低净利润兜底")):
+   (p.takeProfitStructureFallback?"已使用最低净利润兜底":"当前使用结构止盈或等待止盈诊断同步"))+
+   '</div><small>预计净利润为后端按手续费与滑点模型估算，不代表实际成交收益；Algo ID仅表示机器人记录的委托标识，不等于交易所实时状态确认。</small></div>').join(""):"当前没有机器人确认持有的实盘仓位";
   const hist=d.history||[];
   $("trades").innerHTML=hist.length?hist.slice().reverse().map(t=>
     '<div class="row"><span>'+esc(t.symbol)+'</span><small>'+esc(t.reason)+' · '+new Date(t.at*1000).toLocaleString()+'</small></div>').join(""):"暂无实盘平仓";

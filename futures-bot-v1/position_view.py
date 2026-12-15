@@ -43,6 +43,15 @@ def view(trade,quotes,fee_rate=0.0005):
         "symbol":symbol,"side":side,"quantity":qty,"marginAsset":margin_asset(symbol),
         "entryCount":entry_count,"entryLimit":3,
         "entryPrice":entry,"stopPrice":stop,"takeProfitPrice":take_profit,"exitMode":trade.get("exit_mode","AUTOMATIC"),
+        # TP diagnostics are persisted by the live engine after the fee-aware
+        # target is verified. Missing values stay null; never infer success.
+        "takeProfitAlgoId":trade.get("tp_algo_id"),
+        "takeProfitTracked":bool(trade.get("tp_algo_id")),
+        "takeProfitMinNetProfitUSDC":trade.get("tp_min_net_profit_usdc"),
+        "takeProfitEstimatedNetProfitUSDC":trade.get("tp_estimated_net_profit_usdc"),
+        "takeProfitFloorAdjusted":trade.get("tp_floor_adjusted"),
+        "takeProfitStructureFallback":trade.get("tp_structure_fallback"),
+        "takeProfitStructureFallbackReason":trade.get("tp_structure_fallback_reason"),
         "openAt":trade.get("at"),"isPaper":trade.get("paper",False),
         "markPrice":price,"markPriceStale":not live,
         "markAgeSeconds":quote.get("ageSeconds"),
