@@ -37,6 +37,7 @@ def market_stream_status():
 
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
+            "add_entry_eligibility":{},
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
@@ -68,31 +69,63 @@ def entry_count(trade):
     return len(_entry_ledger(trade))
 
 
-def directional_add_eligibility(trade, side, price):
-    """Apply the owner's adverse-distance gates to the next fresh strategy signal."""
-    if trade is None:
-        return True, "首笔入场", 0
-    # Manual and bot-originated positions follow the same entry gates.
+def add_entry_trigger(trade, side, price):
+    """Return the adverse-distance threshold event for the next add, if crossed."""
     rows=_entry_ledger(trade)
     count=len(rows)
-    if count>=MAX_ENTRIES_PER_DIRECTION:
-        return False, "该方向已达到3笔上限", count
-    price=float(price)
-    if price<=0 or not rows:
-        return False, "无法确认该方向的真实开仓记录或当前价格", count
+    price=float(price or 0)
     if count==1:
         reference=float(rows[0].get("price") or trade.get("entry") or 0)
-        distance=(reference-price) if side=="BUY" else (price-reference)
         required=SECOND_ENTRY_DISTANCE_USDC
     elif count==2:
-        reference=float(trade.get("entry") or 0)  # exchange-reported weighted average of the first two fills
-        distance=(reference-price) if side=="BUY" else (price-reference)
+        # The exchange-reported entryPrice is the actual weighted average of both fills.
+        reference=float(trade.get("entry") or 0)
         required=THIRD_ENTRY_DISTANCE_USDC
     else:
+        return None
+    if price<=0 or reference<=0:
+        return None
+    distance=(reference-price) if side=="BUY" else (price-reference)
+    if distance<=required:
+        return None
+    return {"entryCount":count+1,"side":side,"triggerPrice":price,
+            "referencePrice":reference,"distanceUSDC":distance,
+            "requiredDistanceUSDC":required,"triggeredAt":int(time.time())}
+
+
+def refresh_add_entry_eligibility(state, slot, trade, side, price):
+    """Latch a crossed add threshold until that exact add is filled."""
+    eligibility=state.setdefault("add_entry_eligibility",{})
+    count=entry_count(trade)
+    if count>=MAX_ENTRIES_PER_DIRECTION:
+        return False
+    expected=count+1
+    current=eligibility.get(slot)
+    if (isinstance(current,dict) and current.get("entryCount")==expected
+            and current.get("side")==side):
+        return False
+    if current is not None:
+        eligibility.pop(slot,None)
+    trigger=add_entry_trigger(trade,side,price)
+    if trigger is None:
+        return False
+    eligibility[slot]=trigger
+    return True
+
+
+def directional_add_eligibility(trade, side, price, activation=None):
+    """Allow an add only after its adverse-distance threshold has been latched."""
+    if trade is None:
+        return True, "首笔入场", 0
+    count=entry_count(trade)
+    if count>=MAX_ENTRIES_PER_DIRECTION:
         return False, "该方向已达到3笔上限", count
-    if distance>required:
-        return True, f"满足第{count+1}笔补仓距离：{distance:.2f} USDC", count
-    return False, f"等待第{count+1}笔补仓：不利偏离需严格超过{required:.0f} USDC（当前{max(0.0,distance):.2f}）", count
+    expected=count+1
+    if (isinstance(activation,dict) and activation.get("entryCount")==expected
+            and activation.get("side")==side):
+        return True, f"第{expected}笔补仓资格已激活（触发价{float(activation.get('triggerPrice') or 0):.2f}）", count
+    required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC
+    return False, f"等待第{expected}笔补仓资格激活：不利偏离需曾严格超过{required:.0f} USDC", count
 
 
 def claim_signal_for_entry(state, slot, key, eligible):
@@ -152,6 +185,10 @@ def load():
             raise RuntimeError("Duplicate live position direction in ledger; orders disabled")
         migrated[slot]=trade
     s["live_positions"]=migrated
+    if "add_entry_eligibility" not in s:
+        s["add_entry_eligibility"]={}
+    if not isinstance(s.get("add_entry_eligibility"),dict):
+        raise RuntimeError("Add-entry eligibility ledger invalid; orders disabled")
     return s
 
 def persist(state):
@@ -568,6 +605,7 @@ def reconcile(api,state,hedge,exchange_positions=None):
                      "at":int(time.time())})
             state["history"]=state["history"][-300:]
             del owned[slot]
+            state.setdefault("add_entry_eligibility",{}).pop(slot,None)
             if should_latch_daily_loss_lock(is_stop_loss,state["daily_stop_losses"]):
                 state["halt"]=True
                 state["halt_reason"]="daily_ten_consecutive_losses"
@@ -768,7 +806,9 @@ def enter(api,state,s,qty,info,hedge,leverage):
     pos_side=position_side(s["side"],hedge)
     slot=position_key(sym,pos_side)
     prior=state["live_positions"].get(slot)
-    allowed,gate_reason,count=directional_add_eligibility(prior,s["side"],float(s.get("execution_price") or s.get("price") or 0))
+    activation=state.get("add_entry_eligibility",{}).get(slot)
+    allowed,gate_reason,count=directional_add_eligibility(
+        prior,s["side"],float(s.get("execution_price") or s.get("price") or 0),activation)
     if not allowed:
         bot.log("futures_directional_add_blocked",symbol=sym,positionSide=pos_side,
                 entryCount=count,reason=gate_reason)
@@ -869,6 +909,8 @@ def enter(api,state,s,qty,info,hedge,leverage):
             trade.setdefault("algo_ids",[])
             trade["target_structure"]=s.get("targetStructure")
             state["live_positions"][slot]=trade
+            # Consume only the activation corresponding to the filled add.
+            state.setdefault("add_entry_eligibility",{}).pop(slot,None)
         else:
             trade={"symbol":sym,"side":s["side"],"positionSide":pos_side,
                 "qty":actual_qty,"entry":entry,"stop":None,"tp":None,
@@ -877,6 +919,7 @@ def enter(api,state,s,qty,info,hedge,leverage):
                 "entry_orders":[entry_record],"entry_count":1,"algo_ids":[],
                 "tp_algo_id":None,"profit_plan":None,"exit_mode":"TP_ONLY"}
             state["live_positions"][slot]=trade
+            state.setdefault("add_entry_eligibility",{}).pop(slot,None)
         state["pending"]=None
         persist(state)
         try:
@@ -993,6 +1036,21 @@ def tick(api,state,hedge):
         c15=api.candles(sym,"15m",100)
         side_candidates=user_strategy_signals(c4h,c1h,c15)
         diag=strategy_diagnose(c4h,c1h,c15)
+        # Monitor both open directions every worker tick, independently of strategy
+        # signals. Once crossed, the activation is durably latched until that add fills.
+        gate_price=float(api.mark(sym))
+        for gate_side in ("BUY","SELL"):
+            gate_slot=position_key(sym,position_side(gate_side,hedge))
+            gate_trade=state["live_positions"].get(gate_slot)
+            if gate_trade and refresh_add_entry_eligibility(
+                    state,gate_slot,gate_trade,gate_side,gate_price):
+                activation=state["add_entry_eligibility"][gate_slot]
+                persist(state)
+                bot.log("futures_directional_add_eligibility_activated",
+                    symbol=sym,positionSide=gate_trade.get("positionSide"),
+                    entryCount=activation["entryCount"],triggerPrice=activation["triggerPrice"],
+                    referencePrice=activation["referencePrice"],
+                    distanceUSDC=activation["distanceUSDC"])
         stream_quote=MARKET_STREAM.snapshot() if MARKET_STREAM else {}
         latest_mark=MARKET_STREAM.latest_mark(max_age=3.0) if MARKET_STREAM else None
         state["last_scan"]={**diag,"status":"WAIT","reason":diag.get("reason") or diag.get("note") or "等待纯开仓策略入场触发",
@@ -1013,7 +1071,9 @@ def tick(api,state,hedge):
                 continue
             gate_price=float(api.mark(sym))
             existing=state["live_positions"].get(slot)
-            allowed,gate_reason,prior_count=directional_add_eligibility(existing,candidate["side"],gate_price)
+            activation=state.get("add_entry_eligibility",{}).get(slot)
+            allowed,gate_reason,prior_count=directional_add_eligibility(
+                existing,candidate["side"],gate_price,activation)
             if allowed and claim_signal_for_entry(state,slot,key,True):
                 candidate["execution_price"]=gate_price
                 candidate["add_entry_count"]=prior_count+1
@@ -1039,7 +1099,7 @@ def tick(api,state,hedge):
     for s,key,market,slot in candidates:
         if not live_control.read()["enabled"]:break
         sym=s["symbol"]
-        state["last_scan"]={"status":"CANDIDATE","reason":"策略信号和方向补仓距离均满足，正在核验交易所数量规则",
+        state["last_scan"]={"status":"CANDIDATE","reason":"策略信号和已激活的方向补仓资格均满足，正在核验交易所数量规则",
                             "side":s["side"],"signalPrice":s["price"],
                             "entryCount":s.get("add_entry_count",1),
                             "executionPrice":s.get("execution_price"),
