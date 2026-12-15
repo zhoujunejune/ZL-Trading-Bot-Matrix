@@ -61,3 +61,61 @@ class LiveEngineSnapshotTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class AddEntryMonitorSnapshotTests(unittest.TestCase):
+    def test_second_add_shows_distance_and_waiting_signal(self):
+        import time
+        state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:LONG"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+            "entry":90000.0,"qty":0.01,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
+        }
+        state["last_scan"]={"status":"WAIT","updatedAt":int(time.time()),"lastPrice":84000.0}
+        result=live_engine.add_entry_monitor_snapshot(state,{})
+        long=result["LONG"]
+        self.assertEqual(long["entryCount"],1)
+        self.assertEqual(long["requiredDistanceUSDC"],6000.0)
+        self.assertAlmostEqual(long["currentAdverseDistanceUSDC"],6000.0)
+        self.assertFalse(long["thresholdTriggered"])
+        self.assertEqual(long["status"],"WAIT_DISTANCE")
+
+    def test_latched_second_add_requires_same_direction_signal(self):
+        import time
+        state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:LONG"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+            "entry":90000.0,"qty":0.02,
+            "entry_orders":[{"price":90000.0,"qty":0.01},{"price":88000.0,"qty":0.01}]
+        }
+        state["add_entry_eligibility"]["BTCUSDC:LONG"]={
+            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
+            "referencePrice":90000.0,"distanceUSDC":6001.0
+        }
+        state["last_scan"]={"status":"WAIT","updatedAt":int(time.time()),"lastPrice":83000.0}
+        result=live_engine.add_entry_monitor_snapshot(state,{})
+        self.assertTrue(result["LONG"]["thresholdTriggered"])
+        self.assertFalse(result["LONG"]["signalMatched"])
+        self.assertEqual(result["LONG"]["status"],"WAIT_SIGNAL")
+
+    def test_opposite_direction_signal_does_not_mark_add_ready(self):
+        import time
+        state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:LONG"]={
+            "symbol":"BTCUSDC","side":"BUY","positionSide":"LONG",
+            "entry":90000.0,"qty":0.01,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
+        }
+        state["add_entry_eligibility"]["BTCUSDC:LONG"]={
+            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
+            "referencePrice":90000.0,"distanceUSDC":6001.0
+        }
+        state["last_scan"]={"status":"SIGNAL","side":"SELL","updatedAt":int(time.time()),"lastPrice":83000.0}
+        result=live_engine.add_entry_monitor_snapshot(state,{})
+        self.assertFalse(result["LONG"]["signalMatched"])
+        self.assertEqual(result["LONG"]["status"],"WAIT_SIGNAL")
+
+
+if __name__=="__main__":
+    unittest.main()
