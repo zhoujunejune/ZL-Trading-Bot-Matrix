@@ -92,6 +92,14 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 .trade-history-row:last-child{border-bottom:0}
 @media(max-width:355px){.trade-main{flex-wrap:wrap}.trade-add{max-width:none;width:100%}}
 .site-footnote{font-size:11px;color:#7891a6;line-height:1.65;margin-top:12px}
+.add-monitor-row{border:1px solid #dceaf5;border-radius:13px;padding:12px;margin:9px 0;background:#f8fcff}
+.add-monitor-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:800;color:#17496c}
+.add-monitor-state{font-size:11px;border-radius:20px;padding:4px 8px;background:#edf3f8;color:#647b8e;white-space:nowrap}
+.add-monitor-state.ready{background:#e4f7ee;color:#16845a}.add-monitor-state.wait{background:#fff4df;color:#a36b1e}.add-monitor-state.fail{background:#fdebed;color:#b44950}
+.add-monitor-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.add-monitor-metric{background:white;border:1px solid #e6eff6;border-radius:9px;padding:8px;min-width:0}
+.add-monitor-metric small{display:block;color:#7891a6;font-size:10px}.add-monitor-metric b{display:block;color:#244f70;font-size:13px;margin-top:3px;overflow-wrap:anywhere}
+
  .futures-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 5px}
  .futures-check{min-width:0;padding:11px 12px;background:#f5f9fd;border:1px solid #e3edf6;border-radius:12px;display:flex;flex-direction:column;gap:7px}
  .futures-check span{font-size:11px;color:#708aa1}
@@ -297,6 +305,13 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
  <div class="card">
   <div class="card-title">当前持仓 · 多空各最多3笔</div><p class="site-footnote">按多空方向显示真实成交加仓笔数（n/3），并展示交易所加权均价、数量、机器人止盈价、预计净利润及利润下限外移状态。旧仓未保存估算字段时会明确标注，不会用目标值冒充实际预估值。</p>
   <div id="futuresPositionList" class="records"><div class="mini">等待机器人状态…</div></div>
+ </div>
+ <div class="card" id="futuresAddMonitorCard">
+  <div class="card-title">补仓监控 · 实时条件判断</div>
+  <p class="site-footnote">只展示机器人现有补仓规则的执行状态，不会单独触发下单。价格距离必须严格超过阈值，并同时出现同方向 V5.7 信号。</p>
+  <div id="futuresAddMonitor" class="records"><div class="mini">等待补仓监控数据…</div></div>
+  <div class="card-title" style="margin-top:16px">补仓触发记录</div>
+  <div id="futuresAddHistory" class="records"><div class="mini">等待补仓事件…</div></div>
  </div>
  <div class="card">
   <div class="card-title">最近交易</div>
