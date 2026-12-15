@@ -9,6 +9,7 @@ on:
       - feature/haipai-tp-12x1h-20261214
       - hotfix/haipai-tp12-test-fixtures-20261214
       - fix/haipai-latched-add-eligibility-20261215
+      - fix/haipai-live-sizing-ui-audit-20261215
     paths:
       - "futures-bot-v1/**"
       - "mobile-app/**"
