@@ -830,6 +830,53 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertEqual(target,49000.0)
 
 
+    def test_post_fill_reuses_scanned_pivot_when_still_profitable(self):
+        info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+        ]}
+        for side,structure in (("BUY",50100.0),("SELL",49900.0)):
+            trade={"symbol":"BTCUSDC","side":side,"qty":0.01}
+            api=MagicMock()
+            with patch.object(live_engine,"_structural_target_1h",return_value=None) as scan:
+                target,used=live_engine.structural_take_profit(
+                    api,trade,50000.0,info,preferred_structure=structure)
+            api.candles.assert_not_called()
+            scan.assert_not_called()
+            self.assertEqual(used,structure)
+            self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],1.0)
+
+    def test_invalid_scanned_pivot_is_replaced_only_by_new_confirmed_pivot(self):
+        info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+        ]}
+        trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
+             patch.object(live_engine,"_structural_target_1h",return_value=50200.0) as scan:
+            target,used=live_engine.structural_take_profit(
+                api,trade,50000.0,info,preferred_structure=49900.0)
+        api.candles.assert_called_once_with("BTCUSDC","1h",100)
+        scan.assert_called_once()
+        self.assertEqual(used,50200.0)
+        self.assertGreater(target,50000.0)
+
+    def test_invalid_scanned_pivot_fails_closed_without_unconfirmed_fallback(self):
+        info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+        ]}
+        trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
+             patch.object(live_engine,"_structural_target_1h",return_value=None):
+            with self.assertRaisesRegex(RuntimeError,"没有确认的有效摆动止盈位"):
+                live_engine.structural_take_profit(
+                    api,trade,50000.0,info,preferred_structure=49900.0)
+
     def test_preview_and_post_fill_use_identical_long_short_cost_calculation(self):
         info={"filters":[
             {"filterType":"PRICE_FILTER","tickSize":"0.1"},
