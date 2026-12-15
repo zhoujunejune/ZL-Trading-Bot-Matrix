@@ -11,6 +11,14 @@ on:
       - fix/haipai-latched-add-eligibility-20261215
       - fix/haipai-live-sizing-ui-audit-20261215
       - fix/haipai-tp-structure-ui-20261215
+      - fix/haipai-ci-state-isolation-position-count-ui-20261215
+    paths:
+      - "futures-bot-v1/**"
+      - "mobile-app/**"
+      - ".github/workflows/zl-futures-bot-v1-test.yml"
+  pull_request:
+    branches:
+      - hotfix/haipai-tp4130-production-20261212
     paths:
       - "futures-bot-v1/**"
       - "mobile-app/**"
@@ -33,6 +41,8 @@ jobs:
         run: python -m compileall -q futures-bot-v1
       - name: Run unit tests without network or trading keys
         working-directory: futures-bot-v1
+        env:
+          LIVE_CONTROL_FILE: ${{ runner.temp }}/zl-live-control-test.json
         run: python -m unittest discover -v -p 'test_*.py'
       - name: Validate mobile app scripts and UI regression tests
         run: |

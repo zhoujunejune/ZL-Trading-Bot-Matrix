@@ -126,3 +126,11 @@ test("futures TP diagnostics separate confirmed structure, pre-entry estimate an
   assert.ok(js.includes("当前止盈委托价"));
   assert.ok(js.includes("tp_algo_id"));
 });
+
+
+test("directional capacity uses backend fill-ledger entryCount rather than aggregate position row count",()=>{
+  assert.ok(js.includes('p?.entryCount??p?.entry_count'));
+  assert.ok(js.includes('reduce((sum,p)=>sum+entryCountOf(p),0)'));
+  assert.ok(js.includes('side+" · BTCUSDC · "+filledEntries+"/3笔"'));
+  assert.ok(html.includes("真实成交加仓笔数（n/3）"));
+});
