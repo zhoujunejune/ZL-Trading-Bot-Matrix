@@ -337,9 +337,13 @@ def recover_stale_manual_exit_lock(state):
     stale_runtime=(reason.startswith("Live cycle failure: RuntimeError")
                    or reason.startswith("Staged profit management failed: RuntimeError"))
     stale_tp_adoption=reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'")
+    stale_5m_cache_lookup=reason=="Live cycle failure: KeyError: '5m'"
     protected=all(t.get("exit_mode")=="TP_ONLY" and t.get("tp_algo_id")
                   for t in state.get("live_positions",{}).values())
-    recoverable=stale_runtime or (stale_tp_adoption and protected)
+    # This exact KeyError came from the missing 5m cache warm-up threshold.
+    # Clear it only after exchange reconciliation confirms every open position
+    # still has its persisted TP identity; the owner switch remains OFF.
+    recoverable=stale_runtime or ((stale_tp_adoption or stale_5m_cache_lookup) and protected)
     if not (MANUAL_EXIT_MODE and state.get("halt") and recoverable and not state.get("pending")):
         return False
     previous=reason
