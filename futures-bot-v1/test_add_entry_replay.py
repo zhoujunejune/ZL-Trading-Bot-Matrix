@@ -21,7 +21,7 @@ class AddEntryReplayTests(unittest.TestCase):
             {"timestamp": 2, "price": 114002, "signal_side": "SELL"},
         ], 100000, "SELL")
         self.assertEqual(result["entry_count"], 3)
-        self.assertAlmostEqual(result["weighted_average"], (100000+106001+98001)/3)
+        self.assertAlmostEqual(result["weighted_average"], (100000+106001+114002)/3)
         self.assertFalse(result["awaiting_signal"])
 
     def test_threshold_is_strict_and_does_not_fill_without_matching_signal(self):
