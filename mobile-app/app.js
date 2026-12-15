@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.3"; // Directional add-entry count now reflects backend fill ledger.
+const APP_VERSION="1.6.4"; // Adds live add-entry condition monitor and trigger history.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -680,6 +680,48 @@ function renderFuturesStatus(s){
  const lossLimit=s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit);
  put("futuresLossStreak",lossLimit===null?"不启用自动止损次数锁定":(lossCount==null?"暂无记录":String(lossCount)+" / "+String(lossLimit)+"（达到"+String(lossLimit)+"次锁定）"));
  futuresSnapshot=s;syncFuturesButtons();
+ const addMonitor=s.addEntryMonitor||{};
+ const addMonitorRoot=$("futuresAddMonitor");
+ if(addMonitorRoot){
+  addMonitorRoot.replaceChildren();
+  for(const key of ["LONG","SHORT"]){
+   const m=addMonitor[key]||{};
+   const row=node("div","add-monitor-row");
+   const head=node("div","add-monitor-head");
+   head.append(node("span","",key==="LONG"?"多单补仓":"空单补仓"));
+   const stateLabel={NO_POSITION:"无持仓",LIMIT_REACHED:"已达上限",DATA_UNAVAILABLE:"数据不可用",WAIT_DISTANCE:"等待价格距离",WAIT_SIGNAL:"等待策略信号",READY:"补仓条件满足"}[m.status]||"状态待确认";
+   const tone=m.status==="READY"?"ready":m.status==="WAIT_DISTANCE"||m.status==="WAIT_SIGNAL"?"wait":m.status==="DATA_UNAVAILABLE"?"fail":"";
+   head.append(node("span","add-monitor-state "+tone,stateLabel));row.append(head);
+   const grid=node("div","add-monitor-grid");
+   const metric=(label,value)=>{const box=node("div","add-monitor-metric");box.append(node("small","",label));box.append(node("b","",value));return box;};
+   grid.append(metric("当前真实成交笔数",String(m.entryCount??0)+"/3"));
+   grid.append(metric("下一笔补仓",m.nextEntryCount?("第"+m.nextEntryCount+"笔"):"—"));
+   grid.append(metric("补仓参考价",priceFmt(m.referencePrice)));
+   grid.append(metric("当前扫描价",priceFmt(m.currentPrice)));
+   grid.append(metric("当前不利偏离",m.currentAdverseDistanceUSDC==null?"—":Number(m.currentAdverseDistanceUSDC).toLocaleString("en-US",{maximumFractionDigits:2})+" USDC"));
+   grid.append(metric("要求严格超过",m.requiredDistanceUSDC==null?"—":Number(m.requiredDistanceUSDC).toLocaleString("en-US")+" USDC"));
+   grid.append(metric("价格距离条件",m.thresholdTriggered?"已触发":"未触发"));
+   grid.append(metric("同向策略信号",m.signalMatched?"已出现":"未出现"));
+   row.append(grid);
+   row.append(node("div","record-note",m.reason||"等待后端补仓状态"));
+   if(m.activation)row.append(node("div","record-note","触发价 "+priceFmt(m.activation.triggerPrice)+" · 触发时偏离 "+Number(m.activation.distanceUSDC||0).toFixed(2)+" USDC"));
+   addMonitorRoot.append(row);
+  }
+  if(!addMonitorRoot.childNodes.length)addMonitorRoot.append(node("div","mini","补仓监控数据暂不可用"));
+ }
+ const addHistoryRoot=$("futuresAddHistory");
+ if(addHistoryRoot){
+  addHistoryRoot.replaceChildren();
+  const events=Array.isArray(s.addEntryHistory)?s.addEntryHistory:[];
+  for(const event of events.slice(-12).reverse()){
+   const row=node("div","record-row");
+   const direction=event.side==="BUY"?"多单":event.side==="SELL"?"空单":String(event.side||"方向未知");
+   row.append(node("strong","",direction+" · 第"+String(event.entryCount||"—")+"笔补仓距离触发"));
+   row.append(node("span","",priceFmt(event.triggerPrice)+" · 偏离 "+Number(event.distanceUSDC||0).toFixed(2)+" USDC"));
+   addHistoryRoot.append(row);
+  }
+  if(!events.length)addHistoryRoot.append(node("div","mini","尚无补仓距离触发记录；当前状态以实时条件判断为准。"));
+ }
  const pos=$("futuresPositionList");pos.replaceChildren();
  for(const p of livePositions){
   const row=node("div","record");

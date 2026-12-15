@@ -38,7 +38,7 @@ def market_stream_status():
 
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
-            "add_entry_eligibility":{},
+            "add_entry_eligibility":{},"add_entry_history":[],
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
@@ -204,6 +204,10 @@ def load():
     s["live_positions"]=migrated
     if "add_entry_eligibility" not in s:
         s["add_entry_eligibility"]={}
+    if "add_entry_history" not in s:
+        s["add_entry_history"]=[]
+    if not isinstance(s.get("add_entry_history"),list):
+        raise RuntimeError("Add-entry history ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_eligibility"),dict):
         raise RuntimeError("Add-entry eligibility ledger invalid; orders disabled")
     return s
@@ -1080,6 +1084,16 @@ def tick(api,state,hedge):
             if gate_trade and refresh_add_entry_eligibility(
                     state,gate_slot,gate_trade,gate_side,gate_price):
                 activation=state["add_entry_eligibility"][gate_slot]
+                events=state.setdefault("add_entry_history",[])
+                events.append({"event":"DISTANCE_TRIGGERED","side":gate_side,
+                    "positionSide":gate_trade.get("positionSide"),
+                    "entryCount":activation["entryCount"],
+                    "triggerPrice":activation["triggerPrice"],
+                    "referencePrice":activation["referencePrice"],
+                    "distanceUSDC":activation["distanceUSDC"],
+                    "requiredDistanceUSDC":activation["requiredDistanceUSDC"],
+                    "at":activation["triggeredAt"]})
+                state["add_entry_history"]=events[-100:]
                 persist(state)
                 bot.log("futures_directional_add_eligibility_activated",
                     symbol=sym,positionSide=gate_trade.get("positionSide"),
@@ -1235,6 +1249,78 @@ def main():
                     error=str(exc)[:240],traceback=traceback.format_exc()[-3500:])
         time.sleep(bot.LOOP_SECONDS)
 
+def add_entry_monitor_snapshot(state,quotes):
+    """Read-only explanation of the existing add-entry gate for the mobile UI."""
+    scan=state.get("last_scan") or {}
+    quote=((quotes or {}).get("symbols") or {}).get("BTCUSDC") or {}
+    price=scan.get("lastPrice")
+    if price is None:
+        price=quote.get("price")
+    try:
+        price=float(price) if price is not None else None
+        if price is not None and not price>0:
+            price=None
+    except (TypeError,ValueError,OverflowError):
+        price=None
+    scan_at=int(scan.get("updatedAt") or 0)
+    scan_fresh=bool(scan_at and 0<=time.time()-scan_at<=90)
+    signal_status=str(scan.get("status") or "")
+    signal_side=str(scan.get("side") or "").upper()
+    signal_fresh=scan_fresh and signal_status in ("SIGNAL","CANDIDATE","ORDERING")
+    result={}
+    positions=state.get("live_positions") or {}
+    for side in ("BUY","SELL"):
+        slot,trade=next(((key,value) for key,value in positions.items()
+            if value.get("symbol")=="BTCUSDC"
+            and str(value.get("side") or "").upper()==side), (None,None))
+        count=entry_count(trade) if trade else 0
+        expected=count+1
+        required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC if count==2 else None
+        reference=None
+        if trade and count==1:
+            rows=_entry_ledger(trade)
+            reference=float(rows[0].get("price") or trade.get("entry") or 0) if rows else None
+        elif trade and count==2:
+            reference=float(trade.get("entry") or 0)
+        distance=None
+        if price is not None and reference and reference>0 and required is not None:
+            distance=max(0.0,(reference-price) if side=="BUY" else (price-reference))
+        activation=(state.get("add_entry_eligibility") or {}).get(slot) if slot else None
+        activation_valid=(isinstance(activation,dict) and
+            activation.get("entryCount")==expected and activation.get("side")==side)
+        threshold_met=bool(activation_valid)
+        signal_matched=bool(signal_fresh and signal_side==side)
+        if not trade:
+            status="NO_POSITION"
+            reason="当前方向没有持仓，补仓规则尚不适用"
+        elif count>=MAX_ENTRIES_PER_DIRECTION:
+            status="LIMIT_REACHED"
+            reason="该方向已达到3笔上限"
+        elif price is None or reference is None or not scan_fresh:
+            status="DATA_UNAVAILABLE"
+            reason="行情或策略扫描数据暂不可用，不能确认补仓条件"
+        elif threshold_met and signal_matched:
+            status="READY"
+            reason="价格距离已触发，且出现同方向策略信号"
+        elif threshold_met:
+            status="WAIT_SIGNAL"
+            reason="价格距离已触发，等待同方向策略信号"
+        else:
+            reason="等待价格不利偏离严格超过"+str(int(required))+" USDC"
+            status="WAIT_DISTANCE"
+        result["LONG" if side=="BUY" else "SHORT"]={
+            "side":side,"positionSide":trade.get("positionSide") if trade else ("LONG" if side=="BUY" else "SHORT"),
+            "entryCount":count,"maxEntries":MAX_ENTRIES_PER_DIRECTION,
+            "nextEntryCount":expected if required is not None else None,
+            "currentPrice":price,"referencePrice":reference,
+            "currentAdverseDistanceUSDC":distance,"requiredDistanceUSDC":required,
+            "thresholdTriggered":threshold_met,"signalMatched":signal_matched,
+            "canAdd":bool(status=="READY"),"status":status,"reason":reason,
+            "activation":activation if activation_valid else None,
+            "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh
+        }
+    return result
+
 def snapshot(worker,quotes):
     state=load()
     control=live_control.read()
@@ -1245,6 +1331,8 @@ def snapshot(worker,quotes):
       "liveControl":control,"control":read_control(),"liveSizing":live_settings.read(),"workerRunning":worker["running"],"workerError":worker["error"],
       "configuredSymbols":list(SYMBOLS),"positions":held,
       "positionDetails":[x for x in positions if x is not None],
+      "addEntryMonitor":add_entry_monitor_snapshot(state,quotes),
+      "addEntryHistory":list(state.get("add_entry_history") or [])[-30:],
       "latestPrices":quotes,"marketStream":market_stream_status(),"futuresWallet":public_wallet(worker.get("wallet")),
       "preflight":worker.get("preflight"),
       "exchangeAccess":("已认证连接" if (worker.get("preflight") or {}).get("authenticated") else

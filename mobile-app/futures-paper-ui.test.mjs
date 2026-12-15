@@ -134,3 +134,25 @@ test("directional capacity uses backend fill-ledger entryCount rather than aggre
   assert.ok(js.includes('side+" · BTCUSDC · "+filledEntries+"/3笔"'));
   assert.ok(html.includes("真实成交加仓笔数（n/3）"));
 });
+
+test("futures app exposes per-direction add-entry monitoring and trigger history",()=>{
+  for(const id of ["futuresAddMonitorCard","futuresAddMonitor","futuresAddHistory"])
+    assert.ok(html.includes('id="'+id+'"'),id);
+  for(const field of ["s.addEntryMonitor","m.currentAdverseDistanceUSDC","m.requiredDistanceUSDC",
+    "m.thresholdTriggered","m.signalMatched","m.reason","s.addEntryHistory"])
+    assert.ok(js.includes(field),field);
+  for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
+    assert.ok(js.includes(label),label);
+  assert.ok(js.includes('APP_VERSION="1.6.4"'));
+});
+
+
+test("add-entry monitor displays backend eligibility and trigger history",()=>{
+  for(const id of ["futuresAddMonitor","futuresAddHistory","futuresAddMonitorCard"])
+    assert.ok(html.includes('id="'+id+'"'),id);
+  for(const field of ["addEntryMonitor","addEntryHistory","thresholdTriggered","signalMatched",
+    "currentAdverseDistanceUSDC","requiredDistanceUSDC","WAIT_SIGNAL","READY"])
+    assert.ok(js.includes(field),field);
+  for(const label of ["补仓监控 · 实时条件判断","补仓触发记录","等待价格距离","等待策略信号","补仓条件满足"])
+    assert.ok(html.includes(label)||js.includes(label),label);
+});
