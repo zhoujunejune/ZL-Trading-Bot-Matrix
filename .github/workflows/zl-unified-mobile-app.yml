@@ -57,13 +57,13 @@ jobs:
           assert 'eventTier(' not in js
           assert '["4h","1h","15m","5m"]' in js
           assert 'futuresCheck4h' in html and 'futuresCheck1h' in html and 'futuresCheck5m' in html and 'futuresCheck1hTP' in html
-          assert '4小时主趋势（EMA50/200）' in html and '1小时回调（EMA20/50）' in html
-          assert '15分钟入场确认（EMA9/20）' in html and '5分钟时机确认（EMA9/20）' in html and '1小时结构止盈' in html
+          assert '4小时主趋势（EMA50/200）' in html and '1小时趋势背景（EMA20/50）' in html
+          assert '15分钟入场形态（多类型）' in html and '5分钟入场触发（多类型）' in html and '1小时结构止盈' in html
           assert 'BTCUSDC 永续波段策略' in html
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.6"' in js
+          assert 'APP_VERSION="1.6.7"' in js
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
           for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'):
@@ -120,7 +120,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','5分钟确认时机；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损'),
+          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','1小时趋势背景 · 15分钟多类型形态 · 5分钟多类型触发；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),

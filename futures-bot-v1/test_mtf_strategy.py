@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -112,20 +112,20 @@ class SwingStrategyTests(unittest.TestCase):
               patch.object(mtf_strategy,"_atr",return_value=10.0)):
             accepted=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNotNone(accepted["signal"])
-        self.assertTrue(accepted["checks"]["5分钟时机确认"].startswith("通过"))
+        self.assertTrue(accepted["checks"]["5分钟入场触发"].startswith("通过"))
         rows5[-1]=candle(29*300000,102,103,99,100,300000)
         with (patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
               patch.object(mtf_strategy,"_ema",side_effect=side_effect),
               patch.object(mtf_strategy,"_atr",return_value=10.0)):
             rejected=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNone(rejected["signal"])
-        self.assertTrue(rejected["checks"]["5分钟时机确认"].startswith("未满足"))
+        self.assertTrue(rejected["checks"]["5分钟入场触发"].startswith("未满足"))
 
     def test_five_minute_diagnostics_fail_closed_when_data_is_missing(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),[],now_ms=10**12)
         self.assertEqual(d["klineCount"]["5m"],0)
-        self.assertIn("5分钟时机确认",d["checks"])
-        self.assertTrue(d["checks"]["5分钟时机确认"].startswith("数据不足"))
+        self.assertIn("5分钟入场触发",d["checks"])
+        self.assertTrue(d["checks"]["5分钟入场触发"].startswith("数据不足"))
 
     def test_stop_math_helper_unchanged(self):
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)
@@ -133,6 +133,28 @@ class SwingStrategyTests(unittest.TestCase):
     def test_diagnostics_report_new_periods(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),now_ms=10**12)
         self.assertEqual(set(d["candleCloseAt"]),{"4h","1h","15m"})
-        self.assertEqual(d["entryModel"],"4H_TREND_1H_PULLBACK_15M_CONFIRM")
+        self.assertEqual(d["entryModel"],"4H_TREND_1H_CONTEXT_15M_MULTI_SETUP")
         self.assertEqual(d["exitMode"],"TP_ONLY_NO_SL")
-        self.assertEqual(set(d["checks"]),{"4小时主趋势","1小时回调","15分钟入场确认","1小时结构止盈"})
+        self.assertEqual(set(d["checks"]),{"4小时主趋势","1小时回调","1小时趋势背景","15分钟入场形态","1小时结构止盈"})
+    def test_v31_allows_trend_continuation_without_a_fresh_hourly_pullback(self):
+        rows4=flat(230,14400000,100)
+        rows1=[candle(i*3600000,100,102,99,101,3600000) for i in range(100)]
+        rows1[88]=candle(88*3600000,100,102,98,101,3600000)
+        rows1[89]=candle(89*3600000,100,103,98,101,3600000)
+        rows1[90]=candle(90*3600000,100,110,98,101,3600000)
+        rows1[91]=candle(91*3600000,100,103,98,101,3600000)
+        rows1[92]=candle(92*3600000,100,102,98,101,3600000)
+        rows15=flat(100,900000,100)
+        rows15[-2]=candle(98*900000,100,102,99,101,900000)
+        rows15[-1]=candle(99*900000,100,104,100,103,900000)
+        with (
+            patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
+            patch.object(mtf_strategy,"_ema",side_effect=[90.0,85.0,101.0,100.0]),
+            patch.object(mtf_strategy,"_atr",return_value=10.0),
+        ):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15)
+        self.assertFalse(result["checks"]["1小时回调"].startswith("通过"))
+        self.assertTrue(result["checks"]["1小时趋势背景"].startswith("通过"))
+        self.assertIsNotNone(result["signal"])
+        self.assertEqual(result["setup"],"1H_TREND_CONTINUATION_CONTEXT")
+
