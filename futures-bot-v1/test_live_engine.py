@@ -830,6 +830,31 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertEqual(target,49000.0)
 
 
+    def test_preview_and_post_fill_use_identical_long_short_cost_calculation(self):
+        info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+        ]}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine.bot,"TAKER_FEE",0.0005), \
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0002):
+            for side,structure in (("BUY",50050.0),("SELL",49950.0)):
+                preview=live_engine.estimate_structural_take_profit(
+                    side,50000.0,0.01,structure,info)
+                self.assertTrue(preview["floor_adjusted"])
+                self.assertGreaterEqual(preview["estimated_net_profit_usdc"],1.0)
+                trade={"symbol":"BTCUSDC","side":side,"qty":0.01}
+                with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
+                     patch.object(live_engine,"_structural_target_1h",return_value=structure):
+                    actual_target,actual_structure=live_engine.structural_take_profit(
+                        api,trade,50000.0,info)
+                self.assertEqual(actual_structure,structure)
+                self.assertEqual(actual_target,preview["target"])
+                self.assertEqual(trade["tp_estimated_net_profit_usdc"],preview["estimated_net_profit_usdc"])
+                self.assertEqual(trade["tp_floor_adjusted"],preview["floor_adjusted"])
+
+
 class SignalConsumptionTests(unittest.TestCase):
     def test_signal_is_not_consumed_when_directional_add_gate_blocks_it(self):
         state=live_engine.blank()
