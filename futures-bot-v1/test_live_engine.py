@@ -799,6 +799,37 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertEqual(target,52000.0)
 
 
+    def test_long_structural_target_is_not_reduced_by_a_second_cost_buffer(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \\
+             patch.object(live_engine,"_structural_target_1h",return_value=51000.0), \\
+             patch.object(live_engine,"minimum_net_profit_target",return_value=50010.0), \\
+             patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \\
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2), \\
+             patch.object(live_engine.bot,"TAKER_FEE",0.001), \\
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
+            target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
+        self.assertEqual(structure,51000.0)
+        self.assertEqual(target,51000.0)
+
+    def test_short_structural_target_is_not_increased_by_a_second_cost_buffer(self):
+        trade={"symbol":"BTCUSDC","side":"SELL","qty":0.01}
+        api=MagicMock()
+        api.candles.return_value=[]
+        with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \\
+             patch.object(live_engine,"_structural_target_1h",return_value=49000.0), \\
+             patch.object(live_engine,"minimum_net_profit_target",return_value=49990.0), \\
+             patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \\
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2), \\
+             patch.object(live_engine.bot,"TAKER_FEE",0.001), \\
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
+            target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
+        self.assertEqual(structure,49000.0)
+        self.assertEqual(target,49000.0)
+
+
 class SignalConsumptionTests(unittest.TestCase):
     def test_signal_is_not_consumed_when_directional_add_gate_blocks_it(self):
         state=live_engine.blank()
