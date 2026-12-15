@@ -1,5 +1,5 @@
 name: Haipai BTCUSDC post-deploy read-only verification
-# Read-only verification for the 4h/1h/15m/5m BTCUSDC V3.1 continuation strategy with 12-candle hourly TP.
+# Read-only verification for BTCUSDC V3.2 independent new-entry and directional add-entry strategies.
 # Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 on:
   push:
@@ -104,7 +104,7 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
-              assert status['strategyVersion']=='BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H', 'STRATEGY_VERSION_MISMATCH'
+              assert status['strategyVersion']=='BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H', 'STRATEGY_VERSION_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'
@@ -113,8 +113,15 @@ jobs:
                   assert isinstance(row,dict), 'ADD_ENTRY_MONITOR_DIRECTION_MISSING_'+direction
                   for field in ('status','entryCount','thresholdTriggered','signalMatched',
                                 'currentAdverseDistanceUSDC','requiredDistanceUSDC',
-                                'volatilityReference','distanceInATR','signalAgeSeconds'):
+                                'volatilityReference','distanceInATR','signalAgeSeconds',
+                                'addSignalStatus','addSignalReason','addSignalChecks'):
                       assert field in row, 'ADD_ENTRY_MONITOR_FIELD_MISSING_'+direction+'_'+field
+              add_diagnostics=live_signal.get('addEntryDiagnostics') or {}
+              assert set(add_diagnostics)=={'BUY','SELL'}, 'INDEPENDENT_ADD_SIGNAL_DIAGNOSTICS_MISSING'
+              for direction in ('BUY','SELL'):
+                  item=add_diagnostics[direction]
+                  assert '15分钟补仓形态' in (item.get('checks') or {}), 'ADD_15M_DIAGNOSTIC_MISSING_'+direction
+                  assert '5分钟补仓确认' in (item.get('checks') or {}), 'ADD_5M_DIAGNOSTIC_MISSING_'+direction
               add_history=d.get('addEntryHistory') or []
               assert isinstance(add_history,list), 'ADD_ENTRY_HISTORY_INVALID'
               print('ADD_ENTRY_MONITOR_DIAGNOSTIC',json.dumps(add_monitor,ensure_ascii=False))
