@@ -1190,7 +1190,8 @@ def tick(api,state,hedge):
                 candidate["add_entry_count"]=prior_count+1
                 if existing and prior_count>0:
                     record_add_entry_event(state,"READY",slot,existing,
-                        signalKey=key,signalCandleOpenAt=candidate.get("candle_close"),
+                        signalKey=key,entryCount=prior_count+1,
+                        signalCandleOpenAt=candidate.get("candle_close"),
                         signalAgeSeconds=max(0,round((int(time.time()*1000)-int(candidate.get("candle_close") or 0))/1000,1)),
                         referencePrice=(activation or {}).get("referencePrice"),
                         distanceUSDC=(activation or {}).get("distanceUSDC"),
@@ -1248,20 +1249,23 @@ def tick(api,state,hedge):
         state["last_scan"].update({"status":"ORDERING","reason":"15分钟信号与补仓条件通过，正在提交订单"})
         if entry_count(state["live_positions"].get(slot,{}))>0:
             record_add_entry_event(state,"ORDER_PENDING",slot,state["live_positions"].get(slot),
-                                   signalKey=key,executionPrice=price,requestedQty=q)
+                                   signalKey=key,entryCount=s.get("add_entry_count",entry_count(state["live_positions"].get(slot,{}))+1),
+                                   executionPrice=price,requestedQty=q)
         persist(state)
         try:
             entered=enter(api,state,s,q,market,hedge,controls["leverage"])
         except Exception as entry_exc:
             if entry_count(state["live_positions"].get(slot,{}))>0:
                 record_add_entry_event(state,"FAILED",slot,state["live_positions"].get(slot),
-                    signalKey=key,errorClass=type(entry_exc).__name__,error=str(entry_exc)[:180])
+                    signalKey=key,entryCount=s.get("add_entry_count",entry_count(state["live_positions"].get(slot,{}))+1),
+                    errorClass=type(entry_exc).__name__,error=str(entry_exc)[:180])
                 persist(state)
             raise
         if not entered:
             if entry_count(state["live_positions"].get(slot,{}))>0:
                 record_add_entry_event(state,"ORDER_REJECTED",slot,state["live_positions"].get(slot),
-                    signalKey=key,executionPrice=price,requestedQty=q)
+                    signalKey=key,entryCount=s.get("add_entry_count",entry_count(state["live_positions"].get(slot,{}))+1),
+                    executionPrice=price,requestedQty=q)
             state["last_scan"].update({"status":"BLOCKED","reason":"交易所已确认本次订单未被接受；本根15分钟信号不重复提交"})
             persist(state)
             continue
