@@ -1258,21 +1258,21 @@ def add_entry_monitor_snapshot(state,quotes):
         price=quote.get("price")
     try:
         price=float(price) if price is not None else None
-        if price is not None and (not price>0):
+        if price is not None and not price>0:
             price=None
     except (TypeError,ValueError,OverflowError):
         price=None
     scan_at=int(scan.get("updatedAt") or 0)
-    scan_fresh=bool(scan_at and time.time()-scan_at<=90)
+    scan_fresh=bool(scan_at and 0<=time.time()-scan_at<=90)
     signal_status=str(scan.get("status") or "")
     signal_side=str(scan.get("side") or "").upper()
     signal_fresh=scan_fresh and signal_status in ("SIGNAL","CANDIDATE","ORDERING")
     result={}
+    positions=state.get("live_positions") or {}
     for side in ("BUY","SELL"):
-        slot=position_key("BTCUSDC",position_side(side,HEDGE_MODE))
-        trade=state.get("live_positions",{}).get(slot)
-        if trade and str(trade.get("side") or "").upper()!=side:
-            trade=None
+        slot,trade=next(((key,value) for key,value in positions.items()
+            if value.get("symbol")=="BTCUSDC"
+            and str(value.get("side") or "").upper()==side), (None,None))
         count=entry_count(trade) if trade else 0
         expected=count+1
         required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC if count==2 else None
@@ -1285,7 +1285,7 @@ def add_entry_monitor_snapshot(state,quotes):
         distance=None
         if price is not None and reference and reference>0 and required is not None:
             distance=max(0.0,(reference-price) if side=="BUY" else (price-reference))
-        activation=(state.get("add_entry_eligibility") or {}).get(slot)
+        activation=(state.get("add_entry_eligibility") or {}).get(slot) if slot else None
         activation_valid=(isinstance(activation,dict) and
             activation.get("entryCount")==expected and activation.get("side")==side)
         threshold_met=bool(activation_valid)
@@ -1304,12 +1304,12 @@ def add_entry_monitor_snapshot(state,quotes):
             reason="价格距离已触发，且出现同方向策略信号"
         elif threshold_met:
             status="WAIT_SIGNAL"
-            reason="价格距离已触发，等待同方向V5.7策略信号"
+            reason="价格距离已触发，等待同方向策略信号"
         else:
-            status="WAIT_DISTANCE"
             reason="等待价格不利偏离严格超过"+str(int(required))+" USDC"
+            status="WAIT_SIGNAL" if signal_matched else "WAIT_DISTANCE"
         result["LONG" if side=="BUY" else "SHORT"]={
-            "side":side,"positionSide":position_side(side,HEDGE_MODE),
+            "side":side,"positionSide":trade.get("positionSide") if trade else ("LONG" if side=="BUY" else "SHORT"),
             "entryCount":count,"maxEntries":MAX_ENTRIES_PER_DIRECTION,
             "nextEntryCount":expected if required is not None else None,
             "currentPrice":price,"referencePrice":reference,
@@ -1317,11 +1317,9 @@ def add_entry_monitor_snapshot(state,quotes):
             "thresholdTriggered":threshold_met,"signalMatched":signal_matched,
             "canAdd":bool(status=="READY"),"status":status,"reason":reason,
             "activation":activation if activation_valid else None,
-            "scanUpdatedAt":scan_at or None,
-            "scanFresh":scan_fresh
+            "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh
         }
     return result
-
 
 def snapshot(worker,quotes):
     state=load()
