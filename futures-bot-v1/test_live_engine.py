@@ -438,6 +438,44 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(api.deleted,["500"])
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
         self.assertFalse(any(str(x["algoId"])=="500" for x in api.algos))
+
+    def test_recovered_bot_tp_below_one_usdc_floor_is_replaced_and_verified(self):
+        api=self.FakeAPI()
+        api.algos[0]["triggerPrice"]="50010"
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":50010.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"TAKER_FEE",0.0005), \
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0002), \
+             patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            new_id=live_engine.install_tp_only(api,trade,info,True)
+        self.assertEqual(new_id,502)
+        self.assertEqual(api.deleted,["500"])
+        new=next(x for x in api.algos if str(x["algoId"])==str(new_id))
+        self.assertEqual(new["quantity"],"0.02")
+        self.assertGreaterEqual(
+            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),1.0)
+        self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
+
+    def test_recovered_bot_tp_with_stale_quantity_is_replaced_to_cover_exchange_position(self):
+        api=self.FakeAPI()
+        api.algos[0]["closePosition"]=False
+        api.algos[0]["quantity"]="0.01"
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":50000.0,
+               "qty":0.02,"tp":51000.0,"tp_algo_id":500,"algo_ids":[500],"exit_mode":"TP_ONLY"}
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},
+                         {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
+        with patch.object(live_engine.bot,"TAKER_FEE",0.0005), \
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0002), \
+             patch.object(live_engine.bot,"price_tick",side_effect=lambda x,info:str(x)):
+            new_id=live_engine.install_tp_only(api,trade,info,True)
+        self.assertEqual(new_id,502)
+        self.assertEqual(api.deleted,["500"])
+        new=next(x for x in api.algos if str(x["algoId"])==str(new_id))
+        self.assertEqual(new["quantity"],"0.02")
+        self.assertGreaterEqual(
+            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),1.0)
         self.assertTrue(any(str(x["algoId"])=="502" and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
         self.assertEqual(trade["tp"],52000.0)
 
@@ -933,6 +971,30 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertIsNone(structure)
         self.assertEqual(trade["tp_structure_fallback"],"minimum_net_profit_floor")
         self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],1.0)
+
+    def test_candle_api_failure_still_uses_verified_one_usdc_floor_for_both_sides(self):
+        info={"filters":[
+            {"filterType":"PRICE_FILTER","tickSize":"0.1"},
+            {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+        ]}
+        with patch.object(live_engine.bot,"TAKER_FEE",0.0005), \
+             patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0002):
+            for side in ("BUY","SELL"):
+                trade={"symbol":"BTCUSDC","side":side,"qty":0.01}
+                api=MagicMock()
+                api.candles.side_effect=TimeoutError("simulated candle timeout")
+                target,structure=live_engine.structural_take_profit(
+                    api,trade,50000.0,info)
+                self.assertIsNone(structure)
+                self.assertGreaterEqual(
+                    live_engine.estimate_tp_net_profit(side,50000.0,0.01,target,info),1.0)
+                self.assertEqual(trade["tp_structure_fallback"],"minimum_net_profit_floor")
+                self.assertEqual(
+                    trade["tp_structure_fallback_reason"],"structure_lookup_error:TimeoutError")
+                if side=="BUY":
+                    self.assertGreater(target,50000.0)
+                else:
+                    self.assertLess(target,50000.0)
 
     def test_preview_and_post_fill_use_identical_long_short_cost_calculation(self):
         info={"filters":[

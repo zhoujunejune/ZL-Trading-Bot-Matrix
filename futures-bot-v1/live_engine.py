@@ -214,8 +214,11 @@ def estimate_structural_take_profit(side,entry,quantity,structure,info):
 
 
 def structural_take_profit(api, trade, average_entry, info, preferred_structure=None):
-    """Use the scanned confirmed pivot when still valid; otherwise re-scan 12 closed 1h candles."""
+    """Prefer a confirmed 1h pivot; always fall back to the verified 1 USDC net floor."""
     entry=float(average_entry)
+    qty=float(trade.get("qty") or 0)
+    if entry<=0 or qty<=0:
+        raise RuntimeError("止盈计算缺少交易所确认的持仓均价或数量")
     preferred=None
     try:
         preferred=float(preferred_structure) if preferred_structure is not None else None
@@ -225,32 +228,50 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
         ((trade["side"]=="BUY" and preferred>entry) or
          (trade["side"]=="SELL" and preferred<entry)))
     structure=preferred if preferred_valid else None
+    structure_lookup_error=None
     if structure is None:
-        rows=api.candles(trade["symbol"],"1h",100)
-        closed,_=_closed_klines(rows,int(time.time()*1000))
-        structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
+        try:
+            rows=api.candles(trade["symbol"],"1h",100)
+            closed,_=_closed_klines(rows,int(time.time()*1000))
+            structure=_structural_target_1h(
+                closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
+        except Exception as exc:
+            # Candle transport/parse failures must not suppress the independent
+            # fee-aware net-profit floor. The existing bot TP stays live until
+            # the caller verifies its replacement.
+            structure_lookup_error=type(exc).__name__
+            structure=None
+    if structure is not None:
+        try:
+            structure=float(structure)
+        except (TypeError,ValueError,OverflowError):
+            structure=None
+        if (structure is None or structure<=0 or
+                (trade["side"]=="BUY" and structure<=entry) or
+                (trade["side"]=="SELL" and structure>=entry)):
+            structure=None
     if structure is None:
-        # A filled position must not be left without a refreshed TP merely because
-        # the recent hourly window has no confirmed pivot beyond the new average.
-        # Use the existing net-profit floor as a deterministic fallback. The prior
-        # bot TP remains active until the replacement order is verified.
         target=minimum_net_profit_target(
-            trade["side"],entry,float(trade.get("qty") or 0),info,MIN_NET_PROFIT_USDC)
+            trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
         estimated_net=estimate_tp_net_profit(
-            trade["side"],entry,float(trade.get("qty") or 0),target,info)
+            trade["side"],entry,qty,target,info)
         if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
-            raise RuntimeError("无有效结构位，且净利润下限止盈计算未通过验证")
+            raise RuntimeError("无有效结构位，且备用止盈无法满足1 USDC净利润底线")
         trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
         trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
         trade["tp_floor_adjusted"]=True
         trade["tp_structure_fallback"]="minimum_net_profit_floor"
+        trade["tp_structure_fallback_reason"]=(
+            "structure_lookup_error:"+structure_lookup_error
+            if structure_lookup_error else "no_valid_confirmed_structure")
         return target,None
     estimate=estimate_structural_take_profit(
-        trade["side"],entry,float(trade.get("qty") or 0),structure,info)
+        trade["side"],entry,qty,structure,info)
     trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
     trade["tp_estimated_net_profit_usdc"]=estimate["estimated_net_profit_usdc"]
     trade["tp_floor_adjusted"]=estimate["floor_adjusted"]
     trade.pop("tp_structure_fallback",None)
+    trade.pop("tp_structure_fallback_reason",None)
     return estimate["target"],structure
 
 def load():
@@ -532,8 +553,6 @@ def _wait_tp_present(api,trade,algo_id,expected=True,attempts=5):
 def install_tp_only(api,trade,info,hedge):
     if not hedge:
         raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
-    # First discover an already-active TP. Recovered/manual positions may not yet
-    # have a persisted trade["tp"] value, but their exchange TP is authoritative.
     existing=_matching_open_take_profit(api,trade)
     if existing:
         if len(existing)!=1:
@@ -542,17 +561,59 @@ def install_tp_only(api,trade,info,hedge):
         aid=current.get("algoId")
         old_target=float(current.get("triggerPrice") or 0)
         entry=float(trade.get("entry") or 0)
-        if not aid or old_target<=0 or entry<=0:
-            raise RuntimeError("Existing take-profit or position entry cannot be safely identified")
+        qty=float(trade.get("qty") or 0)
+        if not aid or old_target<=0 or entry<=0 or qty<=0:
+            raise RuntimeError("Existing take-profit or exchange position is incomplete")
         if (trade["side"]=="BUY" and old_target<=entry) or (trade["side"]=="SELL" and old_target>=entry):
             raise RuntimeError("Existing take-profit is on the wrong side of the position entry")
-        trade["tp"]=old_target
-        trade["tp_reused_existing"]=True
-        trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
+        existing_net=estimate_tp_net_profit(trade["side"],entry,qty,old_target,info)
+        existing_qty=current.get("quantity") or current.get("origQty")
+        close_position=str(current.get("closePosition",False)).lower()=="true"
+        quantity_mismatch=False
+        if not close_position and existing_qty not in (None,""):
+            quantity_mismatch=(Decimal(str(existing_qty))!=Decimal(_tp_quantity_text(qty,info)))
+        needs_floor_refresh=existing_net+1e-9<MIN_NET_PROFIT_USDC
+        if needs_floor_refresh or quantity_mismatch:
+            replacement_target=(minimum_net_profit_target(
+                trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
+                if needs_floor_refresh else old_target)
+            # Only the bot-owned TP returned by _matching_open_take_profit can
+            # be replaced here. Manual TP/SL orders are never adopted or cancelled.
+            aid=refresh_tp_only(api,trade,info,hedge,replacement_target)
+            trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+            trade["tp_estimated_net_profit_usdc"]=round(
+                estimate_tp_net_profit(trade["side"],entry,qty,replacement_target,info),8)
+            trade["tp_floor_adjusted"]=needs_floor_refresh
+        else:
+            aid=current.get("algoId")
+            trade["tp"]=old_target
+            trade["tp_reused_existing"]=True
+            trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
+            trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+            trade["tp_estimated_net_profit_usdc"]=round(existing_net,8)
+            trade["tp_floor_adjusted"]=False
     else:
-        target=float(trade["tp"]); entry=float(trade["entry"])
-        if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
+        target=float(trade["tp"])
+        entry=float(trade["entry"])
+        qty=float(trade.get("qty") or 0)
+        if target<=0 or entry<=0 or qty<=0:
+            raise RuntimeError("TP target or exchange position is invalid")
+        if (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
             raise RuntimeError("TP target invalid relative to fill")
+        estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
+        floor_adjusted=estimated_net+1e-9<MIN_NET_PROFIT_USDC
+        if floor_adjusted:
+            target=minimum_net_profit_target(
+                trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
+            estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
+        if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
+            raise RuntimeError("新仓止盈未达到1 USDC预计净利润，拒绝提交")
+        target=_tp_price_tick(target,trade["side"],info)
+        trade["tp"]=target
+        trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+        trade["tp_estimated_net_profit_usdc"]=round(
+            estimate_tp_net_profit(trade["side"],entry,qty,target,info),8)
+        trade["tp_floor_adjusted"]=floor_adjusted
         try:
             aid=_submit_tp(api,trade,info,hedge,target)
             if not _wait_tp_present(api,trade,aid,True):
@@ -567,9 +628,13 @@ def install_tp_only(api,trade,info,hedge):
             old_target=float(fallback[0].get("triggerPrice") or 0)
             if not aid or old_target<=0:
                 raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
+            fallback_net=estimate_tp_net_profit(trade["side"],entry,qty,old_target,info)
+            if fallback_net+1e-9<MIN_NET_PROFIT_USDC:
+                raise RuntimeError("Binance拒绝新止盈，现有机器人止盈也未满足1 USDC净利润底线") from exc
             trade["tp"]=old_target
             trade["tp_reused_existing"]=True
             trade["tp_existing_client_algo_id"]=fallback[0].get("clientAlgoId")
+            trade["tp_estimated_net_profit_usdc"]=round(fallback_net,8)
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
@@ -1045,7 +1110,12 @@ def enter(api,state,s,qty,info,hedge,leverage):
             raise
         bot.log("futures_live_entry_tp_only",symbol=sym,side=s["side"],qty=trade["qty"],
             entry=trade["entry"],entryCount=entry_count(trade),tp=trade["tp"],
-            tpAlgoId=aid,stopOrderCreated=False,stopOrdersTouched=False)
+            tpAlgoId=aid,minNetProfitUSDC=trade.get("tp_min_net_profit_usdc"),
+            estimatedNetProfitUSDC=trade.get("tp_estimated_net_profit_usdc"),
+            floorAdjusted=trade.get("tp_floor_adjusted"),
+            structureFallback=trade.get("tp_structure_fallback"),
+            structureFallbackReason=trade.get("tp_structure_fallback_reason"),
+            stopOrderCreated=False,stopOrdersTouched=False)
         return True
     if MANUAL_EXIT_MODE:
         trade={"symbol":sym,"side":s["side"],"positionSide":pos_side,
