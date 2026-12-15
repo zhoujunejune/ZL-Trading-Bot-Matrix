@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.4"; // Adds live add-entry condition monitor and trigger history.
+const APP_VERSION="1.6.5"; // Adds live add-entry condition monitor and trigger history.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -702,6 +702,10 @@ function renderFuturesStatus(s){
    grid.append(metric("要求严格超过",m.requiredDistanceUSDC==null?"—":Number(m.requiredDistanceUSDC).toLocaleString("en-US")+" USDC"));
    grid.append(metric("价格距离条件",m.thresholdTriggered?"已触发":"未触发"));
    grid.append(metric("同向策略信号",m.signalMatched?"已出现":"未出现"));
+   const vol=m.volatilityReference||{};
+   grid.append(metric("1小时ATR参考",vol.available?priceFmt(vol.atrUSDC)+" ("+Number(vol.atrPercent||0).toFixed(3)+"%)":"数据不足"));
+   grid.append(metric("当前偏离/ATR",m.distanceInATR==null?"—":Number(m.distanceInATR).toFixed(2)+" ATR"));
+   grid.append(metric("信号年龄",m.signalAgeSeconds==null?"—":Number(m.signalAgeSeconds).toFixed(0)+" 秒"));
    row.append(grid);
    row.append(node("div","record-note",m.reason||"等待后端补仓状态"));
    if(m.activation)row.append(node("div","record-note","触发价 "+priceFmt(m.activation.triggerPrice)+" · 触发时偏离 "+Number(m.activation.distanceUSDC||0).toFixed(2)+" USDC"));
@@ -716,8 +720,15 @@ function renderFuturesStatus(s){
   for(const event of events.slice(-12).reverse()){
    const row=node("div","record-row");
    const direction=event.side==="BUY"?"多单":event.side==="SELL"?"空单":String(event.side||"方向未知");
-   row.append(node("strong","",direction+" · 第"+String(event.entryCount||"—")+"笔补仓距离触发"));
-   row.append(node("span","",priceFmt(event.triggerPrice)+" · 偏离 "+Number(event.distanceUSDC||0).toFixed(2)+" USDC"));
+   const eventLabel={DISTANCE_TRIGGERED:"价格距离触发",READY:"距离与同向信号均满足",ORDER_PENDING:"补仓订单提交中",FILLED:"补仓真实成交",ORDER_REJECTED:"交易所确认未接受",FAILED:"补仓执行异常"}[event.event]||"补仓状态变化";
+   row.append(node("strong","",direction+" · 第"+String(event.entryCount||"—")+"笔 · "+eventLabel));
+   let detail=[];
+   if(event.triggerPrice!=null)detail.push("触发价 "+priceFmt(event.triggerPrice));
+   if(event.distanceUSDC!=null)detail.push("偏离 "+Number(event.distanceUSDC).toFixed(2)+" USDC");
+   if(event.fillAveragePrice!=null)detail.push("成交均价 "+priceFmt(event.fillAveragePrice));
+   if(event.executionPrice!=null)detail.push("提交参考价 "+priceFmt(event.executionPrice));
+   if(event.error)detail.push(String(event.error));
+   row.append(node("span","",detail.join(" · ")||"—"));
    addHistoryRoot.append(row);
   }
   if(!events.length)addHistoryRoot.append(node("div","mini","尚无补仓距离触发记录；当前状态以实时条件判断为准。"));
