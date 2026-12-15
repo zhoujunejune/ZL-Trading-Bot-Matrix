@@ -1,7 +1,7 @@
-"""BTCUSDC V3.1: preserve 4h trend, broaden 1h context and 15m/5m continuation entries."""
+"""BTCUSDC V3.2: independent trend-continuation new entries and 15m/5m reversal adds."""
 import time
 
-STRATEGY_VERSION = "BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H"
+STRATEGY_VERSION = "BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H"
 TP_STRUCTURE_LOOKBACK_1H = 12
 RECENT_PULLBACK_LOOKBACK_1H = 4
 PULLBACK_TOUCH_ATR = 0.75
