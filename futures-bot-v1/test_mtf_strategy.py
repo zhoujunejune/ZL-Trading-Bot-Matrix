@@ -125,7 +125,7 @@ class SwingStrategyTests(unittest.TestCase):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),[],now_ms=10**12)
         self.assertEqual(d["klineCount"]["5m"],0)
         self.assertIn("5分钟辅助确认",d["checks"])
-        self.assertTrue(d["checks"]["5分钟入场触发"].startswith("数据不足"))
+        self.assertTrue(d["checks"]["5分钟辅助确认"].startswith("数据不足"))
 
     def test_stop_math_helper_unchanged(self):
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)
