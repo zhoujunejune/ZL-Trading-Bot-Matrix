@@ -1417,7 +1417,10 @@ def add_entry_monitor_snapshot(state,quotes):
         activation_valid=(isinstance(activation,dict) and
             activation.get("entryCount")==expected and activation.get("side")==side)
         threshold_met=bool(activation_valid)
-        signal_matched=bool(signal_fresh and scan.get("signalFresh",True) is not False and signal_side==side)
+        add_diag=(scan.get("addEntryDiagnostics") or {}).get(side) or {}
+        add_candidate=add_diag.get("signal") or {}
+        add_signal_fresh=bool(scan_fresh and add_diag.get("signalFresh") is True and add_candidate.get("side")==side)
+        signal_matched=bool(add_signal_fresh)
         if not trade:
             status="NO_POSITION"
             reason="当前方向没有持仓，补仓规则尚不适用"
@@ -1449,7 +1452,14 @@ def add_entry_monitor_snapshot(state,quotes):
             "distanceInATR":(round(distance/float((scan.get("addEntryVolatility") or {}).get("atrUSDC")),3)
                 if distance is not None and float((scan.get("addEntryVolatility") or {}).get("atrUSDC") or 0)>0 else None),
             "scanUpdatedAt":scan_at or None,"scanFresh":scan_fresh,
-            "signalAgeSeconds":scan.get("signalAgeSeconds"),"signalFresh":signal_fresh
+            "signalAgeSeconds":(max(0,round((time.time()*1000-int(add_candidate.get("candle_close") or 0))/1000,1))
+                if add_candidate.get("candle_close") else None),
+            "signalFresh":add_signal_fresh,
+            "addSignalStatus":add_diag.get("status"),
+            "addSignalReason":add_diag.get("reason"),
+            "addSignalChecks":add_diag.get("checks") or {},
+            "addSignalSetup":add_diag.get("setup15"),
+            "addSignalTrigger":add_diag.get("trigger5")
         }
     return result
 
