@@ -1,4 +1,5 @@
 name: Haipai BTCUSDC post-deploy read-only verification
+# Includes a read-only assertion for the live dashboard TP diagnostics contract.
 # Read-only verification for BTCUSDC V3.2 independent new-entry and directional add-entry strategies.
 # Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 on:
