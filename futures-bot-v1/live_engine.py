@@ -1307,7 +1307,7 @@ def add_entry_monitor_snapshot(state,quotes):
             reason="价格距离已触发，等待同方向策略信号"
         else:
             reason="等待价格不利偏离严格超过"+str(int(required))+" USDC"
-            status="WAIT_SIGNAL" if signal_matched else "WAIT_DISTANCE"
+            status="WAIT_DISTANCE"
         result["LONG" if side=="BUY" else "SHORT"]={
             "side":side,"positionSide":trade.get("positionSide") if trade else ("LONG" if side=="BUY" else "SHORT"),
             "entryCount":count,"maxEntries":MAX_ENTRIES_PER_DIRECTION,
