@@ -746,3 +746,15 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         self.assertEqual(live_engine.TP_STRUCTURE_LOOKBACK_1H,12)
         self.assertEqual(level,51000.0)
         self.assertEqual(target,52000.0)
+
+
+class SignalConsumptionTests(unittest.TestCase):
+    def test_signal_is_not_consumed_when_directional_add_gate_blocks_it(self):
+        state=live_engine.blank()
+        slot="BTCUSDC:LONG"
+        key="BTCUSDC-LONG-12345"
+        self.assertFalse(live_engine.claim_signal_for_entry(state,slot,key,False))
+        self.assertNotIn(slot,state["last_signals"])
+        self.assertTrue(live_engine.claim_signal_for_entry(state,slot,key,True))
+        self.assertEqual(state["last_signals"][slot],key)
+        self.assertFalse(live_engine.claim_signal_for_entry(state,slot,key,True))
