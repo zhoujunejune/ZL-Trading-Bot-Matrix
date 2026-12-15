@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.2"; // Confirmed 1h swing-structure TP with shared net-cost preview.
+const APP_VERSION="1.6.3"; // Directional add-entry count now reflects backend fill ledger.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -670,8 +670,9 @@ function renderFuturesStatus(s){
  put("futuresPnL",futuresMoney(s.liveRealizedPnL));
  put("futuresLeverage",String(ctl.leverage||s.leverageConfigured||30)+"x / 上限30x");
  put("futuresMarginMode",s.marginMode==="CROSSED"?"全仓（CROSSED）":"等待全仓模式确认");
- const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").length;
- const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").length;
+ const entryCountOf=p=>{const n=Number(p?.entryCount??p?.entry_count);return Number.isInteger(n)&&n>=0?n:1;};
+ const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").reduce((sum,p)=>sum+entryCountOf(p),0);
+ const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").reduce((sum,p)=>sum+entryCountOf(p),0);
  put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单 "+longCount+"/3（剩余 "+Math.max(0,3-longCount)+"） · 空单 "+shortCount+"/3（剩余 "+Math.max(0,3-shortCount)+"）":"需先切换币安双向持仓模式");
  put("futuresRisk","最近12根已收盘1小时结构止盈 · 预计净利润目标≥1 USDC · 不设止损");
  put("futuresDailyEntries",String(s.liveEntriesToday??s.entriesToday??"—"));
@@ -688,7 +689,8 @@ function renderFuturesStatus(s){
   const structure=p.target_structure??p.targetStructure??null;
   const tpAlgoId=p.tp_algo_id??p.tpAlgoId??null;
   const minProfit=p.tp_min_net_profit_usdc,estimated=p.tp_estimated_net_profit_usdc,adjusted=p.tp_floor_adjusted;
-  row.append(node("strong","",side+" · BTCUSDC"));
+  const filledEntries=entryCountOf(p);
+  row.append(node("strong","",side+" · BTCUSDC · "+filledEntries+"/3笔"));
   row.append(node("div","record-note","开仓均价 "+priceFmt(entry)+" · 持仓数量 "+qty));
   row.append(node("div","record-note","原始摆动结构参考价 "+(structure===null||structure===undefined?"旧仓未记录":priceFmt(structure))));
   row.append(node("div","record-note",(tpAlgoId?"当前止盈委托价 ":"台账止盈价 ")+
