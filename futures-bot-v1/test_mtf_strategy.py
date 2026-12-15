@@ -25,17 +25,27 @@ class SwingStrategyTests(unittest.TestCase):
         rows4,rows1,rows15=flat(230,14400000),flat(100,3600000),flat(100,900000)
         self.assertEqual(diagnose(rows4,rows1,rows15,now_ms=10**12)["status"],"WAIT")
         self.assertFalse(signals(rows4,rows1,rows15,now_ms=10**12))
-    def test_structural_target_uses_latest_five_hourly_candles(self):
-        rows=[candle(i*3600000,100,h,l,100,3600000) for i,(h,l) in enumerate([(108,92),(107,93),(106,94),(105,95),(104,96),(103,97),(102,98),(101,99)])]
-        self.assertEqual(_structural_target_1h(rows,"BUY",100),101)
-        self.assertEqual(_structural_target_1h(rows,"SELL",100),99)
+    def test_structural_target_uses_confirmed_swing_high_and_low(self):
+        values=[(108,92),(106,93),(104,95),(110,94),(105,90),(102,96),(107,97),(104,98)]
+        rows=[candle(i*3600000,100,h,l,100,3600000) for i,(h,l) in enumerate(values)]
+        self.assertEqual(_structural_target_1h(rows,"BUY",100,lookback=8),110)
+        self.assertEqual(_structural_target_1h(rows,"SELL",100,lookback=8),90)
+
+    def test_unconfirmed_edge_wick_is_not_a_structural_target(self):
+        rows=[candle(i*3600000,100,101,99,100,3600000) for i in range(12)]
+        rows[-1]=candle(11*3600000,100,120,99,100,3600000)
+        self.assertIsNone(_structural_target_1h(rows,"BUY",100,lookback=12))
     def test_entry_gate_uses_twelve_candle_target_when_latest_five_have_no_target(self):
         rows4=flat(230,14400000,100)
         rows1=[candle(i*3600000,100,101,99,100,3600000) for i in range(100)]
-        # Only the older seven candles in the 12-candle window contain a target above entry.
-        for i in range(88,95):
-            rows1[i]=candle(i*3600000,100,110,99,100,3600000)
-        rows1[-1]=candle(99*3600000,100,101,99,101,3600000)
+        # A confirmed pivot high sits in the older part of the 12-candle window;
+        # the latest five candles contain no valid swing high above entry.
+        rows1[88]=candle(88*3600000,100,101,99,100,3600000)
+        rows1[89]=candle(89*3600000,100,102,99,100,3600000)
+        rows1[90]=candle(90*3600000,100,110,99,100,3600000)
+        rows1[91]=candle(91*3600000,100,103,99,100,3600000)
+        rows1[92]=candle(92*3600000,100,102,99,100,3600000)
+        rows1[-1]=candle(99*3600000,100,102,99,101,3600000)
         rows15=flat(100,900000,100)
         rows15[-2]=candle(98*900000,100,102,99,101,900000)
         rows15[-1]=candle(99*900000,100,103,99,102,900000)

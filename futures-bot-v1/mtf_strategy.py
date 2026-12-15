@@ -45,16 +45,34 @@ def _trend_direction(rows, fast=50, slow=200):
     return None,f,s
 
 
-def _structural_target_1h(rows,side,entry,lookback=5):
+def _structural_target_1h(rows,side,entry,lookback=TP_STRUCTURE_LOOKBACK_1H):
+    """Return the nearest confirmed 1h swing level in the profitable direction.
+
+    A pivot needs two closed candles on each side. This excludes a fresh,
+    unconfirmed wick at the edge of the lookback window and ordinary candles
+    that are not local swing points.
+    """
     sample=rows[-lookback:]
-    if len(sample)<lookback:return None
+    if len(sample)<5:return None
     entry=float(entry)
-    if side=="BUY":
-        levels=[float(r[2]) for r in sample if float(r[2])>entry]
-        return min(levels) if levels else None
-    if side=="SELL":
-        levels=[float(r[3]) for r in sample if float(r[3])<entry]
-        return max(levels) if levels else None
+    highs=[float(r[2]) for r in sample]
+    lows=[float(r[3]) for r in sample]
+    levels=[]
+    for i in range(2,len(sample)-2):
+        if side=="BUY":
+            level=highs[i]
+            if (level>entry and level>=max(highs[i-2:i]) and
+                    level>max(highs[i+1:i+3])):
+                levels.append(level)
+        elif side=="SELL":
+            level=lows[i]
+            if (level<entry and level<=min(lows[i-2:i]) and
+                    level<min(lows[i+1:i+3])):
+                levels.append(level)
+        else:
+            return None
+    if side=="BUY":return min(levels) if levels else None
+    if side=="SELL":return max(levels) if levels else None
     return None
 
 
@@ -103,10 +121,11 @@ def _evaluate(c4h,c1h,c15):
     confirm=bool(trend and e9 is not None and e20_15 is not None and
         ((trend=="BUY" and cl15>e9>e20_15 and cl15>=prev15 and cl15>op15) or
          (trend=="SELL" and cl15<e9<e20_15 and cl15<=prev15 and cl15<op15)))
-    # Entry eligibility and the displayed/post-fill TP now use the same 12 closed 1h candles.
+    # Use the same confirmed 12-candle swing reference that the live TP engine uses.
+    # Fees/slippage and the 1 USDC net floor are applied once by live_engine with
+    # the projected exchange quantity, then recalculated after the actual fill.
     structure=_structural_target_1h(c1h,trend,price,TP_STRUCTURE_LOOKBACK_1H) if trend else None
-    offset=price*(2*0.0005+0.0002)
-    target=(structure-offset if trend=="BUY" else structure+offset) if structure is not None else None
+    target=structure
     target_ok=target is not None and ((trend=="BUY" and target>price) or (trend=="SELL" and target<price))
     checks={"4小时主趋势":"通过：4小时EMA50/EMA200及斜率确认"+("做多" if trend=="BUY" else "做空") if trend else "未满足：4小时主趋势不明确",
             "1小时回调":"通过："+str(setup) if pull else "未满足：最近4根已收盘1小时K线内出现EMA20/EMA50回调触及，且最新1小时收盘恢复趋势方向",
@@ -124,6 +143,7 @@ def _evaluate(c4h,c1h,c15):
                     "exitMode":"TP_ONLY_NO_SL"}}
         checks["开仓条件"]="通过：4小时趋势、1小时回调、15分钟确认全部通过"
     return {"checks":checks,"side":trend,"setup":setup,"signal":candidate,"target":target,
+            "structureTargetPrice":structure,
             "ema50_4h":e50,"ema200_4h":e200,"ema20_1h":e20,"ema50_1h":e50_1,"ema9_15m":e9,"ema20_15m":e20_15}
 
 
@@ -153,6 +173,9 @@ def diagnose(c4h,c1h,c15,now_ms=None):
             "klineCount":counts,"formingKlinesExcluded":{k:x[1] for k,x in zip(("4h","1h","15m"),filtered)},
             "candleCloseAt":closes,"candleAgeSeconds":ages,"requiredKlines":{"4h":205,"1h":55,"15m":25},
             "side":ev.get("side"),"setup":ev.get("setup"),"targetPrice":ev.get("target"),
+            "structureTargetPrice":ev.get("structureTargetPrice"),
+            "estimatedTakeProfitPrice":None,"estimatedTakeProfitNetUSDC":None,
+            "estimatedTakeProfitStatus":"等待按当前保证金和交易所精度估算",
             "entryModel":"4H_TREND_1H_PULLBACK_15M_CONFIRM","bollingerModel":"NOT_USED_FOR_DIRECTION",
             "exitMode":"TP_ONLY_NO_SL","ema50_4h":ev.get("ema50_4h"),"ema200_4h":ev.get("ema200_4h"),
             "ema20_1h":ev.get("ema20_1h"),"ema50_1h":ev.get("ema50_1h"),
