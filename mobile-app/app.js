@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.1"; // Swing strategy diagnostics: 4h/1h/15m; 12x1h structural TP.
+const APP_VERSION="1.6.2"; // Confirmed 1h swing-structure TP with shared net-cost preview.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -632,7 +632,14 @@ function renderFuturesStatus(s){
  put("futuresSignalReason",(scan.reason||"等待策略条件")+" · "+countText+(scanTime==="尚无扫描时间"?"":" · 更新于 "+scanTime));
  const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
  put("futuresBollingerContext","4小时EMA50/200 "+priceFmt(scan.ema50_4h)+" / "+priceFmt(scan.ema200_4h)+" · 1小时EMA20/50 "+priceFmt(scan.ema20_1h)+" / "+priceFmt(scan.ema50_1h));
- put("futuresTargetPrice",priceFmt(scan.targetPrice??scan.signal?.tp));
+ put("futuresTargetPrice",priceFmt(scan.structureTargetPrice??scan.targetPrice??scan.signal?.targetStructure));
+ const estimatedTp=scan.estimatedTakeProfitPrice;
+ const estimatedNet=scan.estimatedTakeProfitNetUSDC;
+ put("futuresEstimatedTp",priceFmt(estimatedTp));
+ put("futuresEstimatedNet",estimatedNet!==null&&estimatedNet!==undefined&&Number.isFinite(Number(estimatedNet))?
+  Number(estimatedNet).toFixed(4)+" USDC":"—");
+ put("futuresTpEstimateStatus",scan.estimatedTakeProfitStatus||
+  "预计止盈价按当前价格和金额计算；成交后使用真实均价与数量重算。");
  const sizing=s.liveSizing||{};
  const marginInput=$("futuresMarginUsdc");
  if(marginInput&&document.activeElement!==marginInput){
@@ -678,10 +685,16 @@ function renderFuturesStatus(s){
   const rawSide=String(p.positionSide||p.side||"—").toUpperCase();
   const side=rawSide==="LONG"||rawSide==="BUY"?"多单":rawSide==="SHORT"||rawSide==="SELL"?"空单":rawSide;
   const entry=p.entryPrice??p.entry??"—",qty=p.quantity??p.qty??"—",tp=p.tp??p.takeProfit??p.tpPrice??null;
+  const structure=p.target_structure??p.targetStructure??null;
+  const tpAlgoId=p.tp_algo_id??p.tpAlgoId??null;
   const minProfit=p.tp_min_net_profit_usdc,estimated=p.tp_estimated_net_profit_usdc,adjusted=p.tp_floor_adjusted;
   row.append(node("strong","",side+" · BTCUSDC"));
   row.append(node("div","record-note","开仓均价 "+priceFmt(entry)+" · 持仓数量 "+qty));
-  row.append(node("div","record-note","止盈价 "+(tp===null||tp===undefined?"未记录":priceFmt(tp))+" · 止损由本人管理，机器人不设置止损"));
+  row.append(node("div","record-note","原始摆动结构参考价 "+(structure===null||structure===undefined?"旧仓未记录":priceFmt(structure))));
+  row.append(node("div","record-note",(tpAlgoId?"当前止盈委托价 ":"台账止盈价 ")+
+   (tp===null||tp===undefined?"未记录":priceFmt(tp))+
+   (tpAlgoId?" · 已登记委托ID "+String(tpAlgoId):" · 委托ID未记录/未核验")+
+   " · 止损由本人管理，机器人不设置止损"));
   row.append(node("div","record-note","止盈净利润目标 "+(minProfit!==null&&minProfit!==undefined&&Number.isFinite(Number(minProfit))?Number(minProfit).toFixed(2):"1.00")+" USDC"));
   row.append(node("div","record-note","当前止盈预计净利润 "+(estimated!==null&&estimated!==undefined&&Number.isFinite(Number(estimated))?Number(estimated).toFixed(4)+" USDC":"旧仓未记录，暂不可估算")));
   row.append(node("div","record-note","利润下限外移 "+(typeof adjusted==="boolean"?(adjusted?"是，已外移止盈价":"否，沿用结构位"):"旧仓未记录")));
