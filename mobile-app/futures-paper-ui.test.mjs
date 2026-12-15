@@ -71,7 +71,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
-    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP","futuresCheckAdd",
+    "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck5m","futuresCheck1hTP","futuresCheckAdd",
     "futuresBollingerContext","futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus","futuresSignalReason"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
@@ -89,6 +89,8 @@ test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>
   assert.ok(js.includes('["4h","1h","15m"].map(tf=>tf+'));
   for(const key of ["4小时主趋势","1小时回调","15分钟入场确认","1小时结构止盈"]) assert.ok(js.includes(key),key);
   assert.ok(html.includes("4小时主趋势（EMA50/200）"));
+  assert.ok(html.includes("5分钟时机确认（EMA9/20）"));
+  assert.ok(js.includes('checks["5分钟时机确认"]'));
   assert.ok(js.includes("BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
@@ -143,7 +145,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.5"'));
+  assert.ok(js.includes('APP_VERSION="1.6.6"'));
 });
 
 
