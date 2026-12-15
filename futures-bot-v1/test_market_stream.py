@@ -53,6 +53,29 @@ class MarketStreamTests(unittest.TestCase):
         self.assertFalse(rows[-1][11])
         self.assertTrue(stream.snapshot()["klines"]["15m"]["fresh"])
 
+    def test_5m_stream_waits_for_rest_history_seed_before_returning_strategy_candles(self):
+        import time
+        now=int(time.time()*1000)
+        current_open=now-now%300000
+        stream=MarketStream()
+        payload={"stream":"btcusdc@kline_5m","data":{"e":"kline","E":now,"s":"BTCUSDC","k":{
+            "t":current_open,"T":current_open+299999,"s":"BTCUSDC","i":"5m",
+            "o":"65000","c":"65020","h":"65030","l":"64990","v":"12.5",
+            "n":30,"x":False,"q":"812500","V":"7","Q":"455000"}}}
+        stream._on_message(None,json.dumps(payload))
+        self.assertIsNone(stream.get_klines("5m",100))
+        history=[]
+        for index in range(26):
+            open_time=current_open-(26-index)*300000
+            history.append([open_time,"65000","65030","64990","65010","10",
+                open_time+299999,"650000",20,"5","325000",True])
+        stream.seed_klines("5m",history)
+        rows=stream.get_klines("5m",100)
+        self.assertIsNotNone(rows)
+        self.assertEqual(len(rows),27)
+        self.assertEqual(int(rows[-1][0]),current_open)
+        self.assertEqual(rows[-1][4],"65020")
+
     def test_stale_mark_is_not_used_even_when_trade_stream_is_active(self):
         stream=MarketStream()
         stream.mark_price=65000
