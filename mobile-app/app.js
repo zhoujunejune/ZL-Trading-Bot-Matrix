@@ -614,9 +614,9 @@ function renderFuturesStatus(s){
   ["futuresCheck15m",checks["15分钟入场形态"]],
   ["futuresCheck5m",checks["5分钟入场触发"]],
   ["futuresCheck1hTP",checks["1小时结构止盈"]],
-  ["futuresCheckAdd",scan.addEntryGate?.allowed===false?
-    (scan.addEntryGate.reason||"等待对应方向补仓资格"):
-    scan.status==="SIGNAL"?"通过：当前方向首笔/补仓资格满足":"策略信号形成后核验首笔/补仓资格"]
+  ["futuresCheckAdd",scan.addEntryGates?.[scan.side]?.reason||
+    (scan.signalType==="ADD"?"通过：独立补仓信号与原有价格距离资格均满足":
+     scan.status==="SIGNAL"?"通过：新开仓信号满足原策略条件":"补仓独立使用15分钟形态+5分钟确认，并另行核验价格距离")]
  ];
  for(const [id,value] of checkRows){
   const el=$(id),message=value||"等待数据";
