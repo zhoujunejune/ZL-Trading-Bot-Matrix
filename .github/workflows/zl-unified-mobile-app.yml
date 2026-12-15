@@ -55,15 +55,15 @@ jobs:
           assert 'version.json' in (root/'aliyun_deploy.py').read_text()
           assert '高标准代理命中率' not in html and '普通信号代理命中率' not in html
           assert 'eventTier(' not in js
-          assert '["4h","1h","15m"]' in js
-          assert 'futuresCheck4h' in html and 'futuresCheck1h' in html and 'futuresCheck1hTP' in html
+          assert '["4h","1h","15m","5m"]' in js
+          assert 'futuresCheck4h' in html and 'futuresCheck1h' in html and 'futuresCheck5m' in html and 'futuresCheck1hTP' in html
           assert '4小时主趋势（EMA50/200）' in html and '1小时回调（EMA20/50）' in html
-          assert '15分钟入场确认（EMA9/20）' in html and '1小时结构止盈' in html
+          assert '15分钟入场确认（EMA9/20）' in html and '5分钟时机确认（EMA9/20）' in html and '1小时结构止盈' in html
           assert 'BTCUSDC 永续波段策略' in html
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.5"' in js
+          assert 'APP_VERSION="1.6.6"' in js
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
           for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'):
