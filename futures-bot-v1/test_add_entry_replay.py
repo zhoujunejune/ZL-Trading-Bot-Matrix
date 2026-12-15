@@ -44,3 +44,5 @@ class AddEntryReplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# Trigger the branch-scoped CI after correcting the replay fixture.
