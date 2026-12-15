@@ -38,7 +38,7 @@ def market_stream_status():
 
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
-            "add_entry_eligibility":{},
+            "add_entry_eligibility":{},"add_entry_history":[],
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
@@ -204,6 +204,10 @@ def load():
     s["live_positions"]=migrated
     if "add_entry_eligibility" not in s:
         s["add_entry_eligibility"]={}
+    if "add_entry_history" not in s:
+        s["add_entry_history"]=[]
+    if not isinstance(s.get("add_entry_history"),list):
+        raise RuntimeError("Add-entry history ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_eligibility"),dict):
         raise RuntimeError("Add-entry eligibility ledger invalid; orders disabled")
     return s
@@ -1080,6 +1084,16 @@ def tick(api,state,hedge):
             if gate_trade and refresh_add_entry_eligibility(
                     state,gate_slot,gate_trade,gate_side,gate_price):
                 activation=state["add_entry_eligibility"][gate_slot]
+                events=state.setdefault("add_entry_history",[])
+                events.append({"event":"DISTANCE_TRIGGERED","side":gate_side,
+                    "positionSide":gate_trade.get("positionSide"),
+                    "entryCount":activation["entryCount"],
+                    "triggerPrice":activation["triggerPrice"],
+                    "referencePrice":activation["referencePrice"],
+                    "distanceUSDC":activation["distanceUSDC"],
+                    "requiredDistanceUSDC":activation["requiredDistanceUSDC"],
+                    "at":activation["triggeredAt"]})
+                state["add_entry_history"]=events[-100:]
                 persist(state)
                 bot.log("futures_directional_add_eligibility_activated",
                     symbol=sym,positionSide=gate_trade.get("positionSide"),
