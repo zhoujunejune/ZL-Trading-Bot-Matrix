@@ -145,3 +145,14 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(label),label);
   assert.ok(js.includes('APP_VERSION="1.6.4"'));
 });
+
+
+test("add-entry monitor displays backend eligibility and trigger history",()=>{
+  for(const id of ["futuresAddMonitor","futuresAddHistory","futuresAddMonitorCard"])
+    assert.ok(html.includes('id="'+id+'"'),id);
+  for(const field of ["addEntryMonitor","addEntryHistory","thresholdTriggered","signalMatched",
+    "currentAdverseDistanceUSDC","requiredDistanceUSDC","WAIT_SIGNAL","READY"])
+    assert.ok(js.includes(field),field);
+  for(const label of ["补仓监控 · 实时条件判断","补仓触发记录","等待价格距离","等待策略信号","补仓条件满足"])
+    assert.ok(html.includes(label)||js.includes(label),label);
+});
