@@ -72,7 +72,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
     "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck1hTP","futuresCheckAdd",
-    "futuresBollingerContext","futuresTargetPrice","futuresSignalReason"])
+    "futuresBollingerContext","futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus","futuresSignalReason"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
     assert.ok(js.includes(field),field);
@@ -113,4 +113,16 @@ test("futures position capacity is shown independently for long and short, up to
   assert.ok(js.includes('p.positionSide||p.side'));
   assert.ok(!html.includes("多单1笔 + 空单1笔"));
   assert.ok(!js.includes("多单1笔 + 空单1笔"));
+});
+
+test("futures TP diagnostics separate confirmed structure, pre-entry estimate and recorded order",()=>{
+  for(const label of ["已确认摆动结构参考价","预计止盈挂单价","预计止盈净利润"])
+    assert.ok(html.includes(label),label);
+  for(const id of ["futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus"])
+    assert.ok(html.includes('id="'+id+'"'),id);
+  for(const field of ["structureTargetPrice","estimatedTakeProfitPrice","estimatedTakeProfitNetUSDC","estimatedTakeProfitStatus"])
+    assert.ok(js.includes(field),field);
+  assert.ok(js.includes("原始摆动结构参考价"));
+  assert.ok(js.includes("当前止盈委托价"));
+  assert.ok(js.includes("tp_algo_id"));
 });
