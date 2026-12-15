@@ -1,5 +1,6 @@
 name: Haipai BTCUSDC post-deploy read-only verification
 # Read-only verification for the 4h/1h/15m BTCUSDC swing strategy with 12-candle hourly TP.
+# Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
