@@ -140,34 +140,40 @@ def claim_signal_for_entry(state, slot, key, eligible):
 MIN_NET_PROFIT_USDC=1.0
 
 
+def estimate_structural_take_profit(side,entry,quantity,structure,info):
+    """Apply the exact live fee/slippage model and 1 USDC floor to a structural level."""
+    entry=float(entry);quantity=float(quantity);structure=float(structure)
+    if entry<=0 or quantity<=0:
+        raise RuntimeError("止盈估算的入场价或数量无效")
+    if (side=="BUY" and structure<=entry) or (side=="SELL" and structure>=entry):
+        raise RuntimeError("1小时摆动结构位不在当前入场价的盈利方向")
+    floor_target=minimum_net_profit_target(side,entry,quantity,info,MIN_NET_PROFIT_USDC)
+    target=max(structure,floor_target) if side=="BUY" else min(structure,floor_target)
+    target=_tp_price_tick(target,side,info)
+    estimated_net=estimate_tp_net_profit(side,entry,quantity,target,info)
+    if target<=0 or (side=="BUY" and target<=entry) or (side=="SELL" and target>=entry):
+        raise RuntimeError("重新计算的1小时结构止盈不在有效盈利方向")
+    if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
+        raise RuntimeError("按交易所数量精度和双边成本计算后，止盈目标仍无法达到1 USDC预估净利润")
+    return {"structure":structure,"target":target,
+            "estimated_net_profit_usdc":round(estimated_net,8),
+            "floor_adjusted":bool(target>structure if side=="BUY" else target<structure)}
+
+
 def structural_take_profit(api, trade, average_entry, info):
-    """Use the latest 12 closed 1h candles for structure and preserve the 1 USDC estimated net floor."""
+    """Use 12 closed 1h candles and the same TP calculator used by the pre-entry estimate."""
     rows=api.candles(trade["symbol"],"1h",100)
     closed,_=_closed_klines(rows,int(time.time()*1000))
     entry=float(average_entry)
     structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
     if structure is None:
-        raise RuntimeError("最近12根已收盘1小时K线没有可用的结构止盈位")
-
-    # The net-profit estimator already deducts both-side fees and slippage.
-    # Keep the structural level unchanged; only the minimum-net-profit floor
-    # may move the trigger farther when the structure target is too close.
-    structural_target=structure
-    floor_target=minimum_net_profit_target(
-        trade["side"],entry,float(trade.get("qty") or 0),info,MIN_NET_PROFIT_USDC)
-    target=max(structural_target,floor_target) if trade["side"]=="BUY" else min(structural_target,floor_target)
-    target=_tp_price_tick(target,trade["side"],info)
-    estimated_net=estimate_tp_net_profit(
-        trade["side"],entry,float(trade.get("qty") or 0),target,info)
-    if target<=0 or (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
-        raise RuntimeError("重新计算的1小时结构止盈不在有效盈利方向")
-    if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
-        raise RuntimeError("按交易所数量精度和价格档位计算后，止盈目标仍无法达到1 USDC预估净利润")
+        raise RuntimeError("最近12根已收盘1小时K线没有确认的有效摆动止盈位")
+    estimate=estimate_structural_take_profit(
+        trade["side"],entry,float(trade.get("qty") or 0),structure,info)
     trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
-    trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
-    trade["tp_floor_adjusted"]=bool(
-        target>structural_target if trade["side"]=="BUY" else target<structural_target)
-    return target,structure
+    trade["tp_estimated_net_profit_usdc"]=estimate["estimated_net_profit_usdc"]
+    trade["tp_floor_adjusted"]=estimate["floor_adjusted"]
+    return estimate["target"],structure
 
 def load():
     if not STATE_FILE.exists():
@@ -1037,9 +1043,26 @@ def tick(api,state,hedge):
         c15=api.candles(sym,"15m",100)
         side_candidates=user_strategy_signals(c4h,c1h,c15)
         diag=strategy_diagnose(c4h,c1h,c15)
-        # Monitor both open directions every worker tick, independently of strategy
-        # signals. Once crossed, the activation is durably latched until that add fills.
         gate_price=float(api.mark(sym))
+        preview=None
+        preview_qty=0.0
+        preview_status="等待有效的12根已收盘1小时摆动结构位"
+        structure=diag.get("structureTargetPrice")
+        if structure is not None and diag.get("side") in ("BUY","SELL"):
+            if margin_usdc is None or margin_usdc<=0:
+                preview_status="请先在前台设置每笔保证金"
+            else:
+                try:
+                    preview_qty=entry_quantity(margin_usdc,gate_price,market,controls["leverage"])
+                    if preview_qty<=0:
+                        preview_status="当前金额对应数量未达到币安最小下单量或精度要求"
+                    else:
+                        preview=estimate_structural_take_profit(
+                            diag["side"],gate_price,preview_qty,structure,market)
+                        preview_status="按当前价格、保证金、数量精度及双边手续费/滑点估算；成交后按真实均价和数量重算"
+                except Exception as exc:
+                    preview_status="暂不可估算："+str(exc)[:100]
+        # Monitor both open directions every worker tick. Once crossed, the activation is durably latched until that add fills.
         for gate_side in ("BUY","SELL"):
             gate_slot=position_key(sym,position_side(gate_side,hedge))
             gate_trade=state["live_positions"].get(gate_slot)
@@ -1058,6 +1081,13 @@ def tick(api,state,hedge):
                             "updatedAt":int(time.time()),"symbol":sym,
                             "lastPrice":float(latest_mark if latest_mark is not None else (c15[-1][4] if c15 else 0)) or None,
                             "marketDataSource":"websocket" if latest_mark is not None else "rest_fallback",
+                            "structureTargetPrice":structure,
+                            "estimatedTakeProfitPrice":preview.get("target") if preview else None,
+                            "estimatedTakeProfitNetUSDC":preview.get("estimated_net_profit_usdc") if preview else None,
+                            "estimatedTakeProfitFloorAdjusted":preview.get("floor_adjusted") if preview else None,
+                            "estimatedTakeProfitEntryPrice":gate_price if preview else None,
+                            "estimatedTakeProfitQty":preview_qty if preview else None,
+                            "estimatedTakeProfitStatus":preview_status,
                             "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources)}
         if not side_candidates:
             persist(state);continue
