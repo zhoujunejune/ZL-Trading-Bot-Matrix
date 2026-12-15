@@ -66,7 +66,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("预计净利润目标≥1 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","4小时定趋势 · 1小时趋势背景 · 15分钟多类型形态 · 5分钟多类型触发；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损")'));
+  assert.ok(js.includes('put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；原有价格门槛不变；结构位TP，不设置SL")'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
