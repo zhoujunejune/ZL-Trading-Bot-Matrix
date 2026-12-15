@@ -438,6 +438,7 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(api.deleted,["500"])
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
         self.assertFalse(any(str(x["algoId"])=="500" for x in api.algos))
+        self.assertEqual(trade["tp"],52000.0)
 
     def test_recovered_bot_tp_below_one_usdc_floor_is_replaced_and_verified(self):
         api=self.FakeAPI()
@@ -477,7 +478,6 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertGreaterEqual(
             live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),1.0)
         self.assertTrue(any(str(x["algoId"])=="502" and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
-        self.assertEqual(trade["tp"],52000.0)
 
     def test_failed_new_tp_keeps_previous_tp_and_stop_untouched(self):
         api=self.FakeAPI(fail_new_once=True)
