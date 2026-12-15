@@ -60,10 +60,14 @@ def add_entry_signal_is_fresh(candidate, now_ms=None):
     except (TypeError,ValueError,OverflowError):
         return False
     age=now_ms-candle_open
-    # The strategy field is the 15m candle OPEN timestamp. A closed candle
-    # remains the latest confirmed signal throughout the following 15m bar;
-    # allow that full 30m open-to-next-close window plus one minute of handoff.
-    return candle_open>0 and 15*60*1000<=age<=ADD_SIGNAL_MAX_AGE_MS
+    try:
+        timing_open=int(candidate.get("timing_candle_open") or 0)
+    except (TypeError,ValueError,OverflowError):
+        return False
+    timing_age=now_ms-timing_open
+    # The 15m setup and the latest closed 5m timing candle must both be fresh.
+    return (candle_open>0 and 15*60*1000<=age<=ADD_SIGNAL_MAX_AGE_MS
+            and timing_open>0 and 5*60*1000<=timing_age<=11*60*1000)
 
 
 def record_add_entry_event(state, event, slot, trade=None, **details):
@@ -1104,12 +1108,13 @@ def tick(api,state,hedge):
             persist(state);continue
         c4h=api.candles(sym,"4h",250);c1h=api.candles(sym,"1h",100)
         c15=api.candles(sym,"15m",100)
-        raw_side_candidates=user_strategy_signals(c4h,c1h,c15)
+        c5=api.candles(sym,"5m",100)
+        raw_side_candidates=user_strategy_signals(c4h,c1h,c15,c5)
         now_ms=int(time.time()*1000)
         side_candidates=[candidate for candidate in raw_side_candidates
                          if add_entry_signal_is_fresh(candidate,now_ms)]
         stale_signal_count=len(raw_side_candidates)-len(side_candidates)
-        diag=strategy_diagnose(c4h,c1h,c15)
+        diag=strategy_diagnose(c4h,c1h,c15,c5)
         gate_price=float(api.mark(sym))
         volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None

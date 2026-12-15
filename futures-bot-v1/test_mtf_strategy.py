@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -91,6 +91,41 @@ class SwingStrategyTests(unittest.TestCase):
         ):
             result=mtf_strategy._evaluate(rows4,rows1,rows15)
         self.assertFalse(result["checks"]["1小时回调"].startswith("通过"))
+
+    def test_five_minute_timing_confirms_or_rejects_existing_15m_setup(self):
+        rows4=flat(230,14400000,100)
+        rows1=[candle(i*3600000,100,101,99,100,3600000) for i in range(100)]
+        rows1[88]=candle(88*3600000,100,101,99,100,3600000)
+        rows1[89]=candle(89*3600000,100,102,99,100,3600000)
+        rows1[90]=candle(90*3600000,100,110,99,100,3600000)
+        rows1[91]=candle(91*3600000,100,103,99,100,3600000)
+        rows1[92]=candle(92*3600000,100,102,99,100,3600000)
+        rows1[-1]=candle(99*3600000,100,102,99,101,3600000)
+        rows15=flat(100,900000,100)
+        rows15[-2]=candle(98*900000,100,102,99,101,900000)
+        rows15[-1]=candle(99*900000,100,103,99,102,900000)
+        rows5=flat(30,300000,100)
+        rows5[-1]=candle(29*300000,101,103,100,102,300000)
+        side_effect=[100.0,95.0,101.0,100.0,101.0,100.0]
+        with (patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
+              patch.object(mtf_strategy,"_ema",side_effect=side_effect),
+              patch.object(mtf_strategy,"_atr",return_value=10.0)):
+            accepted=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNotNone(accepted["signal"])
+        self.assertTrue(accepted["checks"]["5分钟时机确认"].startswith("通过"))
+        rows5[-1]=candle(29*300000,102,103,99,100,300000)
+        with (patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)),
+              patch.object(mtf_strategy,"_ema",side_effect=side_effect),
+              patch.object(mtf_strategy,"_atr",return_value=10.0)):
+            rejected=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNone(rejected["signal"])
+        self.assertTrue(rejected["checks"]["5分钟时机确认"].startswith("未满足"))
+
+    def test_five_minute_diagnostics_fail_closed_when_data_is_missing(self):
+        d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),[],now_ms=10**12)
+        self.assertEqual(d["klineCount"]["5m"],0)
+        self.assertIn("5分钟时机确认",d["checks"])
+        self.assertTrue(d["checks"]["5分钟时机确认"].startswith("数据不足"))
 
     def test_stop_math_helper_unchanged(self):
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)

@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.5"; // Adds live add-entry condition monitor and trigger history.
+const APP_VERSION="1.6.6"; // Adds 5m entry timing confirmation diagnostics.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -593,7 +593,7 @@ function renderFuturesStatus(s){
  const feed=s.marketStream||{};
  const feedState=feed.connected&&feed.fresh?"标记价格WebSocket正常":feed.connected?"标记价格WebSocket数据过期":"标记价格WebSocket未连接";
  const klineSources=s.liveSignal?.candleDataSources||{};
- const klineSummary=["4h","1h","15m"].map(tf=>tf+":"+(klineSources[tf]==="websocket"?"WS":klineSources[tf]==="rest_fallback"?"REST补偿":"待接收")).join(" / ");
+ const klineSummary=["4h","1h","15m","5m"].map(tf=>tf+":"+(klineSources[tf]==="websocket"?"WS":klineSources[tf]==="rest_fallback"?"REST补偿":"待接收")).join(" / ");
  const feedAge=feed.messageAgeSeconds==null?"—":Number(feed.messageAgeSeconds).toFixed(2)+"秒";
  const flow=Number(feed.aggressiveBuyQtySinceConnect||0).toFixed(4)+" / "+Number(feed.aggressiveSellQtySinceConnect||0).toFixed(4)+" BTC";
  put("futuresMarketFeed",feedState+" · BTCUSDC行情 "+klineSummary+" · 最近消息 "+feedAge);
@@ -601,17 +601,18 @@ function renderFuturesStatus(s){
  const scan=s.liveSignal||{};
  const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=/BTCUSDC_SWING_V3_4H_TREND_1H_PULLBACK_15M_SETUP_5M_TIMING_TP1H/.test(strategyVersion)?"波段V3":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟确认；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损");
+ put("futuresSignalStops","4小时定趋势 · 1小时等回调 · 15分钟形成形态 · 5分钟确认时机；最近12根1小时结构止盈；预计净利润目标≥1 USDC；不设置止损");
  const checks=scan.checks||{};
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
   ["futuresCheck1h",checks["1小时回调"]],
   ["futuresCheck15m",checks["15分钟入场确认"]],
+  ["futuresCheck5m",checks["5分钟时机确认"]],
   ["futuresCheck1hTP",checks["1小时结构止盈"]],
   ["futuresCheckAdd",scan.addEntryGate?.allowed===false?
     (scan.addEntryGate.reason||"等待对应方向补仓资格"):
@@ -628,7 +629,7 @@ function renderFuturesStatus(s){
  const scanTime=scan.updatedAt?new Date(Number(scan.updatedAt)*1000).toLocaleTimeString("zh-CN",{hour12:false}):"尚无扫描时间";
  put("futuresCandleData","");
  const candleCounts=scan.klineCount||{}, required=scan.requiredKlines||{};
- const countText=["4h","1h","15m"].map(tf=>tf+" "+(candleCounts[tf]??0)+"/"+(required[tf]??"—")+"根").join(" · ");
+ const countText=["4h","1h","15m","5m"].map(tf=>tf+" "+(candleCounts[tf]??0)+"/"+(required[tf]??"—")+"根").join(" · ");
  put("futuresSignalReason",(scan.reason||"等待策略条件")+" · "+countText+(scanTime==="尚无扫描时间"?"":" · 更新于 "+scanTime));
  const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
  put("futuresBollingerContext","4小时EMA50/200 "+priceFmt(scan.ema50_4h)+" / "+priceFmt(scan.ema200_4h)+" · 1小时EMA20/50 "+priceFmt(scan.ema20_1h)+" / "+priceFmt(scan.ema50_1h));

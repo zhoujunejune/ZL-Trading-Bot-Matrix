@@ -98,7 +98,7 @@ for attempt in range(20):
         klines=stream.get('klines') or {{}}
         ready=bool(stream.get('fresh') and all(
             (klines.get(tf) or {{}}).get('fresh')
-            for tf in ('15m','1h','4h')
+            for tf in ('5m','15m','1h','4h')
         ))
         if ready:
             break
