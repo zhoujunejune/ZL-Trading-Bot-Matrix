@@ -612,7 +612,7 @@ function renderFuturesStatus(s){
   ["futuresCheck4h",checks["4小时主趋势"]],
   ["futuresCheck1h",checks["1小时趋势背景"]],
   ["futuresCheck15m",checks["15分钟入场形态"]],
-  ["futuresCheck5m",checks["5分钟入场触发"]],
+  ["futuresCheck5m",checks["5分钟辅助确认"]??checks["5分钟入场触发"]],
   ["futuresCheck1hTP",checks["1小时结构止盈"]],
   ["futuresCheckAdd",scan.addEntryGates?.[scan.side]?.reason||
     (scan.signalType==="ADD"?"通过：独立补仓信号与原有价格距离资格均满足":
