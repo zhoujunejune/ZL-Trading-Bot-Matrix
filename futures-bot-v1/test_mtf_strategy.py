@@ -72,7 +72,7 @@ class SwingStrategyTests(unittest.TestCase):
 
     def test_recent_pullback_rejects_when_no_touch_in_window(self):
         rows4=flat(230,14400000,100)
-        rows1=[candle(i*3600000,98,99,97,98,3600000) for i in range(100)]
+        rows1=[candle(i*3600000,89,90,88,89,3600000) for i in range(100)]
         rows15=flat(100,900000,90)
         with (
             patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)),
