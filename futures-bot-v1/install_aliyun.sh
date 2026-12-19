@@ -121,8 +121,9 @@ assert s.get("mode")=="live"
 assert s.get("perSymbolPositionLimit")==6
 assert s.get("perDirectionPositionLimit")==3
 assert s.get("maxEntriesPerDirection")==3
-assert s.get("secondEntryDistanceUSDC")==6000.0
-assert s.get("thirdEntryDistanceUSDC")==8000.0
+assert s.get("secondEntryDistancePct")==6.5
+assert s.get("thirdEntryDistancePct")==8.5
+assert s.get("addEntryDistanceRuleVersion")=="ADVERSE_DISTANCE_PCT_6_5_8_5_V1"
 assert s.get("requiredPositionMode")=="HEDGE"
 assert s.get("marginMode")=="CROSSED"
 assert s.get("postCloseCooldownSeconds")==0
