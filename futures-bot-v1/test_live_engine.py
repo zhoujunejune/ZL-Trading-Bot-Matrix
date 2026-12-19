@@ -352,6 +352,7 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
         short_trade={"side":"SELL","entry":100000.0,"qty":1.0,
                      "entry_orders":[{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
+        state["live_positions"]["BTCUSDC:LONG"]=long_trade
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
             state,"BTCUSDC:LONG",long_trade,"BUY",93499.0))
         self.assertFalse(live_engine.directional_add_eligibility(
