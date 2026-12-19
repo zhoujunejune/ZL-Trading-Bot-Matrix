@@ -1,0 +1,44 @@
+name: Deploy independent Goofish monitor console
+on:
+  push:
+    branches: [hotfix/haipai-tp4130-production-20261212]
+    paths:
+      - '.github/workflows/deploy-goofish-console.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: independent-goofish-console-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout deployment credential context (no trading code changes)
+        uses: actions/checkout@v4
+      - name: Checkout Goofish project
+        uses: actions/checkout@v4
+        with:
+          repository: zhoujunejune/ai-goofish-monitor
+          ref: main
+          path: goofish
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
+      - name: Deploy only the independent Goofish service
+        working-directory: goofish
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+          GOOFISH_SHA: ${{ github.sha }}
+          GOOFISH_REF_NAME: main
+        run: |
+          GOOFISH_SHA="$(git rev-parse HEAD)"
+          export GOOFISH_SHA
+          python -m py_compile deploy/aliyun_deploy.py
+          python deploy/aliyun_deploy.py
