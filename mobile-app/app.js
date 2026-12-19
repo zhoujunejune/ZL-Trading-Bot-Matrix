@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.9"; // Percentage add-entry gates and 0.7% notional TP net floor.
+const APP_VERSION="1.7.0"; // Add-entry V2 handoff, soft 5m confirmation and chase guard.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -601,12 +601,12 @@ function renderFuturesStatus(s){
  const scan=s.liveSignal||{};
  const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=/BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM/.test(strategyVersion)?"补仓信号V2":/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL");
+ put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓V2：15分钟主形态有效期内等待5分钟EMA9轻量同向确认；追价超过ATR/价格阈值则拦截；补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL");
  const checks=scan.checks||{};
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
@@ -709,6 +709,9 @@ function renderFuturesStatus(s){
    grid.append(metric("信号年龄",m.signalAgeSeconds==null?"—":Number(m.signalAgeSeconds).toFixed(0)+" 秒"));
    grid.append(metric("15分钟补仓形态",m.addSignalChecks?.["15分钟补仓形态"]||"等待独立补仓扫描"));
    grid.append(metric("5分钟补仓确认",m.addSignalChecks?.["5分钟补仓确认"]||"等待独立补仓扫描"));
+   grid.append(metric("追价保护",m.addSignalChecks?.["追价保护"]||"等待补仓信号"));
+   grid.append(metric("15分钟主形态类型",m.addSignalSetup||"等待主形态"));
+   grid.append(metric("5分钟触发类型",m.addSignalTrigger||"等待轻量确认"));
    row.append(grid);
    row.append(node("div","record-note",m.addSignalReason||m.reason||"等待后端补仓状态"));
    if(m.activation)row.append(node("div","record-note","触发价 "+priceFmt(m.activation.triggerPrice)+" · 触发时偏离 "+(m.activation.distancePct==null?"—":Number(m.activation.distancePct).toFixed(3)+"%")+"（要求严格超过 "+(m.activation.requiredDistancePct==null?"—":Number(m.activation.requiredDistancePct).toFixed(1)+"%")+"） · "+Number(m.activation.distanceUSDC||0).toFixed(2)+" USDC"));

@@ -309,7 +309,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
  </div>
  <div class="card" id="futuresAddMonitorCard">
   <div class="card-title">补仓监控 · 实时条件判断</div>
-  <p class="site-footnote">新开仓与补仓使用独立信号引擎。补仓必须先严格超过第二笔6.5%或第三笔8.5%的不利偏离门槛，再出现15分钟持仓方向止跌/止涨形态和5分钟同向确认；每个方向仍最多3笔。1小时ATR仅作参考。</p>
+  <p class="site-footnote">新开仓与补仓使用独立信号引擎。补仓先严格超过第二笔6.5%或第三笔8.5%的不利偏离门槛；15分钟主形态成立后，在结构有效窗口内等待5分钟EMA9轻量同向确认（也支持EMA20收复/拒绝、微观结构突破）。价格相对信号价顺向移动超过ATR/价格追价上限时拦截，不追单。每个方向仍最多3笔；1小时ATR仅作参考。</p>
   <div id="futuresAddMonitor" class="records"><div class="mini">等待补仓监控数据…</div></div>
   <div class="card-title" style="margin-top:16px">补仓触发记录</div>
   <div id="futuresAddHistory" class="records"><div class="mini">等待补仓事件…</div></div>

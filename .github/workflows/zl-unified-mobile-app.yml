@@ -63,7 +63,7 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.9"' in js
+          assert 'APP_VERSION="1.7.0"' in js
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
           for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','currentAdverseDistancePct','requiredDistancePct','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'): 
@@ -120,7 +120,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL'),
+          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','补仓V2：15分钟主形态有效期内等待5分钟EMA9轻量同向确认'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
