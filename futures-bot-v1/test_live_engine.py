@@ -299,14 +299,14 @@ if __name__=="__main__":unittest.main()
 
 
 class DirectionalThreeEntryGateTests(unittest.TestCase):
-    def test_long_second_entry_latches_after_strict_6000_cross_and_survives_retrace(self):
+    def test_long_second_entry_latches_after_strict_6_5_percent_cross_and_survives_retrace(self):
         trade={"side":"BUY","entry":100000.0,"qty":1.0,
                "entry_orders":[{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
         self.assertFalse(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",trade,"BUY",94000.0))
+            state,"BTCUSDC:LONG",trade,"BUY",93500.0))
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",trade,"BUY",93999.99))
+            state,"BTCUSDC:LONG",trade,"BUY",93499.99))
         activation=state["add_entry_eligibility"]["BTCUSDC:LONG"]
         self.assertTrue(live_engine.directional_add_eligibility(
             trade,"BUY",98000.0,activation)[0])
@@ -314,33 +314,35 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
             state,"BTCUSDC:LONG",trade,"BUY",98000.0))
         self.assertEqual(state["add_entry_eligibility"]["BTCUSDC:LONG"],activation)
 
-    def test_short_second_entry_latches_after_strict_6000_cross_and_survives_retrace(self):
+    def test_short_second_entry_latches_after_strict_6_5_percent_cross_and_survives_retrace(self):
         trade={"side":"SELL","entry":100000.0,"qty":1.0,
                "entry_orders":[{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
+        self.assertFalse(live_engine.refresh_add_entry_eligibility(
+            state,"BTCUSDC:SHORT",trade,"SELL",106500.0))
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:SHORT",trade,"SELL",106000.01))
+            state,"BTCUSDC:SHORT",trade,"SELL",106500.01))
         activation=state["add_entry_eligibility"]["BTCUSDC:SHORT"]
         self.assertTrue(live_engine.directional_add_eligibility(
             trade,"SELL",102000.0,activation)[0])
 
-    def test_third_entry_uses_exchange_weighted_average_and_strict_8000(self):
+    def test_third_entry_uses_exchange_weighted_average_and_strict_8_5_percent(self):
         trade={"side":"BUY","entry":90000.0,"qty":2.0,
                "entry_orders":[{"price":100000.0,"qty":1.0},{"price":80000.0,"qty":1.0}]}
         state=live_engine.blank()
         self.assertFalse(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",trade,"BUY",82000.0))
+            state,"BTCUSDC:LONG",trade,"BUY",82350.0))
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",trade,"BUY",81999.99))
+            state,"BTCUSDC:LONG",trade,"BUY",82349.99))
         self.assertTrue(live_engine.directional_add_eligibility(
             trade,"BUY",89000.0,state["add_entry_eligibility"]["BTCUSDC:LONG"])[0])
 
-    def test_third_short_entry_uses_exchange_weighted_average_and_strict_8000(self):
+    def test_third_short_entry_uses_exchange_weighted_average_and_strict_8_5_percent(self):
         trade={"side":"SELL","entry":90000.0,"qty":2.0,
                "entry_orders":[{"price":80000.0,"qty":1.0},{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:SHORT",trade,"SELL",98000.01))
+            state,"BTCUSDC:SHORT",trade,"SELL",97650.01))
         self.assertTrue(live_engine.directional_add_eligibility(
             trade,"SELL",91000.0,state["add_entry_eligibility"]["BTCUSDC:SHORT"])[0])
 
@@ -351,7 +353,7 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
                      "entry_orders":[{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",long_trade,"BUY",93999.0))
+            state,"BTCUSDC:LONG",long_trade,"BUY",93499.0))
         self.assertFalse(live_engine.directional_add_eligibility(
             short_trade,"SELL",106001.0,None)[0])
         with tempfile.TemporaryDirectory() as d:
@@ -368,13 +370,48 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
         trade={"side":"BUY","entry":100000.0,"qty":1.0,
                "entry_orders":[{"price":100000.0,"qty":1.0}]}
         state=live_engine.blank()
-        live_engine.refresh_add_entry_eligibility(state,"BTCUSDC:LONG",trade,"BUY",93999.0)
+        live_engine.refresh_add_entry_eligibility(state,"BTCUSDC:LONG",trade,"BUY",93499.0)
         state["add_entry_eligibility"].pop("BTCUSDC:LONG")
         two_entry_trade={"side":"BUY","entry":97000.0,"qty":2.0,
             "entry_orders":[{"price":100000.0,"qty":1.0},{"price":94000.0,"qty":1.0}]}
         self.assertTrue(live_engine.refresh_add_entry_eligibility(
-            state,"BTCUSDC:LONG",two_entry_trade,"BUY",88999.0))
+            state,"BTCUSDC:LONG",two_entry_trade,"BUY",88754.99))
         self.assertEqual(state["add_entry_eligibility"]["BTCUSDC:LONG"]["entryCount"],3)
+
+    def test_legacy_add_eligibility_below_new_percentage_is_cleared(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":100000.0,
+               "qty":1.0,"entry_orders":[{"price":100000.0,"qty":1.0}]}
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"state.json"
+            state=live_engine.blank()
+            state["live_positions"]["BTCUSDC:LONG"]=trade
+            state["add_entry_eligibility"]["BTCUSDC:LONG"]={
+                "entryCount":2,"side":"BUY","referencePrice":100000.0,
+                "distanceUSDC":6001.0,"requiredDistanceUSDC":6000.0,
+                "triggerPrice":93999.0,"triggeredAt":1}
+            path.write_text(__import__("json").dumps(state))
+            with patch.object(live_engine,"STATE_FILE",path):
+                restored=live_engine.load()
+            self.assertNotIn("BTCUSDC:LONG",restored["add_entry_eligibility"])
+
+    def test_legacy_add_eligibility_above_new_percentage_is_preserved_and_migrated(self):
+        trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":100000.0,
+               "qty":1.0,"entry_orders":[{"price":100000.0,"qty":1.0}]}
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"state.json"
+            state=live_engine.blank()
+            state["live_positions"]["BTCUSDC:LONG"]=trade
+            state["add_entry_eligibility"]["BTCUSDC:LONG"]={
+                "entryCount":2,"side":"BUY","referencePrice":100000.0,
+                "distanceUSDC":7000.0,"requiredDistanceUSDC":6000.0,
+                "triggerPrice":93000.0,"triggeredAt":1}
+            path.write_text(__import__("json").dumps(state))
+            with patch.object(live_engine,"STATE_FILE",path):
+                restored=live_engine.load()
+            activation=restored["add_entry_eligibility"]["BTCUSDC:LONG"]
+            self.assertEqual(activation["ruleVersion"],live_engine.ADD_ENTRY_RULE_VERSION)
+            self.assertAlmostEqual(activation["requiredDistancePct"],6.5)
+            self.assertAlmostEqual(activation["requiredDistanceUSDC"],6500.0)
 
     def test_three_entries_is_a_hard_directional_limit(self):
         trade={"side":"BUY","entry":90000.0,"qty":3.0,
@@ -456,7 +493,8 @@ class TakeProfitReplacementTests(unittest.TestCase):
         new=next(x for x in api.algos if str(x["algoId"])==str(new_id))
         self.assertEqual(new["quantity"],"0.02")
         self.assertGreaterEqual(
-            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),1.0)
+            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),
+            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info)
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
     def test_recovered_bot_tp_with_stale_quantity_is_replaced_to_cover_exchange_position(self):
@@ -476,7 +514,8 @@ class TakeProfitReplacementTests(unittest.TestCase):
         new=next(x for x in api.algos if str(x["algoId"])==str(new_id))
         self.assertEqual(new["quantity"],"0.02")
         self.assertGreaterEqual(
-            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),1.0)
+            live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),
+            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info)
         self.assertTrue(any(str(x["algoId"])=="502" and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
 
     def test_failed_new_tp_keeps_previous_tp_and_stop_untouched(self):
@@ -875,12 +914,13 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
         api=MagicMock()
         api.candles.return_value=[]
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
              patch.object(live_engine,"_structural_target_1h",return_value=51000.0) as structure, \
              patch.object(live_engine,"minimum_net_profit_target",return_value=52000.0), \
              patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
-             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2):
-            target,level=live_engine.structural_take_profit(api,trade,50000.0,{})
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2):
+            target,level=live_engine.structural_take_profit(api,trade,50000.0,info)
         structure.assert_called_once_with(list(range(12)),"BUY",50000.0,
                                           lookback=live_engine.TP_STRUCTURE_LOOKBACK_1H)
         self.assertEqual(live_engine.TP_STRUCTURE_LOOKBACK_1H,12)
@@ -896,7 +936,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
              patch.object(live_engine,"_structural_target_1h",return_value=51000.0), \
              patch.object(live_engine,"minimum_net_profit_target",return_value=50010.0), \
              patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
-             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2), \
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2), \
              patch.object(live_engine.bot,"TAKER_FEE",0.001), \
              patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
             target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
@@ -911,7 +951,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
              patch.object(live_engine,"_structural_target_1h",return_value=49000.0), \
              patch.object(live_engine,"minimum_net_profit_target",return_value=49990.0), \
              patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
-             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2), \
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2), \
              patch.object(live_engine.bot,"TAKER_FEE",0.001), \
              patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
             target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
@@ -933,7 +973,8 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
             api.candles.assert_not_called()
             scan.assert_not_called()
             self.assertEqual(used,structure)
-            self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],1.0)
+            self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],
+                                live_engine.minimum_net_profit_floor_usdc(50000.0,0.01,info))
 
     def test_invalid_scanned_pivot_is_replaced_only_by_new_confirmed_pivot(self):
         info={"filters":[
@@ -964,13 +1005,14 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
              patch.object(live_engine,"_structural_target_1h",return_value=None), \
              patch.object(live_engine,"minimum_net_profit_target",return_value=50150.0), \
              patch.object(live_engine,"_tp_price_tick",side_effect=lambda price,side,info:price), \
-             patch.object(live_engine,"estimate_tp_net_profit",return_value=1.2):
+             patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2):
             target,structure=live_engine.structural_take_profit(
                 api,trade,50000.0,info,preferred_structure=49900.0)
         self.assertEqual(target,50150.0)
         self.assertIsNone(structure)
         self.assertEqual(trade["tp_structure_fallback"],"minimum_net_profit_floor")
-        self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],1.0)
+        self.assertGreaterEqual(trade["tp_estimated_net_profit_usdc"],
+                                live_engine.minimum_net_profit_floor_usdc(50000.0,0.01,info))
 
     def test_candle_api_failure_still_uses_verified_one_usdc_floor_for_both_sides(self):
         info={"filters":[
@@ -987,7 +1029,8 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
                     api,trade,50000.0,info)
                 self.assertIsNone(structure)
                 self.assertGreaterEqual(
-                    live_engine.estimate_tp_net_profit(side,50000.0,0.01,target,info),1.0)
+                    live_engine.estimate_tp_net_profit(side,50000.0,0.01,target,info),
+                    live_engine.minimum_net_profit_floor_usdc(50000.0,0.01,info))
                 self.assertEqual(trade["tp_structure_fallback"],"minimum_net_profit_floor")
                 self.assertEqual(
                     trade["tp_structure_fallback_reason"],"structure_lookup_error:TimeoutError")
@@ -1009,7 +1052,8 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
                 preview=live_engine.estimate_structural_take_profit(
                     side,50000.0,0.01,structure,info)
                 self.assertTrue(preview["floor_adjusted"])
-                self.assertGreaterEqual(preview["estimated_net_profit_usdc"],1.0)
+                self.assertGreaterEqual(preview["estimated_net_profit_usdc"],
+                                    live_engine.minimum_net_profit_floor_usdc(50000.0,0.01,info))
                 trade={"symbol":"BTCUSDC","side":side,"qty":0.01}
                 with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
                      patch.object(live_engine,"_structural_target_1h",return_value=structure):
