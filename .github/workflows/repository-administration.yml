@@ -1,0 +1,80 @@
+name: Repository Administration
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Target repository (owner/name)"
+        required: true
+        default: "zhoujunejune/pikpakzl"
+        type: string
+      new_name:
+        description: "New repository name (leave blank to keep current name)"
+        required: false
+        default: "ZL-Trading-Bot-Matrix"
+        type: string
+      description:
+        description: "New repository description (leave blank to keep current description)"
+        required: false
+        default: "多策略加密资产交易研究与执行平台"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-repository:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update repository metadata through GitHub REST API
+        env:
+          GH_ADMIN_TOKEN: ${{ secrets.GH_ADMIN_TOKEN }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          NEW_NAME: ${{ inputs.new_name }}
+          NEW_DESCRIPTION: ${{ inputs.description }}
+        run: |
+          node <<'NODE'
+          const [owner, repo] = (process.env.TARGET_REPOSITORY || "").split("/");
+          if (!owner || !repo || (process.env.TARGET_REPOSITORY || "").split("/").length !== 2) {
+            throw new Error("Repository must use owner/name format.");
+          }
+          if (!process.env.GH_ADMIN_TOKEN) {
+            throw new Error("Missing GH_ADMIN_TOKEN repository secret.");
+          }
+          const payload = {};
+          if (process.env.NEW_NAME) {
+            if (!/^[A-Za-z0-9_.-]+$/.test(process.env.NEW_NAME)) {
+              throw new Error("New repository name contains unsupported characters.");
+            }
+            payload.name = process.env.NEW_NAME;
+          }
+          if (process.env.NEW_DESCRIPTION) payload.description = process.env.NEW_DESCRIPTION;
+          if (Object.keys(payload).length === 0) throw new Error("Provide a new name or description.");
+          async function request(method, url, body) {
+            const response = await fetch(url, {
+              method,
+              headers: {
+                "Accept": "application/vnd.github+json",
+                "Authorization": `Bearer ${process.env.GH_ADMIN_TOKEN}`,
+                "X-GitHub-Api-Version": "2022-11-28",
+                ...(body ? {"Content-Type": "application/json"} : {})
+              },
+              body: body ? JSON.stringify(body) : undefined
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(`GitHub API ${response.status}: ${data.message || response.statusText}`);
+            return data;
+          }
+          (async () => {
+            const updated = await request("PATCH",
+              `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, payload);
+            const verified = await request("GET", updated.url);
+            console.log("Repository update verified:");
+            console.log(JSON.stringify({
+              full_name: verified.full_name,
+              name: verified.name,
+              description: verified.description,
+              html_url: verified.html_url
+            }, null, 2));
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          NODE
