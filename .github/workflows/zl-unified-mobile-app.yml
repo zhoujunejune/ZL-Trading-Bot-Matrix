@@ -63,10 +63,10 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.6.8"' in js
+          assert 'APP_VERSION="1.6.9"' in js
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
-          for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'):
+          for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','currentAdverseDistancePct','requiredDistancePct','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'): 
             assert field in js
           assert m['name']=='海派 BTCUSDC' and m['short_name']=='海派 BTCUSDC'
           assert '<title>海派 BTCUSDC</title>' in html
@@ -120,7 +120,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；原有价格门槛不变；结构位TP，不设置SL'),
+          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
@@ -148,8 +148,9 @@ jobs:
           assert status.get('perSymbolPositionLimit')==6, status.get('perSymbolPositionLimit')
           assert status.get('perDirectionPositionLimit')==3, status.get('perDirectionPositionLimit')
           assert status.get('maxEntriesPerDirection')==3, status.get('maxEntriesPerDirection')
-          assert status.get('secondEntryDistanceUSDC')==6000.0, status.get('secondEntryDistanceUSDC')
-          assert status.get('thirdEntryDistanceUSDC')==8000.0, status.get('thirdEntryDistanceUSDC')
+          assert status.get('secondEntryDistancePct')==6.5, status.get('secondEntryDistancePct')
+          assert status.get('thirdEntryDistancePct')==8.5, status.get('thirdEntryDistancePct')
+          assert status.get('addEntryDistanceRuleVersion')=='ADVERSE_DISTANCE_PCT_6_5_8_5_V1', status.get('addEntryDistanceRuleVersion')
           assert status.get('newEntryExitMode')=='TP_ONLY_NO_SL', status.get('newEntryExitMode')
           assert status.get('existingPositionExitMode')=='TP_ONLY_NO_SL', status.get('existingPositionExitMode')
           scan=status.get('liveSignal') or {}
