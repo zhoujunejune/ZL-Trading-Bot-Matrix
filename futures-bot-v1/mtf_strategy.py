@@ -185,11 +185,12 @@ def _evaluate(c4h,c1h,c15,c5=None):
 
 
 def add_signal_diagnose(c15,c5,side,now_ms=None):
-    """Independent add-entry signal: 15m reversal/stabilization + 5m confirmation.
+    """V2 add signal: 15m structure is primary; 5m is a lightweight timing trigger.
 
-    Deliberately does not require the 4h trend, 1h trend-context gate, or a
-    profitable 1h structural TP pivot. Price-distance eligibility remains a
-    separate execution gate in live_engine.
+    The closed 15m setup remains eligible throughout its normal handoff window,
+    allowing a later 5m confirmation instead of requiring both patterns to peak
+    on the same scan. A separate ATR/price-based chase limit rejects late fills.
+    Distance eligibility remains a separate gate in live_engine.
     """
     now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
     if side not in ("BUY","SELL"):
@@ -234,35 +235,47 @@ def add_signal_diagnose(c15,c5,side,now_ms=None):
         reclaim=bool(atr5 and e20_5 is not None and e9_5 is not None and
                      lo5<=e20_5+0.30*atr5 and cl5>e9_5 and cl5>op5)
         breakout=bool(e9_5 is not None and cl5>prior5_high and cl5>e9_5 and cl5>op5)
+        soft_confirm=bool(e9_5 is not None and cl5>=prev5 and cl5>e9_5)
         trigger5=("5M_ADD_EMA_CONTINUATION" if impulse else
                   "5M_ADD_EMA20_RECLAIM" if reclaim else
-                  "5M_ADD_MICRO_BREAKOUT" if breakout else None)
+                  "5M_ADD_MICRO_BREAKOUT" if breakout else
+                  "5M_ADD_EMA9_SOFT_CONFIRM" if soft_confirm else None)
     else:
         impulse=bool(e9_5 is not None and cl5<op5 and cl5<=prev5 and cl5<e9_5)
         reject=bool(atr5 and e20_5 is not None and e9_5 is not None and
                     hi5>=e20_5-0.30*atr5 and cl5<e9_5 and cl5<op5)
         breakdown=bool(e9_5 is not None and cl5<prior5_low and cl5<e9_5 and cl5<op5)
+        soft_confirm=bool(e9_5 is not None and cl5<=prev5 and cl5<e9_5)
         trigger5=("5M_ADD_EMA_CONTINUATION" if impulse else
                   "5M_ADD_EMA20_REJECTION" if reject else
-                  "5M_ADD_MICRO_BREAKDOWN" if breakdown else None)
-    checks["5分钟补仓确认"]=("通过："+trigger5) if trigger5 else "未满足：等待5分钟同方向动能、EMA20收复/拒绝或微观结构突破"
+                  "5M_ADD_MICRO_BREAKDOWN" if breakdown else
+                  "5M_ADD_EMA9_SOFT_CONFIRM" if soft_confirm else None)
+    checks["5分钟补仓确认"]=("通过："+trigger5) if trigger5 else "未满足：等待5分钟EMA9同向确认、EMA20收复/拒绝或微观结构突破"
+    # The 15m setup is evaluated on closed candles and may hand off to a later
+    # closed 5m candle while it remains within the existing 15m freshness window.
+    max_chase=max(float(atr5 or 0)*1.5,cl15*0.0010)
+    checks["追价保护"]="通过：允许在15分钟结构有效期内等待5分钟确认；追价上限="+str(round(max_chase,4))+" USDC"
     candidate=None
     if setup15 and trigger5:
         stamp=int(a[-1][0]); timing=int(b[-1][0])
         candidate={"symbol":"BTCUSDC","side":side,"price":cl15,
                    "candle_close":stamp,"timing_candle_open":timing,
-                   "setup":"INDEPENDENT_ADD_SIGNAL","setup15":setup15,
+                   "setup":"INDEPENDENT_ADD_SIGNAL_V2","setup15":setup15,
                    "trigger5":trigger5,"entry_type":"ADD",
-                   "setup_id":f"BTCUSDC_ADD_V1-{side}-{stamp}-{timing}",
-                   "strategy_version":"BTCUSDC_ADD_V1_15M_REVERSAL_5M_CONFIRM"}
-    unmet=[v for v in checks.values() if not v.startswith("通过")]
+                   "max_chase_distance_usdc":round(max_chase,8),
+                   "atr5_usdc":round(float(atr5 or 0),8),
+                   "setup_id":f"BTCUSDC_ADD_V2-{side}-{stamp}-{timing}",
+                   "strategy_version":"BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM"}
+    unmet=[v for k,v in checks.items() if k!="追价保护" and not v.startswith("通过")]
     return {"status":"SIGNAL" if candidate else "WAIT","side":side,
-            "reason":"15分钟补仓形态与5分钟同向确认通过" if candidate else "；".join(unmet),
+            "reason":"15分钟主形态成立，5分钟轻量同向确认通过" if candidate else "；".join(unmet),
             "checks":checks,"signal":candidate,
             "klineCount":{"15m":len(a),"5m":len(b)},
             "candleOpenAt":{"15m":int(a[-1][0]),"5m":int(b[-1][0])},
-            "setup15":setup15,"trigger5":trigger5}
-
+            "setup15":setup15,"trigger5":trigger5,
+            "handoffWindowMinutes":16,
+            "maxChaseDistanceUSDC":round(max_chase,8),
+            "atr5USDC":round(float(atr5 or 0),8)}
 
 def add_signals(c15,c5,now_ms=None):
     """Return independent add-signal diagnostics for both position directions."""

@@ -196,3 +196,30 @@ class IndependentAddSignalTests(unittest.TestCase):
         self.assertEqual(result["status"],"WAIT")
         self.assertIsNone(result["signal"])
         self.assertIn("5分钟补仓确认",result["checks"])
+
+    def test_add_signal_v2_accepts_later_soft_five_minute_confirmation(self):
+        rows15=flat(40,900000,100)
+        rows5=flat(40,300000,100)
+        rows15[-1]=candle(39*900000,99,102,98,101,900000)
+        # A red 5m candle can still confirm if its close holds above the
+        # previous close and EMA9; the old green-body requirement rejected it.
+        rows5[-1]=candle(39*300000,102,103,100,101,300000)
+        with patch.object(mtf_strategy,"_ema",side_effect=[100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",side_effect=[10.0,10.0]):
+            result=add_signal_diagnose(rows15,rows5,"BUY",now_ms=10**12)
+        self.assertEqual(result["status"],"SIGNAL")
+        self.assertEqual(result["signal"]["trigger5"],"5M_ADD_EMA9_SOFT_CONFIRM")
+        self.assertGreater(result["signal"]["max_chase_distance_usdc"],0)
+        self.assertEqual(result["handoffWindowMinutes"],16)
+
+    def test_add_signal_v2_soft_confirmation_is_symmetric_for_short(self):
+        rows15=flat(40,900000,100)
+        rows5=flat(40,300000,100)
+        rows15[-1]=candle(39*900000,101,102,98,99,900000)
+        rows5[-1]=candle(39*300000,98,99,97,99,300000)
+        with patch.object(mtf_strategy,"_ema",side_effect=[100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",side_effect=[10.0,10.0]):
+            result=add_signal_diagnose(rows15,rows5,"SELL",now_ms=10**12)
+        self.assertEqual(result["status"],"SIGNAL")
+        self.assertEqual(result["signal"]["trigger5"],"5M_ADD_EMA9_SOFT_CONFIRM")
+

@@ -1291,20 +1291,42 @@ def tick(api,state,hedge):
         stale_new_count=len(raw_new_candidates)-len(new_candidates)
         diag=strategy_diagnose(c4h,c1h,c15,c5)
         add_diagnostics=user_add_signals(c15,c5,now_ms)
+        gate_price=float(api.mark(sym))
         add_by_side={}
         for add_side,add_diag in add_diagnostics.items():
             add_candidate=add_diag.get("signal")
             if add_candidate and add_entry_signal_is_fresh(add_candidate,now_ms):
-                add_by_side[add_side]=add_candidate
-                add_diag["signalFresh"]=True
+                signal_price=float(add_candidate.get("price") or 0)
+                max_chase=float(add_candidate.get("max_chase_distance_usdc") or 0)
+                chase_distance=(max(0.0,gate_price-signal_price) if add_side=="BUY"
+                                else max(0.0,signal_price-gate_price))
+                if max_chase>0 and chase_distance>max_chase:
+                    add_diag["signalFresh"]=False
+                    add_diag["reason"]="15分钟结构仍有效，但价格已超出追价保护范围；等待下一轮15分钟结构"
+                    add_diag["checks"]["追价保护"]=(
+                        "拦截：当前价格较15分钟信号价已顺向移动"+
+                        str(round(chase_distance,4))+" USDC，超过上限"+
+                        str(round(max_chase,4))+" USDC")
+                    add_diag["executionGate"]={"allowed":False,"reason":"CHASE_LIMIT_EXCEEDED",
+                        "currentPrice":gate_price,"signalPrice":signal_price,
+                        "chaseDistanceUSDC":round(chase_distance,8),
+                        "maxChaseDistanceUSDC":round(max_chase,8)}
+                    add_diag["signal"]=None
+                else:
+                    add_by_side[add_side]=add_candidate
+                    add_diag["signalFresh"]=True
+                    add_diag["checks"]["追价保护"]="通过：当前价格未超出追价上限"
+                    add_diag["executionGate"]={"allowed":True,
+                        "chaseDistanceUSDC":round(chase_distance,8),
+                        "maxChaseDistanceUSDC":round(max_chase,8)}
             elif add_candidate:
                 add_diag["signalFresh"]=False
                 add_diag["reason"]="补仓形态已出现，但信号已超出有效窗口"
+                add_diag["checks"]["追价保护"]="未通过：15分钟/5分钟信号已过期"
                 add_diag["signal"]=None
             else:
                 add_diag["signalFresh"]=False
-        gate_price=float(api.mark(sym))
-        volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
+                volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None
         preview_qty=0.0
         preview_status="等待有效的方向和入场条件"
