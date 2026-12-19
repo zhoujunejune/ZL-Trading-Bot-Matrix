@@ -14,7 +14,8 @@ class LiveEngineSnapshotTests(unittest.TestCase):
         state["add_entry_eligibility"]["BTCUSDC:BOTH"]={
             "entryCount":2,"side":"BUY","triggerPrice":83999.0,
             "referencePrice":90000.0,"distanceUSDC":6001.0,
-            "requiredDistanceUSDC":6000.0,"triggeredAt":100
+            "requiredDistanceUSDC":5850.0,"distancePct":6.667,"requiredDistancePct":6.5,
+            "ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION,"triggeredAt":100
         }
         state["last_scan"]={"status":"WAIT","side":"BUY","lastPrice":84000.0,
                             "updatedAt":int(__import__("time").time())}
@@ -25,7 +26,7 @@ class LiveEngineSnapshotTests(unittest.TestCase):
         self.assertTrue(long["thresholdTriggered"])
         self.assertFalse(long["signalMatched"])
         self.assertEqual(long["status"],"WAIT_SIGNAL")
-        self.assertEqual(long["requiredDistanceUSDC"],6000.0)
+        self.assertEqual(long["requiredDistanceUSDC"],5850.0)
         self.assertEqual(short["status"],"NO_POSITION")
 
     def test_add_entry_monitor_requires_strictly_latched_distance_and_current_signal(self):
@@ -76,7 +77,7 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
         result=live_engine.add_entry_monitor_snapshot(state,{})
         long=result["LONG"]
         self.assertEqual(long["entryCount"],1)
-        self.assertEqual(long["requiredDistanceUSDC"],6000.0)
+        self.assertEqual(long["requiredDistanceUSDC"],5850.0)
         self.assertAlmostEqual(long["currentAdverseDistanceUSDC"],6000.0)
         self.assertFalse(long["thresholdTriggered"])
         self.assertEqual(long["status"],"WAIT_DISTANCE")
@@ -91,7 +92,9 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
         }
         state["add_entry_eligibility"]["BTCUSDC:LONG"]={
             "entryCount":2,"side":"BUY","triggerPrice":83999.0,
-            "referencePrice":90000.0,"distanceUSDC":6001.0
+            "referencePrice":90000.0,"distanceUSDC":6001.0,
+            "distancePct":6.668,"requiredDistancePct":6.5,
+            "requiredDistanceUSDC":5850.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
         }
         state["last_scan"]={"status":"WAIT","updatedAt":int(time.time()),"lastPrice":83000.0}
         result=live_engine.add_entry_monitor_snapshot(state,{})
@@ -109,7 +112,9 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
         }
         state["add_entry_eligibility"]["BTCUSDC:LONG"]={
             "entryCount":2,"side":"BUY","triggerPrice":83999.0,
-            "referencePrice":90000.0,"distanceUSDC":6001.0
+            "referencePrice":90000.0,"distanceUSDC":6001.0,
+            "distancePct":6.668,"requiredDistancePct":6.5,
+            "requiredDistanceUSDC":5850.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
         }
         state["last_scan"]={"status":"SIGNAL","side":"SELL","updatedAt":int(time.time()),"lastPrice":83000.0}
         result=live_engine.add_entry_monitor_snapshot(state,{})
