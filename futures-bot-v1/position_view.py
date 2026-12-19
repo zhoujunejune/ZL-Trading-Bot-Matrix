@@ -50,6 +50,8 @@ def view(trade,quotes,fee_rate=0.0005):
         "takeProfitAlgoId":trade.get("tp_algo_id"),
         "takeProfitTracked":bool(trade.get("tp_algo_id")),
         "takeProfitMinNetProfitUSDC":trade.get("tp_min_net_profit_usdc"),
+        "takeProfitMinNetProfitPct":trade.get("tp_min_net_profit_pct"),
+        "takeProfitPositionNotionalUSDC":trade.get("tp_position_notional_usdc"),
         "takeProfitEstimatedNetProfitUSDC":trade.get("tp_estimated_net_profit_usdc"),
         "takeProfitFloorAdjusted":trade.get("tp_floor_adjusted"),
         "takeProfitStructureFallback":trade.get("tp_structure_fallback"),
