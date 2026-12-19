@@ -63,8 +63,9 @@ jobs:
                   'perSymbolPositionLimit':d.get('perSymbolPositionLimit'),
                   'perDirectionPositionLimit':d.get('perDirectionPositionLimit'),
                   'maxEntriesPerDirection':d.get('maxEntriesPerDirection'),
-                  'secondEntryDistanceUSDC':d.get('secondEntryDistanceUSDC'),
-                  'thirdEntryDistanceUSDC':d.get('thirdEntryDistanceUSDC'),
+                  'secondEntryDistancePct':d.get('secondEntryDistancePct'),
+                  'thirdEntryDistancePct':d.get('thirdEntryDistancePct'),
+                  'addEntryDistanceRuleVersion':d.get('addEntryDistanceRuleVersion'),
                   'marketStream':{k:ms.get(k) for k in ('connected','fresh','markPriceStreamConnected')},
                   'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion'),'liveSizing':d.get('liveSizing')
               }
@@ -72,7 +73,8 @@ jobs:
               # Verify the newly deployed position-detail contract without assuming
               # missing diagnostic values are successful or inventing TP status.
               tp_fields=('takeProfitPrice','takeProfitAlgoId','takeProfitTracked',
-                         'takeProfitMinNetProfitUSDC','takeProfitEstimatedNetProfitUSDC',
+                         'takeProfitMinNetProfitUSDC','takeProfitMinNetProfitPct','takeProfitPositionNotionalUSDC',
+                         'takeProfitEstimatedNetProfitUSDC',
                          'takeProfitFloorAdjusted','takeProfitStructureFallback',
                          'takeProfitStructureFallbackReason')
               position_details=d.get('positionDetails') or []
@@ -128,6 +130,7 @@ jobs:
                   assert isinstance(row,dict), 'ADD_ENTRY_MONITOR_DIRECTION_MISSING_'+direction
                   for field in ('status','entryCount','thresholdTriggered','signalMatched',
                                 'currentAdverseDistanceUSDC','requiredDistanceUSDC',
+                                'currentAdverseDistancePct','requiredDistancePct',
                                 'volatilityReference','distanceInATR','signalAgeSeconds',
                                 'addSignalStatus','addSignalReason','addSignalChecks'):
                       assert field in row, 'ADD_ENTRY_MONITOR_FIELD_MISSING_'+direction+'_'+field
@@ -159,8 +162,9 @@ jobs:
               assert status['perSymbolPositionLimit']==6, 'PER_SYMBOL_LIMIT_MISMATCH'
               assert status['perDirectionPositionLimit']==3, 'PER_DIRECTION_LIMIT_MISMATCH'
               assert status['maxEntriesPerDirection']==3, 'ENTRY_LIMIT_MISMATCH'
-              assert status['secondEntryDistanceUSDC']==6000.0, 'SECOND_ENTRY_DISTANCE_MISMATCH'
-              assert status['thirdEntryDistanceUSDC']==8000.0, 'THIRD_ENTRY_DISTANCE_MISMATCH'
+              assert status['secondEntryDistancePct']==6.5, 'SECOND_ENTRY_DISTANCE_PCT_MISMATCH'
+              assert status['thirdEntryDistancePct']==8.5, 'THIRD_ENTRY_DISTANCE_PCT_MISMATCH'
+              assert status['addEntryDistanceRuleVersion']=='ADVERSE_DISTANCE_PCT_6_5_8_5_V1', 'ADD_ENTRY_RULE_VERSION_MISMATCH'
               assert status['marketStream']['connected'] is True, 'MARKET_STREAM_DISCONNECTED'
               assert status['marketStream']['fresh'] is True, 'MARKET_STREAM_STALE'
               assert status['marketStream']['markPriceStreamConnected'] is True, 'MARK_PRICE_STREAM_DISCONNECTED'
