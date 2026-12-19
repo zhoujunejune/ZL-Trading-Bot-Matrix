@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.6.8"; // V3.1 multi-pattern trend continuation entry diagnostics.
+const APP_VERSION="1.6.9"; // Percentage add-entry gates and 0.7% notional TP net floor.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -606,7 +606,7 @@ function renderFuturesStatus(s){
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；原有价格门槛不变；结构位TP，不设置SL");
+ put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL");
  const checks=scan.checks||{};
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
@@ -675,7 +675,7 @@ function renderFuturesStatus(s){
  const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").reduce((sum,p)=>sum+entryCountOf(p),0);
  const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").reduce((sum,p)=>sum+entryCountOf(p),0);
  put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单 "+longCount+"/3（剩余 "+Math.max(0,3-longCount)+"） · 空单 "+shortCount+"/3（剩余 "+Math.max(0,3-shortCount)+"）":"需先切换币安双向持仓模式");
- put("futuresRisk","最近12根已收盘1小时结构止盈 · 预计净利润目标≥1 USDC · 不设止损");
+ put("futuresRisk","最近12根已收盘1小时结构止盈 · 最低预估净利润为总持仓名义价值的0.7% · 不设止损");
  put("futuresDailyEntries",String(s.liveEntriesToday??s.entriesToday??"—"));
  const lossCount=s.liveConsecutiveLosses??s.dailyStopLosses??s.consecutiveLosses;
  const lossLimit=s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit);
@@ -699,8 +699,8 @@ function renderFuturesStatus(s){
    grid.append(metric("下一笔补仓",m.nextEntryCount?("第"+m.nextEntryCount+"笔"):"—"));
    grid.append(metric("补仓参考价",priceFmt(m.referencePrice)));
    grid.append(metric("当前扫描价",priceFmt(m.currentPrice)));
-   grid.append(metric("当前不利偏离",m.currentAdverseDistanceUSDC==null?"—":Number(m.currentAdverseDistanceUSDC).toLocaleString("en-US",{maximumFractionDigits:2})+" USDC"));
-   grid.append(metric("要求严格超过",m.requiredDistanceUSDC==null?"—":Number(m.requiredDistanceUSDC).toLocaleString("en-US")+" USDC"));
+   grid.append(metric("当前不利偏离",m.currentAdverseDistanceUSDC==null?"—":(m.currentAdverseDistancePct==null?"—":Number(m.currentAdverseDistancePct).toFixed(3)+"%")+" · "+Number(m.currentAdverseDistanceUSDC).toLocaleString("en-US",{maximumFractionDigits:2})+" USDC"));
+   grid.append(metric("要求严格超过",m.requiredDistancePct==null?"—":Number(m.requiredDistancePct).toFixed(1)+"% · 约"+Number(m.requiredDistanceUSDC||0).toLocaleString("en-US",{maximumFractionDigits:2})+" USDC"));
    grid.append(metric("价格距离条件",m.thresholdTriggered?"已触发":"未触发"));
    grid.append(metric("同向策略信号",m.signalMatched?"已出现":"未出现"));
    const vol=m.volatilityReference||{};
@@ -727,7 +727,8 @@ function renderFuturesStatus(s){
    row.append(node("strong","",direction+" · 第"+String(event.entryCount||"—")+"笔 · "+eventLabel));
    let detail=[];
    if(event.triggerPrice!=null)detail.push("触发价 "+priceFmt(event.triggerPrice));
-   if(event.distanceUSDC!=null)detail.push("偏离 "+Number(event.distanceUSDC).toFixed(2)+" USDC");
+   if(event.distancePct!=null)detail.push("偏离 "+Number(event.distancePct).toFixed(3)+"%");
+   if(event.distanceUSDC!=null)detail.push(Number(event.distanceUSDC).toFixed(2)+" USDC");
    if(event.fillAveragePrice!=null)detail.push("成交均价 "+priceFmt(event.fillAveragePrice));
    if(event.executionPrice!=null)detail.push("提交参考价 "+priceFmt(event.executionPrice));
    if(event.error)detail.push(String(event.error));
@@ -744,7 +745,10 @@ function renderFuturesStatus(s){
   const entry=p.entryPrice??p.entry??"—",qty=p.quantity??p.qty??"—",tp=p.tp??p.takeProfit??p.tpPrice??null;
   const structure=p.target_structure??p.targetStructure??null;
   const tpAlgoId=p.tp_algo_id??p.tpAlgoId??null;
-  const minProfit=p.tp_min_net_profit_usdc,estimated=p.tp_estimated_net_profit_usdc,adjusted=p.tp_floor_adjusted;
+  const minProfit=p.tp_min_net_profit_usdc??p.takeProfitMinNetProfitUSDC;
+  const minProfitPct=p.tp_min_net_profit_pct??p.takeProfitMinNetProfitPct;
+  const positionNotional=p.tp_position_notional_usdc??p.takeProfitPositionNotionalUSDC;
+  const estimated=p.tp_estimated_net_profit_usdc??p.takeProfitEstimatedNetProfitUSDC,adjusted=p.tp_floor_adjusted??p.takeProfitFloorAdjusted;
   const filledEntries=entryCountOf(p);
   row.append(node("strong","",side+" · BTCUSDC · "+filledEntries+"/3笔"));
   row.append(node("div","record-note","开仓均价 "+priceFmt(entry)+" · 持仓数量 "+qty));
@@ -753,7 +757,7 @@ function renderFuturesStatus(s){
    (tp===null||tp===undefined?"未记录":priceFmt(tp))+
    (tpAlgoId?" · 已登记委托ID "+String(tpAlgoId):" · 委托ID未记录/未核验")+
    " · 止损由本人管理，机器人不设置止损"));
-  row.append(node("div","record-note","止盈净利润目标 "+(minProfit!==null&&minProfit!==undefined&&Number.isFinite(Number(minProfit))?Number(minProfit).toFixed(2):"1.00")+" USDC"));
+  row.append(node("div","record-note","止盈净利润底线 "+(minProfitPct!==null&&minProfitPct!==undefined&&Number.isFinite(Number(minProfitPct))?Number(minProfitPct).toFixed(2)+"%":"旧仓未记录")+(positionNotional!==null&&positionNotional!==undefined&&Number.isFinite(Number(positionNotional))?" × 名义价值 "+Number(positionNotional).toFixed(2)+" USDC":"")+(minProfit!==null&&minProfit!==undefined&&Number.isFinite(Number(minProfit))?" · "+Number(minProfit).toFixed(4)+" USDC":"")));
   row.append(node("div","record-note","当前止盈预计净利润 "+(estimated!==null&&estimated!==undefined&&Number.isFinite(Number(estimated))?Number(estimated).toFixed(4)+" USDC":"旧仓未记录，暂不可估算")));
   row.append(node("div","record-note","利润下限外移 "+(typeof adjusted==="boolean"?(adjusted?"是，已外移止盈价":"否，沿用结构位"):"旧仓未记录")));
   pos.append(row);
