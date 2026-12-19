@@ -1326,7 +1326,7 @@ def tick(api,state,hedge):
                 add_diag["signal"]=None
             else:
                 add_diag["signalFresh"]=False
-                volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
+        volatility_reference=add_entry_volatility_reference(c1h,gate_price,now_ms)
         preview=None
         preview_qty=0.0
         preview_status="等待有效的方向和入场条件"
