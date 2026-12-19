@@ -65,8 +65,8 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
-  assert.ok(html.includes("预计净利润目标≥1 USDC"));
-  assert.ok(js.includes('put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓：独立15分钟反转/止跌止涨+5分钟确认；原有价格门槛不变；结构位TP，不设置SL")'));
+  assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
+  assert.ok(js.includes('补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
@@ -84,7 +84,7 @@ test("futures check cards never pass an empty CSS class token",()=>{
   assert.ok(!js.includes('card.classList.add(/^通过/.test(message)?"pass":/^未满足|等待|数据不足/.test(message)?"wait":"")'));
 });
 
-test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>{
+test("live panel diagnostics show swing timeframes and the 0.7% notional TP floor",()=>{
   for(const id of ["futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck5m","futuresCheck1hTP"]) assert.ok(html.includes(`id="${id}"`),id);
   assert.ok(js.includes('["4h","1h","15m","5m"].map(tf=>tf+'));
   for(const key of ["4小时主趋势","1小时趋势背景","15分钟入场形态","5分钟辅助确认","1小时结构止盈"]) assert.ok(js.includes(key),key);
@@ -96,16 +96,17 @@ test("live panel diagnostics show swing timeframes and the 1 USDC TP floor",()=>
 });
 
 
-test("live futures UI exposes the 1 USDC estimated net-profit floor without inventing old-position estimates",()=>{
-  for(const label of ["止盈净利润目标","当前止盈预计净利润","利润下限外移","旧仓未记录"])
+test("live futures UI exposes the 0.7% notional net-profit floor without inventing old-position estimates",()=>{
+  for(const label of ["止盈净利润底线","当前止盈预计净利润","利润下限外移","旧仓未记录"])
     assert.ok(js.includes(label),label);
-  for(const field of ["tp_min_net_profit_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
+  for(const field of ["tp_min_net_profit_usdc","tp_min_net_profit_pct","tp_position_notional_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
     assert.ok(js.includes(field),field);
-  assert.ok(js.includes('Number(minProfit).toFixed(2)'));
+  assert.ok(js.includes('Number(positionNotional).toFixed(2)'));
+  assert.ok(js.includes('Number(minProfitPct).toFixed(2)'));
   assert.ok(js.includes('Number(estimated).toFixed(4)+" USDC"'));
   assert.ok(js.includes(':"旧仓未记录，暂不可估算"'));
   assert.ok(js.includes(':"旧仓未记录"'));
-  assert.ok(html.includes("预计净利润目标≥1 USDC"));
+  assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
 });
 
 test("futures position capacity is shown independently for long and short, up to three each",()=>{
@@ -140,12 +141,12 @@ test("directional capacity uses backend fill-ledger entryCount rather than aggre
 test("futures app exposes per-direction add-entry monitoring and trigger history",()=>{
   for(const id of ["futuresAddMonitorCard","futuresAddMonitor","futuresAddHistory"])
     assert.ok(html.includes('id="'+id+'"'),id);
-  for(const field of ["s.addEntryMonitor","m.currentAdverseDistanceUSDC","m.requiredDistanceUSDC",
+  for(const field of ["s.addEntryMonitor","m.currentAdverseDistanceUSDC","m.requiredDistanceUSDC","m.currentAdverseDistancePct","m.requiredDistancePct",
     "m.thresholdTriggered","m.signalMatched","m.reason","s.addEntryHistory"])
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.8"'));
+  assert.ok(js.includes('APP_VERSION="1.6.9"'));
 });
 
 
@@ -153,7 +154,7 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
   for(const id of ["futuresAddMonitor","futuresAddHistory","futuresAddMonitorCard"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["addEntryMonitor","addEntryHistory","thresholdTriggered","signalMatched",
-    "currentAdverseDistanceUSDC","requiredDistanceUSDC","WAIT_SIGNAL","READY"])
+    "currentAdverseDistanceUSDC","requiredDistanceUSDC","currentAdverseDistancePct","requiredDistancePct","WAIT_SIGNAL","READY"])
     assert.ok(js.includes(field),field);
   for(const label of ["补仓监控 · 实时条件判断","补仓触发记录","等待价格距离","等待策略信号","补仓条件满足"])
     assert.ok(html.includes(label)||js.includes(label),label);
@@ -163,7 +164,7 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.6.8"'));
+  assert.ok(js.includes('APP_VERSION="1.6.9"'));
 });
 
 
