@@ -494,7 +494,7 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(new["quantity"],"0.02")
         self.assertGreaterEqual(
             live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),
-            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info)
+            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info))
         self.assertTrue(any(str(x["algoId"])=="501" and x["orderType"]=="STOP_MARKET" for x in api.algos))
 
     def test_recovered_bot_tp_with_stale_quantity_is_replaced_to_cover_exchange_position(self):
@@ -515,7 +515,7 @@ class TakeProfitReplacementTests(unittest.TestCase):
         self.assertEqual(new["quantity"],"0.02")
         self.assertGreaterEqual(
             live_engine.estimate_tp_net_profit("BUY",50000.0,0.02,float(new["triggerPrice"]),info),
-            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info)
+            live_engine.minimum_net_profit_floor_usdc(50000.0,0.02,info))
         self.assertTrue(any(str(x["algoId"])=="502" and x["orderType"]=="TAKE_PROFIT_MARKET" for x in api.algos))
 
     def test_failed_new_tp_keeps_previous_tp_and_stop_untouched(self):
