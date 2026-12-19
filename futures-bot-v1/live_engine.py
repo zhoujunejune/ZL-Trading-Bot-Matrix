@@ -621,13 +621,13 @@ def install_tp_only(api,trade,info,hedge):
     if not hedge:
         raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
     existing=_matching_open_take_profit(api,trade)
+    if existing and len(existing)!=1:
+        raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
     entry_for_floor=float(trade.get("entry") or 0)
     qty_for_floor=float(trade.get("qty") or 0)
     floor_usdc=minimum_net_profit_floor_usdc(entry_for_floor,qty_for_floor,info)
     position_notional_usdc=float(_tp_quantity_text(qty_for_floor,info))*entry_for_floor
     if existing:
-        if len(existing)!=1:
-            raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
         current=existing[0]
         aid=current.get("algoId")
         old_target=float(current.get("triggerPrice") or 0)
@@ -678,7 +678,7 @@ def install_tp_only(api,trade,info,hedge):
                 trade["side"],entry,qty,info,floor_usdc)
             estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
         if estimated_net+1e-9<floor_usdc:
-            raise RuntimeError("新仓止盈未达到1 USDC预计净利润，拒绝提交")
+            raise RuntimeError("新仓止盈未达到0.7%名义价值预计净利润底线，拒绝提交")
         target=_tp_price_tick(target,trade["side"],info)
         trade["tp"]=target
         trade["tp_min_net_profit_usdc"]=floor_usdc
