@@ -347,7 +347,7 @@ class DirectionalThreeEntryGateTests(unittest.TestCase):
             trade,"SELL",91000.0,state["add_entry_eligibility"]["BTCUSDC:SHORT"])[0])
 
     def test_activation_is_directional_and_persistent_across_restart(self):
-        long_trade={"side":"BUY","entry":100000.0,"qty":1.0,
+        long_trade={"symbol":"BTCUSDC","side":"BUY","positionSide":"LONG","entry":100000.0,"qty":1.0,
                     "entry_orders":[{"price":100000.0,"qty":1.0}]}
         short_trade={"side":"SELL","entry":100000.0,"qty":1.0,
                      "entry_orders":[{"price":100000.0,"qty":1.0}]}
@@ -856,7 +856,7 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                "entry":50000.0,"qty":0.01,"tp":50100.0,"algo_ids":[]}
         existing={"symbol":"BTCUSDC","side":"SELL","positionSide":"LONG",
                   "orderType":"TAKE_PROFIT_MARKET","closePosition":True,
-                  "triggerPrice":"50200.0","algoId":789,"clientAlgoId":"ZLTP_previous",
+                  "triggerPrice":"50600.0","algoId":789,"clientAlgoId":"ZLTP_previous",
                   "algoStatus":"NEW"}
         class Fake:
             def __init__(self): self.posts=0; self.cancels=0
@@ -872,7 +872,7 @@ class ExistingTakeProfitRecoveryTests(unittest.TestCase):
                          {"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         aid=live_engine.install_tp_only(api,trade,info,True)
         self.assertEqual(aid,789)
-        self.assertEqual(trade["tp"],50200.0)
+        self.assertEqual(trade["tp"],50600.0)
         self.assertTrue(trade["tp_reused_existing"])
         self.assertEqual(trade["algo_ids"],[789])
         self.assertEqual(api.posts,0)
@@ -932,6 +932,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         trade={"symbol":"BTCUSDC","side":"BUY","qty":0.01}
         api=MagicMock()
         api.candles.return_value=[]
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
              patch.object(live_engine,"_structural_target_1h",return_value=51000.0), \
              patch.object(live_engine,"minimum_net_profit_target",return_value=50010.0), \
@@ -939,7 +940,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
              patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2), \
              patch.object(live_engine.bot,"TAKER_FEE",0.001), \
              patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
-            target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
+            target,structure=live_engine.structural_take_profit(api,trade,50000.0,info)
         self.assertEqual(structure,51000.0)
         self.assertEqual(target,51000.0)
 
@@ -947,6 +948,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
         trade={"symbol":"BTCUSDC","side":"SELL","qty":0.01}
         api=MagicMock()
         api.candles.return_value=[]
+        info={"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.1"},{"filterType":"MARKET_LOT_SIZE","stepSize":"0.001","minQty":"0.001"}]}
         with patch.object(live_engine,"_closed_klines",return_value=(list(range(12)),0)), \
              patch.object(live_engine,"_structural_target_1h",return_value=49000.0), \
              patch.object(live_engine,"minimum_net_profit_target",return_value=49990.0), \
@@ -954,7 +956,7 @@ class TwelveCandleTakeProfitTests(unittest.TestCase):
              patch.object(live_engine,"estimate_tp_net_profit",return_value=4.2), \
              patch.object(live_engine.bot,"TAKER_FEE",0.001), \
              patch.object(live_engine.bot,"PAPER_SLIPPAGE",0.0005):
-            target,structure=live_engine.structural_take_profit(api,trade,50000.0,{})
+            target,structure=live_engine.structural_take_profit(api,trade,50000.0,info)
         self.assertEqual(structure,49000.0)
         self.assertEqual(target,49000.0)
 
