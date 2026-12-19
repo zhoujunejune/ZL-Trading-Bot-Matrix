@@ -711,7 +711,7 @@ function renderFuturesStatus(s){
    grid.append(metric("5分钟补仓确认",m.addSignalChecks?.["5分钟补仓确认"]||"等待独立补仓扫描"));
    row.append(grid);
    row.append(node("div","record-note",m.addSignalReason||m.reason||"等待后端补仓状态"));
-   if(m.activation)row.append(node("div","record-note","触发价 "+priceFmt(m.activation.triggerPrice)+" · 触发时偏离 "+Number(m.activation.distanceUSDC||0).toFixed(2)+" USDC"));
+   if(m.activation)row.append(node("div","record-note","触发价 "+priceFmt(m.activation.triggerPrice)+" · 触发时偏离 "+(m.activation.distancePct==null?"—":Number(m.activation.distancePct).toFixed(3)+"%")+"（要求严格超过 "+(m.activation.requiredDistancePct==null?"—":Number(m.activation.requiredDistancePct).toFixed(1)+"%")+"） · "+Number(m.activation.distanceUSDC||0).toFixed(2)+" USDC"));
    addMonitorRoot.append(row);
   }
   if(!addMonitorRoot.childNodes.length)addMonitorRoot.append(node("div","mini","补仓监控数据暂不可用"));
