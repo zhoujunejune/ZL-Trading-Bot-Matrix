@@ -48,8 +48,10 @@ def position_key(symbol, position_side):
 
 
 MAX_ENTRIES_PER_DIRECTION=3
-SECOND_ENTRY_DISTANCE_USDC=6000.0
-THIRD_ENTRY_DISTANCE_USDC=8000.0
+SECOND_ENTRY_DISTANCE_PCT=6.5
+THIRD_ENTRY_DISTANCE_PCT=8.5
+ADD_ENTRY_RULE_VERSION="ADVERSE_DISTANCE_PCT_6_5_8_5_V1"
+MIN_NET_PROFIT_NOTIONAL_PCT=0.7
 ADD_SIGNAL_MAX_AGE_MS=31*60*1000
 
 
@@ -123,29 +125,43 @@ def entry_count(trade):
     return len(_entry_ledger(trade))
 
 
+def add_entry_distance_requirement(entry_count, reference):
+    """Return the configured adverse-distance percentage for the next entry."""
+    pct=SECOND_ENTRY_DISTANCE_PCT if int(entry_count)==1 else THIRD_ENTRY_DISTANCE_PCT if int(entry_count)==2 else None
+    if pct is None or reference is None or float(reference)<=0:
+        return None,None
+    reference_d=Decimal(str(reference))
+    pct_d=Decimal(str(pct))
+    return pct,float(reference_d*pct_d/Decimal("100"))
+
+
 def add_entry_trigger(trade, side, price):
-    """Return the adverse-distance threshold event for the next add, if crossed."""
+    """Latch eligibility only after adverse movement strictly exceeds its percentage."""
     rows=_entry_ledger(trade)
     count=len(rows)
     price=float(price or 0)
     if count==1:
         reference=float(rows[0].get("price") or trade.get("entry") or 0)
-        required=SECOND_ENTRY_DISTANCE_USDC
     elif count==2:
         # The exchange-reported entryPrice is the actual weighted average of both fills.
         reference=float(trade.get("entry") or 0)
-        required=THIRD_ENTRY_DISTANCE_USDC
     else:
         return None
-    if price<=0 or reference<=0:
+    if price<=0 or reference<=0 or side not in ("BUY","SELL"):
         return None
-    distance=(reference-price) if side=="BUY" else (price-reference)
-    if distance<=required:
+    required_pct,required_usdc=add_entry_distance_requirement(count,reference)
+    reference_d=Decimal(str(reference))
+    price_d=Decimal(str(price))
+    adverse=(reference_d-price_d) if side=="BUY" else (price_d-reference_d)
+    if adverse<=0 or adverse*Decimal("100")<=reference_d*Decimal(str(required_pct)):
         return None
+    distance=float(adverse)
+    distance_pct=float(adverse*Decimal("100")/reference_d)
     return {"entryCount":count+1,"side":side,"triggerPrice":price,
             "referencePrice":reference,"distanceUSDC":distance,
-            "requiredDistanceUSDC":required,"triggeredAt":int(time.time())}
-
+            "requiredDistanceUSDC":required_usdc,"distancePct":distance_pct,
+            "requiredDistancePct":required_pct,"ruleVersion":ADD_ENTRY_RULE_VERSION,
+            "triggeredAt":int(time.time())}
 
 def refresh_add_entry_eligibility(state, slot, trade, side, price):
     """Latch a crossed add threshold until that exact add is filled."""
@@ -178,8 +194,8 @@ def directional_add_eligibility(trade, side, price, activation=None):
     if (isinstance(activation,dict) and activation.get("entryCount")==expected
             and activation.get("side")==side):
         return True, f"第{expected}笔补仓资格已激活（触发价{float(activation.get('triggerPrice') or 0):.2f}）", count
-    required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC
-    return False, f"等待第{expected}笔补仓资格激活：不利偏离需曾严格超过{required:.0f} USDC", count
+    required=SECOND_ENTRY_DISTANCE_PCT if count==1 else THIRD_ENTRY_DISTANCE_PCT
+    return False, f"等待第{expected}笔补仓资格激活：不利偏离需曾严格超过{required:.1f}%", count
 
 
 def claim_signal_for_entry(state, slot, key, eligible):
@@ -190,35 +206,50 @@ def claim_signal_for_entry(state, slot, key, eligible):
     return True
 
 
-MIN_NET_PROFIT_USDC=1.0
+def minimum_net_profit_floor_usdc(entry,quantity,info):
+    """0.7% of entry notional using the exact exchange-rounded TP quantity."""
+    entry=float(entry)
+    qty=float(_tp_quantity_text(quantity,info))
+    if entry<=0 or qty<=0:
+        raise ValueError("止盈净利润比例计算的入场价或数量无效")
+    return qty*entry*(MIN_NET_PROFIT_NOTIONAL_PCT/100.0)
 
 
 def estimate_structural_take_profit(side,entry,quantity,structure,info):
-    """Apply the exact live fee/slippage model and 1 USDC floor to a structural level."""
+    """Keep the confirmed 1h structure unless its fee-aware net is below 0.7% notional."""
     entry=float(entry);quantity=float(quantity);structure=float(structure)
     if entry<=0 or quantity<=0:
         raise RuntimeError("止盈估算的入场价或数量无效")
     if (side=="BUY" and structure<=entry) or (side=="SELL" and structure>=entry):
         raise RuntimeError("1小时摆动结构位不在当前入场价的盈利方向")
-    floor_target=minimum_net_profit_target(side,entry,quantity,info,MIN_NET_PROFIT_USDC)
+    floor_usdc=minimum_net_profit_floor_usdc(entry,quantity,info)
+    rounded_qty=float(_tp_quantity_text(quantity,info))
+    notional=rounded_qty*entry
+    floor_target=minimum_net_profit_target(side,entry,quantity,info,floor_usdc)
     target=max(structure,floor_target) if side=="BUY" else min(structure,floor_target)
     target=_tp_price_tick(target,side,info)
     estimated_net=estimate_tp_net_profit(side,entry,quantity,target,info)
     if target<=0 or (side=="BUY" and target<=entry) or (side=="SELL" and target>=entry):
         raise RuntimeError("重新计算的1小时结构止盈不在有效盈利方向")
-    if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
-        raise RuntimeError("按交易所数量精度和双边成本计算后，止盈目标仍无法达到1 USDC预估净利润")
+    if estimated_net+1e-9<floor_usdc:
+        raise RuntimeError("按交易所数量精度和双边成本计算后，止盈目标仍无法达到0.7%名义价值净利润底线")
     return {"structure":structure,"target":target,
             "estimated_net_profit_usdc":round(estimated_net,8),
+            "minimum_net_profit_usdc":round(floor_usdc,8),
+            "minimum_net_profit_pct":MIN_NET_PROFIT_NOTIONAL_PCT,
+            "position_notional_usdc":round(notional,8),
             "floor_adjusted":bool(target>structure if side=="BUY" else target<structure)}
 
 
 def structural_take_profit(api, trade, average_entry, info, preferred_structure=None):
-    """Prefer a confirmed 1h pivot; always fall back to the verified 1 USDC net floor."""
+    """Prefer a confirmed 1h pivot; enforce a fee-aware 0.7% entry-notional net floor."""
     entry=float(average_entry)
     qty=float(trade.get("qty") or 0)
     if entry<=0 or qty<=0:
         raise RuntimeError("止盈计算缺少交易所确认的持仓均价或数量")
+    floor_usdc=minimum_net_profit_floor_usdc(entry,qty,info)
+    rounded_qty=float(_tp_quantity_text(qty,info))
+    position_notional=rounded_qty*entry
     preferred=None
     try:
         preferred=float(preferred_structure) if preferred_structure is not None else None
@@ -233,12 +264,8 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
         try:
             rows=api.candles(trade["symbol"],"1h",100)
             closed,_=_closed_klines(rows,int(time.time()*1000))
-            structure=_structural_target_1h(
-                closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
+            structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
         except Exception as exc:
-            # Candle transport/parse failures must not suppress the independent
-            # fee-aware net-profit floor. The existing bot TP stays live until
-            # the caller verifies its replacement.
             structure_lookup_error=type(exc).__name__
             structure=None
     if structure is not None:
@@ -251,13 +278,13 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
                 (trade["side"]=="SELL" and structure>=entry)):
             structure=None
     if structure is None:
-        target=minimum_net_profit_target(
-            trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
-        estimated_net=estimate_tp_net_profit(
-            trade["side"],entry,qty,target,info)
-        if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
-            raise RuntimeError("无有效结构位，且备用止盈无法满足1 USDC净利润底线")
-        trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+        target=minimum_net_profit_target(trade["side"],entry,qty,info,floor_usdc)
+        estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
+        if estimated_net+1e-9<floor_usdc:
+            raise RuntimeError("无有效结构位，且备用止盈无法满足0.7%名义价值净利润底线")
+        trade["tp_min_net_profit_usdc"]=round(floor_usdc,8)
+        trade["tp_min_net_profit_pct"]=MIN_NET_PROFIT_NOTIONAL_PCT
+        trade["tp_position_notional_usdc"]=round(position_notional,8)
         trade["tp_estimated_net_profit_usdc"]=round(estimated_net,8)
         trade["tp_floor_adjusted"]=True
         trade["tp_structure_fallback"]="minimum_net_profit_floor"
@@ -265,14 +292,49 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
             "structure_lookup_error:"+structure_lookup_error
             if structure_lookup_error else "no_valid_confirmed_structure")
         return target,None
-    estimate=estimate_structural_take_profit(
-        trade["side"],entry,qty,structure,info)
-    trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+    estimate=estimate_structural_take_profit(trade["side"],entry,qty,structure,info)
+    trade["tp_min_net_profit_usdc"]=estimate["minimum_net_profit_usdc"]
+    trade["tp_min_net_profit_pct"]=estimate["minimum_net_profit_pct"]
+    trade["tp_position_notional_usdc"]=estimate["position_notional_usdc"]
     trade["tp_estimated_net_profit_usdc"]=estimate["estimated_net_profit_usdc"]
     trade["tp_floor_adjusted"]=estimate["floor_adjusted"]
     trade.pop("tp_structure_fallback",None)
     trade.pop("tp_structure_fallback_reason",None)
     return estimate["target"],structure
+
+
+def migrate_add_entry_eligibility(state):
+    """Revalidate legacy latched USD thresholds against the new percentage rules."""
+    eligibility=state.setdefault("add_entry_eligibility",{})
+    positions=state.get("live_positions") or {}
+    changed=False
+    for slot,activation in list(eligibility.items()):
+        trade=positions.get(slot)
+        if not isinstance(activation,dict) or not isinstance(trade,dict):
+            eligibility.pop(slot,None);changed=True;continue
+        count=entry_count(trade)
+        expected=count+1
+        side=str(trade.get("side") or "").upper()
+        if (count not in (1,2) or activation.get("entryCount")!=expected
+                or activation.get("side")!=side):
+            eligibility.pop(slot,None);changed=True;continue
+        if activation.get("ruleVersion")==ADD_ENTRY_RULE_VERSION:
+            continue
+        try:
+            reference=Decimal(str(activation.get("referencePrice")))
+            distance=Decimal(str(activation.get("distanceUSDC")))
+            required_pct=SECOND_ENTRY_DISTANCE_PCT if count==1 else THIRD_ENTRY_DISTANCE_PCT
+            if reference<=0 or distance<=0 or distance*Decimal("100")<=reference*Decimal(str(required_pct)):
+                raise ValueError("legacy add threshold does not meet new percentage")
+            activation["distancePct"]=float(distance*Decimal("100")/reference)
+            activation["requiredDistancePct"]=required_pct
+            activation["requiredDistanceUSDC"]=float(reference*Decimal(str(required_pct))/Decimal("100"))
+            activation["ruleVersion"]=ADD_ENTRY_RULE_VERSION
+            changed=True
+        except (TypeError,ValueError,ArithmeticError,OverflowError):
+            eligibility.pop(slot,None);changed=True
+    return changed
+
 
 def load():
     if not STATE_FILE.exists():
@@ -299,6 +361,8 @@ def load():
         raise RuntimeError("Add-entry history ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_eligibility"),dict):
         raise RuntimeError("Add-entry eligibility ledger invalid; orders disabled")
+    if migrate_add_entry_eligibility(s):
+        persist(s)
     return s
 
 def persist(state):
@@ -491,10 +555,13 @@ def estimate_tp_net_profit(side,entry,quantity,target,info):
     return gross-estimated_cost
 
 
-def minimum_net_profit_target(side,entry,quantity,info,min_net_profit=MIN_NET_PROFIT_USDC):
+def minimum_net_profit_target(side,entry,quantity,info,min_net_profit=None):
     """Solve the trigger price needed for the requested estimated net USDC profit."""
     qty=float(_tp_quantity_text(quantity,info))
-    entry=float(entry); floor=float(min_net_profit)
+    entry=float(entry)
+    if min_net_profit is None:
+        min_net_profit=minimum_net_profit_floor_usdc(entry,qty,info)
+    floor=float(min_net_profit)
     rate=float(bot.TAKER_FEE)+float(bot.PAPER_SLIPPAGE)
     if qty<=0 or entry<=0 or floor<=0 or rate<0 or rate>=1:
         raise ValueError("止盈净利润下限参数无效")
@@ -554,6 +621,10 @@ def install_tp_only(api,trade,info,hedge):
     if not hedge:
         raise RuntimeError("Quantity-based take-profit requires Hedge Mode")
     existing=_matching_open_take_profit(api,trade)
+    entry_for_floor=float(trade.get("entry") or 0)
+    qty_for_floor=float(trade.get("qty") or 0)
+    floor_usdc=minimum_net_profit_floor_usdc(entry_for_floor,qty_for_floor,info)
+    position_notional_usdc=float(_tp_quantity_text(qty_for_floor,info))*entry_for_floor
     if existing:
         if len(existing)!=1:
             raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
@@ -572,15 +643,15 @@ def install_tp_only(api,trade,info,hedge):
         quantity_mismatch=False
         if not close_position and existing_qty not in (None,""):
             quantity_mismatch=(Decimal(str(existing_qty))!=Decimal(_tp_quantity_text(qty,info)))
-        needs_floor_refresh=existing_net+1e-9<MIN_NET_PROFIT_USDC
+        needs_floor_refresh=existing_net+1e-9<floor_usdc
         if needs_floor_refresh or quantity_mismatch:
             replacement_target=(minimum_net_profit_target(
-                trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
+                trade["side"],entry,qty,info,floor_usdc)
                 if needs_floor_refresh else old_target)
             # Only the bot-owned TP returned by _matching_open_take_profit can
             # be replaced here. Manual TP/SL orders are never adopted or cancelled.
             aid=refresh_tp_only(api,trade,info,hedge,replacement_target)
-            trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+            trade["tp_min_net_profit_usdc"]=floor_usdc
             trade["tp_estimated_net_profit_usdc"]=round(
                 estimate_tp_net_profit(trade["side"],entry,qty,replacement_target,info),8)
             trade["tp_floor_adjusted"]=needs_floor_refresh
@@ -589,7 +660,7 @@ def install_tp_only(api,trade,info,hedge):
             trade["tp"]=old_target
             trade["tp_reused_existing"]=True
             trade["tp_existing_client_algo_id"]=current.get("clientAlgoId")
-            trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+            trade["tp_min_net_profit_usdc"]=floor_usdc
             trade["tp_estimated_net_profit_usdc"]=round(existing_net,8)
             trade["tp_floor_adjusted"]=False
     else:
@@ -601,16 +672,16 @@ def install_tp_only(api,trade,info,hedge):
         if (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
             raise RuntimeError("TP target invalid relative to fill")
         estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
-        floor_adjusted=estimated_net+1e-9<MIN_NET_PROFIT_USDC
+        floor_adjusted=estimated_net+1e-9<floor_usdc
         if floor_adjusted:
             target=minimum_net_profit_target(
-                trade["side"],entry,qty,info,MIN_NET_PROFIT_USDC)
+                trade["side"],entry,qty,info,floor_usdc)
             estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
-        if estimated_net+1e-9<MIN_NET_PROFIT_USDC:
+        if estimated_net+1e-9<floor_usdc:
             raise RuntimeError("新仓止盈未达到1 USDC预计净利润，拒绝提交")
         target=_tp_price_tick(target,trade["side"],info)
         trade["tp"]=target
-        trade["tp_min_net_profit_usdc"]=MIN_NET_PROFIT_USDC
+        trade["tp_min_net_profit_usdc"]=floor_usdc
         trade["tp_estimated_net_profit_usdc"]=round(
             estimate_tp_net_profit(trade["side"],entry,qty,target,info),8)
         trade["tp_floor_adjusted"]=floor_adjusted
@@ -629,12 +700,15 @@ def install_tp_only(api,trade,info,hedge):
             if not aid or old_target<=0:
                 raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
             fallback_net=estimate_tp_net_profit(trade["side"],entry,qty,old_target,info)
-            if fallback_net+1e-9<MIN_NET_PROFIT_USDC:
-                raise RuntimeError("Binance拒绝新止盈，现有机器人止盈也未满足1 USDC净利润底线") from exc
+            if fallback_net+1e-9<floor_usdc:
+                raise RuntimeError("Binance拒绝新止盈，现有机器人止盈也未满足0.7%名义价值净利润底线") from exc
             trade["tp"]=old_target
             trade["tp_reused_existing"]=True
             trade["tp_existing_client_algo_id"]=fallback[0].get("clientAlgoId")
             trade["tp_estimated_net_profit_usdc"]=round(fallback_net,8)
+    trade["tp_min_net_profit_usdc"]=round(floor_usdc,8)
+    trade["tp_min_net_profit_pct"]=MIN_NET_PROFIT_NOTIONAL_PCT
+    trade["tp_position_notional_usdc"]=round(position_notional_usdc,8)
     trade["algo_ids"]=[aid];trade["tp_algo_id"]=aid;trade["exit_mode"]="TP_ONLY"
     return aid
 
@@ -1248,18 +1322,23 @@ def tick(api,state,hedge):
                             diag["side"],gate_price,preview_qty,structure,market)
                         preview_status="按当前价格、保证金、数量精度及双边手续费/滑点估算；成交后按真实均价和数量重算"
                     else:
+                        floor_usdc=minimum_net_profit_floor_usdc(gate_price,preview_qty,market)
                         floor_target=minimum_net_profit_target(
-                            diag["side"],gate_price,preview_qty,market,MIN_NET_PROFIT_USDC)
+                            diag["side"],gate_price,preview_qty,market,floor_usdc)
                         floor_net=estimate_tp_net_profit(
                             diag["side"],gate_price,preview_qty,floor_target,market)
+                        rounded_preview_qty=float(_tp_quantity_text(preview_qty,market))
                         preview={"structure":None,"target":floor_target,
                                  "estimated_net_profit_usdc":round(floor_net,8),
+                                 "minimum_net_profit_usdc":round(floor_usdc,8),
+                                 "minimum_net_profit_pct":MIN_NET_PROFIT_NOTIONAL_PCT,
+                                 "position_notional_usdc":round(rounded_preview_qty*gate_price,8),
                                  "floor_adjusted":True}
-                        preview_status="无有效1小时结构位；按当前数量精度及双边成本估算，使用1 USDC预估净利润兜底；成交后按真实持仓重算"
+                        preview_status="无有效1小时结构位；按总持仓名义价值0.7%及双边成本估算兜底；成交后按真实持仓重算"
                 except Exception as exc:
                     preview_status="暂不可估算："+str(exc)[:100]
         # Distance activation is independent from either signal engine. Once crossed,
-        # the original strict 6000/8000 USDC eligibility remains latched until a fill.
+        # the strict 6.5%/8.5% adverse-distance eligibility remains latched until a fill.
         for gate_side in ("BUY","SELL"):
             gate_slot=position_key(sym,position_side(gate_side,hedge))
             gate_trade=state["live_positions"].get(gate_slot)
@@ -1274,6 +1353,9 @@ def tick(api,state,hedge):
                     "referencePrice":activation["referencePrice"],
                     "distanceUSDC":activation["distanceUSDC"],
                     "requiredDistanceUSDC":activation["requiredDistanceUSDC"],
+                    "distancePct":activation["distancePct"],
+                    "requiredDistancePct":activation["requiredDistancePct"],
+                    "ruleVersion":activation["ruleVersion"],
                     "at":activation["triggeredAt"]})
                 state["add_entry_history"]=events[-100:]
                 persist(state)
@@ -1281,7 +1363,8 @@ def tick(api,state,hedge):
                     symbol=sym,positionSide=gate_trade.get("positionSide"),
                     entryCount=activation["entryCount"],triggerPrice=activation["triggerPrice"],
                     referencePrice=activation["referencePrice"],
-                    distanceUSDC=activation["distanceUSDC"])
+                    distanceUSDC=activation["distanceUSDC"],distancePct=activation["distancePct"],
+                    requiredDistancePct=activation["requiredDistancePct"])
         stream_quote=MARKET_STREAM.snapshot() if MARKET_STREAM else {}
         latest_mark=MARKET_STREAM.latest_mark(max_age=3.0) if MARKET_STREAM else None
         state["last_scan"]={**diag,"status":"WAIT",
@@ -1331,6 +1414,8 @@ def tick(api,state,hedge):
                         referencePrice=(activation or {}).get("referencePrice"),
                         distanceUSDC=(activation or {}).get("distanceUSDC"),
                         requiredDistanceUSDC=(activation or {}).get("requiredDistanceUSDC"),
+                        distancePct=(activation or {}).get("distancePct"),
+                        requiredDistancePct=(activation or {}).get("requiredDistancePct"),
                         addSignalSetup=candidate.get("setup15"),
                         addSignalTrigger=candidate.get("trigger5"))
                 candidates.append((candidate,key,market,slot))
@@ -1508,19 +1593,24 @@ def add_entry_monitor_snapshot(state,quotes):
             and str(value.get("side") or "").upper()==side), (None,None))
         count=entry_count(trade) if trade else 0
         expected=count+1
-        required=SECOND_ENTRY_DISTANCE_USDC if count==1 else THIRD_ENTRY_DISTANCE_USDC if count==2 else None
+        required_pct=SECOND_ENTRY_DISTANCE_PCT if count==1 else THIRD_ENTRY_DISTANCE_PCT if count==2 else None
         reference=None
         if trade and count==1:
             rows=_entry_ledger(trade)
             reference=float(rows[0].get("price") or trade.get("entry") or 0) if rows else None
         elif trade and count==2:
             reference=float(trade.get("entry") or 0)
+        required=(float(Decimal(str(reference))*Decimal(str(required_pct))/Decimal("100"))
+                  if reference and reference>0 and required_pct is not None else None)
         distance=None
-        if price is not None and reference and reference>0 and required is not None:
+        distance_pct=None
+        if price is not None and reference and reference>0 and required_pct is not None:
             distance=max(0.0,(reference-price) if side=="BUY" else (price-reference))
+            distance_pct=distance/reference*100.0
         activation=(state.get("add_entry_eligibility") or {}).get(slot) if slot else None
         activation_valid=(isinstance(activation,dict) and
-            activation.get("entryCount")==expected and activation.get("side")==side)
+            activation.get("entryCount")==expected and activation.get("side")==side
+            and activation.get("ruleVersion")==ADD_ENTRY_RULE_VERSION)
         threshold_met=bool(activation_valid)
         add_diag=(scan.get("addEntryDiagnostics") or {}).get(side) or {}
         add_candidate=add_diag.get("signal") or {}
@@ -1542,7 +1632,7 @@ def add_entry_monitor_snapshot(state,quotes):
             status="WAIT_SIGNAL"
             reason="价格距离已触发，等待同方向策略信号"
         else:
-            reason="等待价格不利偏离严格超过"+str(int(required))+" USDC"
+            reason="等待价格不利偏离严格超过"+str(required_pct)+"%"
             status="WAIT_DISTANCE"
         result["LONG" if side=="BUY" else "SHORT"]={
             "side":side,"positionSide":trade.get("positionSide") if trade else ("LONG" if side=="BUY" else "SHORT"),
@@ -1550,6 +1640,7 @@ def add_entry_monitor_snapshot(state,quotes):
             "nextEntryCount":expected if required is not None else None,
             "currentPrice":price,"referencePrice":reference,
             "currentAdverseDistanceUSDC":distance,"requiredDistanceUSDC":required,
+            "currentAdverseDistancePct":distance_pct,"requiredDistancePct":required_pct,
             "thresholdTriggered":threshold_met,"signalMatched":signal_matched,
             "canAdd":bool(status=="READY"),"status":status,"reason":reason,
             "activation":activation if activation_valid else None,
@@ -1599,8 +1690,9 @@ def snapshot(worker,quotes):
       "existingPositionExitMode":"TP_ONLY_NO_SL",
       "perSymbolPositionLimit":6,"perDirectionPositionLimit":3,
       "maxEntriesPerDirection":MAX_ENTRIES_PER_DIRECTION,
-      "secondEntryDistanceUSDC":SECOND_ENTRY_DISTANCE_USDC,
-      "thirdEntryDistanceUSDC":THIRD_ENTRY_DISTANCE_USDC,
+      "secondEntryDistancePct":SECOND_ENTRY_DISTANCE_PCT,
+      "thirdEntryDistancePct":THIRD_ENTRY_DISTANCE_PCT,
+      "addEntryDistanceRuleVersion":ADD_ENTRY_RULE_VERSION,
       "requiredPositionMode":"HEDGE","positionMode":"HEDGE" if HEDGE_MODE else "ONE_WAY",
       "marginMode":"CROSSED","postCloseCooldownSeconds":0,
       "note":"Real trading: exchange fills and protection are authoritative; displayed PnL is estimated."}
