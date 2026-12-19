@@ -1,0 +1,77 @@
+name: Verify Goofish public console
+
+on:
+  push:
+    branches: [hotfix/haipai-tp4130-production-20261212]
+    paths:
+      - '.github/workflows/verify-goofish-console.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify public HTTPS, gateway authentication and app login
+        env:
+          PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          import ssl
+          import time
+          import urllib.error
+          import urllib.request
+
+          base = "https://goofish.47-237-135-203.sslip.io"
+          password = os.environ["PANEL_PASSWORD"]
+          context = ssl.create_default_context()
+
+          # Wait for DNS/TLS propagation and require the gateway to challenge anonymous requests.
+          anonymous_status = None
+          last_error = None
+          for attempt in range(18):
+              try:
+                  with urllib.request.urlopen(base + "/health", timeout=12, context=context) as response:
+                      anonymous_status = response.status
+              except urllib.error.HTTPError as exc:
+                  anonymous_status = exc.code
+              except Exception as exc:
+                  last_error = type(exc).__name__
+              if anonymous_status == 401:
+                  break
+              time.sleep(5)
+
+          if anonymous_status != 401:
+              raise SystemExit(f"PUBLIC_AUTH_CHALLENGE_FAILED status={anonymous_status} error={last_error}")
+
+          auth = base64.b64encode(("admin:" + password).encode()).decode()
+          headers = {"Authorization": "Basic " + auth}
+
+          request = urllib.request.Request(base + "/health", headers=headers)
+          with urllib.request.urlopen(request, timeout=15, context=context) as response:
+              health = json.loads(response.read().decode())
+              if response.status != 200 or health.get("status") != "healthy":
+                  raise SystemExit("AUTHENTICATED_HEALTH_CHECK_FAILED")
+          print("GOOFISH_PUBLIC_HTTPS=true")
+          print("GOOFISH_ANONYMOUS_ACCESS_BLOCKED=true")
+          print("GOOFISH_AUTHENTICATED_HEALTH=true")
+
+          payload = json.dumps({"username": "admin", "password": password}).encode()
+          login_request = urllib.request.Request(
+              base + "/auth/status",
+              data=payload,
+              headers={**headers, "Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(login_request, timeout=15, context=context) as response:
+              login = json.loads(response.read().decode())
+              if response.status != 200 or login.get("authenticated") is not True:
+                  raise SystemExit("APP_LOGIN_CHECK_FAILED")
+          print("GOOFISH_APP_LOGIN=true")
+          PY
