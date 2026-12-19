@@ -1,151 +1,99 @@
+# ZL Trading Bot Matrix
+
 <p align="center">
-  <a href="https://github.com/LinYuanovo/pikpak_auto_invite">
-    <img src="https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/faviconV2.png" alt="Logo" width="80" height="80">
-  </a>
-  <h1 align="center">PikPak自动邀请</h1>
-  <p align="center">
-    ·
-    <a href="https://github.com/LinYuanovo/pikpak_auto_invite/issues">报告Bug</a>
-    ·
-    <a href="https://github.com/LinYuanovo/pikpak_auto_invite/issues">提出新特性</a>
-  </p>
+  <strong>多策略加密资产交易研究与执行平台</strong>
 </p>
 
-基于bilibili平台UP主[纸鸢花的花语](https://space.bilibili.com/67788420/)所公开的源码以及其群管理Atong的pikpak临时碰撞版脚本进行修改的PikPak自动邀请程序，附带图像识别过验证码
+<p align="center">
+  面向 BTCUSDC 等交易标的，整合策略研究、行情与信号处理、模拟交易、执行控制、运行诊断及移动端监控。
+</p>
 
-<!-- PROJECT SHIELDS -->
+---
 
-[![Contributors][contributors-shield]][contributors-url]
-[![Forks][forks-shield]][forks-url]
-[![Stargazers][stars-shield]][stars-url]
-[![Issues][issues-shield]][issues-url]
+## 项目定位
 
-<!-- PROJECT LOGO -->
+**ZL Trading Bot Matrix** 是一个持续迭代的个人量化交易系统代码库。仓库由多个相对独立的策略模块、交易基础设施、监控界面和自动化工作流组成，主要用于加密资产市场的策略实验、交易流程验证与受控运行。
 
-## 目录
+本仓库不是单一策略或单一机器人。不同目录、分支和工作流可能对应不同阶段的实验或部署状态。**目录存在不代表模块当前已启用，也不代表其已部署到生产环境。** 具体功能、运行状态和部署目标应以对应分支的代码、测试及最新部署验收记录为准。
 
-- [作者](#作者)
-- [上手指南](#上手指南)
-  - [本地运行](#本地运行)
-  - [GitHub Actions运行（每日云端定时自动运行）](#GitHubActions运行)
-- [文件目录说明](#文件目录说明)
-- [说明](#说明)
+## 设计原则
 
-### 作者
+- **模块化隔离**：策略、行情/信号处理、交易执行、诊断和用户界面尽量分层，减少模块间的意外耦合。
+- **先验证再运行**：优先通过静态检查、自动化测试和只读状态核验确认变更。
+- **生产变更可追溯**：重要变更通过 Git 提交和 GitHub Actions 留下记录；部署结果与运行时验收分别报告。
+- **交易状态透明**：信号、订单、持仓、止盈及运行状态应以实际接口和交易所返回为准，不以界面展示或策略意图代替真实成交事实。
+- **密钥不入库**：交易所 API 密钥、服务器凭据和其他敏感配置应保存在受控环境变量或 GitHub Secrets 中，不得提交到仓库。
+- **默认谨慎**：策略研究、模拟运行和只读诊断不应隐式触发真实交易。任何实盘能力都必须经过明确配置和独立验证。
 
-临渊
+## 主要模块
 
-邮箱：<1577242215@qq.com>
+以下为当前仓库目录结构所体现的模块划分。各模块的实际能力以对应目录内的实现、说明和测试为准。
 
-### 上手指南
+| 目录 | 用途 |
+|---|---|
+| `futures-bot-v1/` | BTCUSDC 永续合约机器人相关策略、执行与测试代码 |
+| `futures-research-panel/` | 期货策略研究与数据展示面板 |
+| `prediction-bot-v1/` | 预测市场策略实验与机器人相关代码 |
+| `event10-bot/` | BTC 10 分钟事件合约信号与结果核验相关代码 |
+| `dual5-strategy/` | 双周期/双 5 分钟策略实验 |
+| `genius-bot/` | Genius 策略模块 |
+| `fast-signal-engine/` | 快速信号生成相关模块 |
+| `signal-validator/` | 信号有效性与时效校验 |
+| `round-tracker/` | 轮次及结算跟踪 |
+| `auto-trader-dryrun/` | 自动交易模拟运行模块 |
+| `exchange-api-manager/` | 交易所 API 接入管理相关代码 |
+| `railway-diagnostic/` | 历史及通用运行诊断工具；不代表当前生产部署在 Railway |
+| `mobile-app/` | Web/PWA 移动端监控与操作界面 |
+| `android-app/` | Android 应用工程 |
+| `ui-theme/` | 界面主题与样式资源 |
+| `audit/`、`docs/`、`scripts/` | 审计记录、项目文档和辅助脚本 |
+| `.github/workflows/` | 自动化测试、检查、只读验收及受控部署工作流 |
 
-#### 本地运行
+## 当前重点：BTCUSDC 永续合约机器人
 
-##### 使用前的配置
+当前持续维护的重点之一是 BTCUSDC 永续合约机器人。相关策略和运行逻辑位于 `futures-bot-v1/`，移动端界面位于 `mobile-app/` 与 `android-app/`。
 
-在使用本项目前请确保你具有以下环境
+已迭代的策略设计包含多周期信号判断、分方向仓位管理、分层补仓条件和结构化止盈逻辑。策略参数和执行细节可能随分支版本变化，**请勿仅凭本节概述推断当前生产参数或交易状态**；应以目标分支的实际配置、代码和最新验收记录为准。
 
-1. Python[推荐Python3.9~~别问为什么，我就是3.9，别的我不知道能不能运行~~]（如未安装请查看[Python安装教程](https://blog.csdn.net/maiya_yayaya/article/details/131828467?ops_request_misc=&request_id=&biz_id=102&utm_term=python如何安装&utm_medium=distribute.pc_search_result.none-task-blog-2~all~sobaiduweb~default-0-131828467.142^v100^pc_search_result_base7&spm=1018.2226.3001.4187)）
-2. pip（如未安装请查看[pip安装及如何加速安装第三方组件](https://blog.csdn.net/figo0423/article/details/136146344?ops_request_misc=%7B%22request%5Fid%22%3A%22171784122216800226579490%22%2C%22scm%22%3A%2220140713.130102334..%22%7D&request_id=171784122216800226579490&biz_id=0&utm_medium=distribute.pc_search_result.none-task-blog-2~all~baidu_landing_v2~default-7-136146344-null-null.142^v100^pc_search_result_base7&utm_term=pip如何安装&spm=1018.2226.3001.4187)）
+生产环境操作必须先确认仓库、分支、目标实例和服务身份。代码提交、静态资源发布、后端部署和生产运行验收是不同环节，不能仅凭某个 CI 工作流成功就认定全部生产功能正常。
 
-##### **安装步骤**
+## 分支与版本说明
 
-1. 克隆项目到本地，如无法克隆也可以直接从右上角下载zip压缩包到本地解压
+仓库采用多分支迭代方式。功能分支、修复分支和发布分支可能包含不同模块状态或不同实验版本。
 
-```shell
-git clone https://github.com/LinYuanovo/pikpak_auto_invite.git
-```
+开始修改前建议先确认：
 
-2. 进入到项目目录
+1. 当前仓库和分支是否为目标项目。
+2. 分支 HEAD 是否与预期版本一致。
+3. 变更涉及哪些服务、工作流和部署目标。
+4. 自动化测试及只读生产验收是否通过。
 
-```shell
-cd pikpak_auto_invite
-```
+不要把旧分支、历史工作流或目录中残留的实验代码当作当前生产版本。
 
-3. 安装项目所需依赖（如安装有问题自行换源）
+## 开发与验证
 
-```shell
-pip install -r requirements.txt
-```
+本仓库包含多种语言和多个独立模块，不存在适用于所有目录的统一安装命令。请先进入目标模块，阅读该目录的说明文件、依赖清单和测试脚本，再按模块要求执行。
 
-##### 效果演示
+建议的基本流程：
 
-在项目目录下用终端输入或利用`Pycharm`等工具直接运行`run.py`
+1. 阅读目标模块文档与现有实现。
+2. 在独立分支上进行范围明确的修改。
+3. 运行该模块对应的测试与静态检查。
+4. 检查变更差异，确认未修改无关策略参数、密钥或部署配置。
+5. 通过对应 GitHub Actions 执行所需验证。
+6. 如涉及生产发布，按项目的生产环境核验规范执行，并单独确认发布结果和运行时状态。
 
-```shell
-python run.py
-```
+## 安全与风险提示
 
-![效果演示](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/7c010670-6d0c-41c0-8ad5-d6dab5e6bf02.png)
+- 加密资产及永续合约交易存在高风险，杠杆交易可能造成重大损失，甚至损失全部投入资金。
+- 本项目仅供软件开发、策略研究和交易流程实验使用，不构成投资建议，不承诺任何收益。
+- 不要将 API Secret、私钥、密码、服务器凭据或账户敏感信息提交到 Git。
+- 不要在未确认目标环境、实盘开关、订单状态和回滚方案前执行生产操作。
+- 模拟盘结果不等于实盘表现；历史回测和测试通过也不代表未来收益或实盘安全。
+- 使用者应自行理解代码、交易所规则和风险，并对启用后的交易行为负责。
 
-如果需要查看请求返回信息，请将主程序`run.py`的`DEBUG_MODE`参数设为True
+## 项目名称
 
-如果多次出现IP问题可尝试将自己所用的魔法设置为代理，即主程序`run.py`的`PROXY`参数
-
-如果觉得模型不够满意也可以查看我的另一个项目[Ddddocr 自训练今日校园、PikPak验证码模型](https://github.com/LinYuanovo/ddddocr_models)里面包含了几个版本的模型以及数据集，可以自己进行训练
-
-#### GitHubActions运行
-
-[B站-视频教程](https://www.bilibili.com/video/BV1JZ3FeWEsF/)
-
-1. 点击项目右上角进行**fork**，也可以顺手点个**star**
-
-    ![对项目进行fork](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/f43174c1-1576-4ab0-b86f-31355b400887.png)
-
-2. 然后点击你fork的项目中的**Settings**，找到**Secrets and variables**，选中**Actions**里的**New repository secret**添加一个环境变量，名称必须为**INVITE_CODE**，内容就填你的邀请码
-
-    ![添加变量](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/8ad57054-1c8b-4100-8e24-ab8d6ef51899.png)
-
-    ![添加变量](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/1a702216-0a12-44c4-8067-54eb8e34e7c5.png)
-
-3. 点击你项目上方的**Actions**，第一次打开可能需要点击 `I understand...`，来启用actions
-
-4. 提交修改来触发Actions，建议直接修改`run.py`，在空白的地方输入一次换行**commit**提交即可
-
-    ![修改run.py](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/44e7cf20-658a-4400-99a3-35babc2d5834.png)
-
-    ![提交修改](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/cca72584-36be-4b16-b0bb-141899eaa1b5.png)
-
-5. 点开**Actions**查看运行日志
-
-    ![查看日志](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/3e58af4c-bf57-496c-9129-d237fd0aae7d.png)
-
-    ![查看日志](https://raw.githubusercontent.com/LinYuanovo/pic_bed/main/pikpak_auto_invite/2cbadd33-bb64-4619-bc38-f86b3bd59ed8.png)
-
-    至此操作完成，每天早十点、晚六点十分各定时执行一次（可以自己到`/.github/workflows/run.yml`中修改定时），可以以同样方式进入**Actions**查看日志
-
-### 文件目录说明
-
-```
-pikpak_auto_invite 
-├── /.github/
-│  │──  /workflows/
-│  │  │── run.yml           Github Actions配置文件
-├── README.md
-├── /models/
-│  │── pikpak3.0.onnx       图像识别模型
-│  │── pikpak4.0.onnx       图像识别模型
-│  │── charsets.json        配置
-├── /temp/                  缓存验证图片
-├── run.py                  程序主入口
-├── image.py                处理图片
-└── recognize.py            图像识别
-```
-
-### 说明
-
-- 本项目仅仅只是在UP主[纸鸢花的花语](https://space.bilibili.com/67788420/)所公开的源码以及其群管理Atong的脚本基础上进行简单修改，加入了图像识别处理验证码，并未进行任何架构上的更改。上传本项目也仅为了用于学习研究以及备份，无任何不良引导，如有侵权请联系我进行删除。如果项目对你有帮助欢迎点点star。
-- 项目依赖于GitHub Actions运行，不会泄露你的邀请码
-- 官方限制现在邀请的会员掉了人数也不会掉，所以邀请之前请查看自己人数是否超**50**人
-
-<!-- links -->
-
-[your-project-path]:LinYuanovo/pikpak_auto_invite
-[contributors-shield]: https://img.shields.io/github/contributors/LinYuanovo/pikpak_auto_invite.svg?style=flat-square
-[contributors-url]: https://github.com/LinYuanovo/pikpak_auto_invite/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/LinYuanovo/pikpak_auto_invite.svg?style=flat-square
-[forks-url]: https://github.com/LinYuanovo/pikpak_auto_invite/network/members
-[stars-shield]: https://img.shields.io/github/stars/LinYuanovo/pikpak_auto_invite.svg?style=flat-square
-[stars-url]: https://github.com/LinYuanovo/pikpak_auto_invite/stargazers
-[issues-shield]: https://img.shields.io/github/issues/LinYuanovo/pikpak_auto_invite.svg?style=flat-square
-[issues-url]: https://img.shields.io/github/issues/LinYuanovo/pikpak_auto_invite.svg
+- 项目名称：**ZL Trading Bot Matrix**
+- GitHub 仓库建议名称：`ZL-Trading-Bot-Matrix`
+- 项目定位：多策略加密资产交易研究与执行平台
