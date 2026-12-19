@@ -147,6 +147,8 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
   assert.ok(js.includes('APP_VERSION="1.6.9"'));
+  assert.ok(js.includes('m.activation.requiredDistancePct'));
+  assert.ok(js.includes('m.activation.distancePct'));
 });
 
 
