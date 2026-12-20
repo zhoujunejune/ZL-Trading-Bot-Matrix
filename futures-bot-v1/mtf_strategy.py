@@ -368,3 +368,5 @@ def diagnose(c4h,c1h,c15,c5=None,now_ms=None):
             "ema9_5m":ev.get("ema9_5m"),"ema20_5m":ev.get("ema20_5m"),
             "timingConfirmed5m":ev.get("timingConfirmed5m"),"trigger5m":ev.get("trigger5m"),
             "last15mClose":float(c[-1][4]) if c else None}
+
+# V3.6 release validation trigger: no runtime behavior change.
