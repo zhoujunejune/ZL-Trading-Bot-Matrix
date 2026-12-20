@@ -33,7 +33,7 @@ class SwingStrategyTests(unittest.TestCase):
         rows15=flat(100,900000,100)
         rows15[-1]=candle(99*900000,100,103,89,101,900000)
         rows5=flat(30,300000,100)
-        rows5[-1]=candle(29*300000,100,106,99,105,300000)
+        rows5[-1]=candle(29*300000,100,107,99,106,300000)
         with patch.object(mtf_strategy,"_trend_direction",return_value=(None,100.0,100.0)):
             result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNotNone(result["signal"])
