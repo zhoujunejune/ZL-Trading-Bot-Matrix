@@ -170,6 +170,14 @@ test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle hi
 });
 
 
+test("V3.6 UI identifies the active strategy version and exposes all three new-entry paths",()=>{
+ assert.ok(js.includes('"波段V3.6（趋势+回踩+反转）"'));
+ for(const id of ["futuresTrendPath","futuresPullbackPath","futuresReversalPath"]) assert.ok(html.includes('id="'+id+'"'),id);
+ for(const field of ["scan.trendPullback15m","scan.trendPullbackConfirmed5m","scan.reversalSide","scan.reversalConfirmed5m","TREND_PULLBACK","BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR"]) assert.ok(js.includes(field),field);
+ assert.ok(js.includes("V3.6新开仓分三路"));
+ assert.ok(html.includes("V3.6 顺势回踩通道"));
+});
+
 test("V3.2 UI separates the new-entry and add-entry signal explanations",()=>{
  assert.ok(js.includes('独立信号V3.2'));
  assert.ok(js.includes('m.addSignalChecks?.["15分钟补仓形态"]'));
