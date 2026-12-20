@@ -204,7 +204,8 @@ def _evaluate(c4h,c1h,c15,c5=None):
             **({"5分钟辅助确认":"否决：5分钟出现明确反向排列及反向动能" if countertrend5 else "通过：5分钟未出现强反向动能（辅助确认，不要求完整均线排列）"} if c5 is not None else {}),
             "1小时结构止盈":"结构位有效，成交后按真实持仓重算" if target_ok else "无有效结构位：允许入场，成交后按持仓名义价值0.7%净利润底线计算止盈"}
     candidate=None
-    trend_pullback_candidate=bool(trend and hourly_context and trend_pullback15 and trend_pullback_confirm5 and not countertrend5)\n    if (trend and hourly_context and confirm and confirm5) or trend_pullback_candidate or (reversal_side and reversal_confirm5):
+    trend_pullback_candidate=bool(trend and hourly_context and trend_pullback15 and trend_pullback_confirm5 and not countertrend5)
+    if (trend and hourly_context and confirm and confirm5) or trend_pullback_candidate or (reversal_side and reversal_confirm5):
         stamp=int(c15[-1][0]);timing_stamp=int(c5[-1][0]) if c5 is not None else None
         candidate={"symbol":"BTCUSDC","side":entry_side,"price":price,"tp":structure,
                    "targetStructure":structure,"candle_close":stamp,"timing_candle_open":timing_stamp,
