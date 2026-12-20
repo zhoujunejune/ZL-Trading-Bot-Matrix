@@ -601,13 +601,22 @@ function renderFuturesStatus(s){
  const scan=s.liveSignal||{};
  const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=/BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM/.test(strategyVersion)?"补仓信号V2":/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=/BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR/.test(strategyVersion)?"波段V3.6（趋势+回踩+反转）":/BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM/.test(strategyVersion)?"补仓信号V2":/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","新开仓：4小时趋势+1小时背景+15/5分钟确认；补仓V2：15分钟主形态有效期内等待5分钟EMA9轻量同向确认；追价超过ATR/价格阈值则拦截；补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL");
+ put("futuresSignalStops","V3.6新开仓分三路：①趋势延续；②顺势回踩（15分钟EMA20回踩+5分钟轻量确认）；③4小时方向不明时的15分钟扫流动性反转+5分钟确认。补仓独立判断，距离门槛6.5%/8.5%；结构位止盈，净利润底线0.7%名义价值；机器人不设置止损。");
  const checks=scan.checks||{};
+ const pullback15=scan.trendPullback15m===true;
+ const pullback5=scan.trendPullbackConfirmed5m===true;
+ const reversalSide=scan.reversalSide;
+ const reversal5=scan.reversalConfirmed5m===true;
+ const entryPath=scan.signal?.snapshot?.entryPath||scan.signal?.entryPath||scan.entryPath||"";
+ const channelText=(active,detail)=>active?"已触发 · "+detail:"当前未触发";
+ put("futuresTrendPath",channelText(entryPath==="TREND"||checks["开仓条件"]?.includes("趋势通道"),"4小时趋势方向+1小时背景+15/5分钟确认"));
+ put("futuresPullbackPath",channelText(pullback15,"15分钟EMA20回踩形态")+(pullback15?(pullback5?"；5分钟轻量确认通过":"；等待5分钟轻量确认"):""));
+ put("futuresReversalPath",channelText(Boolean(reversalSide),reversalSide==="BUY"?"15分钟扫低收复做多":reversalSide==="SELL"?"15分钟扫高受阻做空":"15分钟扫流动性反转")+(reversalSide?(reversal5?"；5分钟确认通过":"；等待5分钟确认"):""));
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
   ["futuresCheck1h",checks["1小时趋势背景"]],
