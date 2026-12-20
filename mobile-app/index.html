@@ -243,6 +243,9 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
     <div class="futures-check"><span>1小时趋势背景（EMA20/50）</span><strong id="futuresCheck1h">—</strong></div>
     <div class="futures-check"><span>15分钟入场形态（多类型）</span><strong id="futuresCheck15m">—</strong></div>
     <div class="futures-check"><span>5分钟入场触发（多类型）</span><strong id="futuresCheck5m">—</strong></div>
+    <div class="futures-check"><span>V3.6 趋势延续通道</span><strong id="futuresTrendPath">等待数据</strong></div>
+    <div class="futures-check"><span>V3.6 顺势回踩通道</span><strong id="futuresPullbackPath">等待数据</strong></div>
+    <div class="futures-check"><span>V3.6 独立反转通道</span><strong id="futuresReversalPath">等待数据</strong></div>
     <div class="futures-check"><span>1小时结构止盈</span><strong id="futuresCheck1hTP">—</strong></div>
     <div class="futures-check"><span>首笔/补仓资格</span><strong id="futuresCheckAdd">—</strong></div>
    </div>
@@ -300,7 +303,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="kvline"><span class="label">每日亏损锁定</span><span class="value">不启用</span></div>
   <div class="kvline"><span class="label">止损次数锁定</span><span class="value" id="futuresLossStreak">不启用（手动出场）</span></div>
   <div class="kvline"><span class="label">今日开仓次数</span><span class="value" id="futuresDailyEntries">—</span></div>
-  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。4小时判断主趋势，1小时等待回调，15分钟形成入场形态，5分钟确认入场时机；新开仓按最近12根已收盘1小时K线结构设置止盈
+  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓有三条独立通道：趋势延续、15分钟EMA20顺势回踩+5分钟轻量确认、4小时方向不明时的15分钟扫流动性反转+5分钟确认；新开仓按最近12根已收盘1小时K线结构设置止盈
 ，最低预估净利润为总持仓名义价值的0.7%；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
  </div>
  <div class="card">
