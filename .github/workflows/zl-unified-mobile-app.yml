@@ -120,7 +120,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','新开仓按最近12根已收盘1小时K线结构设置止盈'),('/app/app.js','补仓V2：15分钟主形态有效期内等待5分钟EMA9轻量同向确认'),
+          for path,needle in (('/app/','V3.6 顺势回踩通道'),('/app/app.js','V3.6新开仓分三路'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
