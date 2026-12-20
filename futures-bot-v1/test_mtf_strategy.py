@@ -297,3 +297,5 @@ class IndependentAddSignalTests(unittest.TestCase):
         self.assertEqual(result["status"],"SIGNAL")
         self.assertEqual(result["signal"]["trigger5"],"5M_ADD_EMA9_SOFT_CONFIRM")
 
+
+# Validation trigger only.
