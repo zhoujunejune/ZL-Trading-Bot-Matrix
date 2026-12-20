@@ -259,4 +259,4 @@ jobs:
           PY
 
 # Run after backend rollout; all production checks are read-only.
-# Manual read-only diagnostic refresh for new-entry investigation.
+# Manual read-only diagnostic refresh for V3.5 reversal-entry release verification.
