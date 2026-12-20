@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_4_15M_PRIMARY_5M_ASSIST_TP_PCT_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_5_15M_REVERSAL_5M_CONFIRM_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -26,6 +26,31 @@ class SwingStrategyTests(unittest.TestCase):
         rows4,rows1,rows15=flat(230,14400000),flat(100,3600000),flat(100,900000)
         self.assertEqual(diagnose(rows4,rows1,rows15,now_ms=10**12)["status"],"WAIT")
         self.assertFalse(signals(rows4,rows1,rows15,now_ms=10**12))
+
+    def test_15m_sweep_reclaim_plus_5m_breakout_creates_long_new_entry_when_4h_unclear(self):
+        rows4=flat(230,14400000,100)
+        rows1=flat(100,3600000,100)
+        rows15=flat(100,900000,100)
+        rows15[-1]=candle(99*900000,100,103,89,101,900000)
+        rows5=flat(30,300000,100)
+        rows5[-1]=candle(29*300000,100,106,99,105,300000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=(None,100.0,100.0)):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNotNone(result["signal"])
+        self.assertEqual(result["signal"]["side"],"BUY")
+        self.assertEqual(result["signal"]["setup15"],"15M_SWEEP_RECLAIM_REVERSAL")
+        self.assertEqual(result["signal"]["snapshot"]["entryPath"],"15M_SWEEP_REVERSAL")
+
+    def test_15m_sweep_reversal_waits_without_5m_close_breakout(self):
+        rows4=flat(230,14400000,100)
+        rows1=flat(100,3600000,100)
+        rows15=flat(100,900000,100)
+        rows15[-1]=candle(99*900000,100,103,89,101,900000)
+        rows5=flat(30,300000,100)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=(None,100.0,100.0)):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNone(result["signal"])
+        self.assertFalse(result["reversalConfirmed5m"])
     def test_structural_target_uses_confirmed_swing_high_and_low(self):
         values=[(108,92),(106,93),(104,95),(110,94),(105,90),(102,96),(107,97),(104,98)]
         rows=[candle(i*3600000,100,h,l,100,3600000) for i,(h,l) in enumerate(values)]
@@ -137,7 +162,7 @@ class SwingStrategyTests(unittest.TestCase):
     def test_diagnostics_report_new_periods(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),now_ms=10**12)
         self.assertEqual(set(d["candleCloseAt"]),{"4h","1h","15m"})
-        self.assertEqual(d["entryModel"],"4H_TREND_1H_RELAXED_CONTEXT_15M_PRIMARY")
+        self.assertEqual(d["entryModel"],"V3_5_TREND_PLUS_15M_SWEEP_REVERSAL")
         self.assertEqual(d["exitMode"],"TP_ONLY_NO_SL")
         self.assertEqual(set(d["checks"]),{"4小时主趋势","1小时回调","1小时趋势背景","15分钟入场形态","1小时结构止盈"})
     def test_v31_allows_trend_continuation_without_a_fresh_hourly_pullback(self):
