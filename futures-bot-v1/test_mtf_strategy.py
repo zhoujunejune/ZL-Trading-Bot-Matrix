@@ -92,7 +92,7 @@ class SwingStrategyTests(unittest.TestCase):
         rows5=flat(30,300000,100)
         rows5[-1]=candle(29*300000,102,103,99,99,300000)
         with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)), \
-             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,98.0,100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,98.0,100.0,99.0,100.0]), \
              patch.object(mtf_strategy,"_atr",return_value=10.0):
             result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNone(result["signal"])
