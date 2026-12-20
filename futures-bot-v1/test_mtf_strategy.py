@@ -11,13 +11,14 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_3_15M_PRIMARY_5M_ASSIST_TP_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_4_15M_PRIMARY_5M_ASSIST_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
         d=diagnose([row],[row],[row],now_ms=60000)
         self.assertEqual(d["klineCount"],{"4h":0,"1h":0,"15m":0})
         self.assertEqual(d["formingKlinesExcluded"],{"4h":1,"1h":1,"15m":1})
+        self.assertNotIn("1 USDC",d["checks"]["1小时结构止盈"])
     def test_missing_close_timestamp_fails_closed(self):
         self.assertEqual(_closed_klines([[0,"100","101","99","100","1"]],10**12),([],1))
     def test_requires_three_timeframes(self): self.assertIsNone(signal([],[],[]))
@@ -59,6 +60,8 @@ class SwingStrategyTests(unittest.TestCase):
         self.assertAlmostEqual(result["signal"]["targetStructure"],110.0)
         self.assertEqual(result["signal"]["targetStructure"],110.0)
         self.assertIn("结构位有效",result["checks"]["1小时结构止盈"])
+        self.assertEqual(result["signal"]["snapshot"]["tpMode"],"1H_STRUCTURE_OR_0_7PCT_NET_NOTIONAL_FLOOR")
+        self.assertNotIn("1 USDC",result["checks"]["1小时结构止盈"])
 
     def test_recent_hourly_pullback_can_confirm_on_later_closed_hour(self):
         rows4=flat(230,14400000,100)
