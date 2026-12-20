@@ -1,7 +1,7 @@
-"""BTCUSDC V3.3: 15m primary new-entry trigger with 5m countertrend veto."""
+"""BTCUSDC V3.4: new-entry TP diagnostics aligned to 0.7% net-notional floor."""
 import time
 
-STRATEGY_VERSION = "BTCUSDC_SWING_V3_3_15M_PRIMARY_5M_ASSIST_TP_FLOOR"
+STRATEGY_VERSION = "BTCUSDC_SWING_V3_4_15M_PRIMARY_5M_ASSIST_TP_PCT_FLOOR"
 TP_STRUCTURE_LOOKBACK_1H = 12
 RECENT_PULLBACK_LOOKBACK_1H = 4
 PULLBACK_TOUCH_ATR = 0.75
@@ -97,7 +97,7 @@ def _evaluate(c4h,c1h,c15,c5=None):
                 "1小时回调":"等待有效K线数据（非必需条件）","1小时趋势背景":"等待有效K线数据",
                 "15分钟入场形态":"等待有效K线数据",
                 **({"5分钟辅助确认":"数据不足：至少需要26根已收盘5分钟K线"} if c5 is not None and len(c5)<26 else {}),
-                "1小时结构止盈":"不作为开仓硬性条件；成交后使用结构位或1 USDC净利润兜底"}
+                "1小时结构止盈":"不作为开仓硬性条件；成交后优先使用1小时结构位，无有效结构位时按名义价值0.7%净利润底线计算"}
         return {"checks":checks,"side":None,"setup":None,"setup15":None,"signal":None,
                 "data_error":"；".join(missing),"target":None}
     price=float(c15[-1][4])
@@ -160,7 +160,7 @@ def _evaluate(c4h,c1h,c15,c5=None):
             "1小时趋势背景":"通过：方向背景在容差范围内" if hourly_context else "未满足：1小时背景明显偏离4小时方向",
             "15分钟入场形态":"通过："+str(setup15) if confirm else "未满足：等待15分钟趋势延续、回踩收复/拒绝或局部结构突破",
             **({"5分钟辅助确认":"否决：5分钟出现明确反向排列及反向动能" if countertrend5 else "通过：5分钟未出现强反向动能（辅助确认，不要求完整均线排列）"} if c5 is not None else {}),
-            "1小时结构止盈":"结构位有效，成交后按真实持仓重算" if target_ok else "无有效结构位：允许入场，成交后使用1 USDC预估净利润兜底"}
+            "1小时结构止盈":"结构位有效，成交后按真实持仓重算" if target_ok else "无有效结构位：允许入场，成交后按持仓名义价值0.7%净利润底线计算止盈"}
     candidate=None
     if trend and hourly_context and confirm and confirm5:
         stamp=int(c15[-1][0]);timing_stamp=int(c5[-1][0]) if c5 is not None else None
@@ -173,7 +173,7 @@ def _evaluate(c4h,c1h,c15,c5=None):
                     "ema20_1h":e20,"ema50_1h":e50_1,"setup1h":setup,"setup15m":setup15,
                     "ema9_15m":e9,"ema20_15m":e20_15,"ema9_5m":e9_5,"ema20_5m":e20_5,
                     "entryTrigger15m":True,"entryTiming5m":c5 is not None,
-                    "trigger5m":trigger5,"tpMode":"1H_STRUCTURE_OR_1USDC_NET_FLOOR",
+                    "trigger5m":trigger5,"tpMode":"1H_STRUCTURE_OR_0_7PCT_NET_NOTIONAL_FLOOR",
                     "exitMode":"TP_ONLY_NO_SL"}}
         checks["开仓条件"]="通过：4小时方向、放宽后1小时背景、15分钟主触发及5分钟反向动能否决均通过"
     return {"checks":checks,"side":trend,"setup":setup,"setup15":setup15,
