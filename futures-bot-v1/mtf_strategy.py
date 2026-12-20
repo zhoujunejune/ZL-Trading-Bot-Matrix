@@ -371,3 +371,5 @@ def diagnose(c4h,c1h,c15,c5=None,now_ms=None):
             "last15mClose":float(c[-1][4]) if c else None}
 
 # V3.6 release validation trigger: no runtime behavior change.
+
+# Validation trigger only; no runtime behavior change.
