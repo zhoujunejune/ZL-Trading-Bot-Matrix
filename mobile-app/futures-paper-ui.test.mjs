@@ -66,7 +66,8 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
-  assert.ok(js.includes('补仓距离6.5%/8.5%；结构位TP且最低净利润0.7%名义价值，不设置SL'));
+  assert.ok(js.includes('V3.6新开仓分三路'));
+  assert.ok(js.includes('补仓独立判断，距离门槛6.5%/8.5%'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
