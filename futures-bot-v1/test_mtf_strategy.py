@@ -11,7 +11,7 @@ def flat(n,d,p=90000): return [candle(i*d,p,p+5,p-5,p,d) for i in range(n)]
 
 class SwingStrategyTests(unittest.TestCase):
     def test_strategy_version_matches_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_5_15M_REVERSAL_5M_CONFIRM_TP_PCT_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_forming_candles_excluded(self):
         row=candle(61000,100,103,99,102,60000)
@@ -51,6 +51,52 @@ class SwingStrategyTests(unittest.TestCase):
             result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
         self.assertIsNone(result["signal"])
         self.assertFalse(result["reversalConfirmed5m"])
+
+    def test_v36_trend_pullback_long_uses_light_five_minute_confirmation(self):
+        rows4=flat(230,14400000,100)
+        rows1=flat(100,3600000,100)
+        rows15=flat(100,900000,100)
+        rows15[-1]=candle(99*900000,99,102,100.5,101,900000)
+        rows5=flat(30,300000,100)
+        rows5[-1]=candle(29*300000,100,102,99,101,300000)
+        # 1h EMA20/50, 15m EMA9/20, 5m EMA9/20
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)), \
+             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,98.0,100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",return_value=10.0):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNotNone(result["signal"])
+        self.assertEqual(result["signal"]["snapshot"]["entryPath"],"TREND_PULLBACK")
+        self.assertEqual(result["signal"]["setup15"],"15M_TREND_PULLBACK_RECLAIM")
+        self.assertEqual(result["signal"]["trigger5"],"5M_TREND_PULLBACK_SOFT_CONFIRM")
+
+    def test_v36_trend_pullback_short_is_symmetric(self):
+        rows4=flat(230,14400000,100)
+        rows1=flat(100,3600000,100)
+        rows15=flat(100,900000,100)
+        rows15[-1]=candle(99*900000,101,100.5,98,99,900000)
+        rows5=flat(30,300000,100)
+        rows5[-1]=candle(29*300000,100,101,98,99,300000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",95.0,100.0)), \
+             patch.object(mtf_strategy,"_ema",side_effect=[100.0,105.0,102.0,100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",return_value=10.0):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNotNone(result["signal"])
+        self.assertEqual(result["signal"]["snapshot"]["entryPath"],"TREND_PULLBACK")
+        self.assertEqual(result["signal"]["setup15"],"15M_TREND_PULLBACK_REJECT")
+
+    def test_v36_pullback_waits_when_five_minute_confirmation_is_not_aligned(self):
+        rows4=flat(230,14400000,100)
+        rows1=flat(100,3600000,100)
+        rows15=flat(100,900000,100)
+        rows15[-1]=candle(99*900000,99,102,100.5,101,900000)
+        rows5=flat(30,300000,100)
+        rows5[-1]=candle(29*300000,102,103,99,99,300000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)), \
+             patch.object(mtf_strategy,"_ema",side_effect=[100.0,95.0,98.0,100.0,100.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",return_value=10.0):
+            result=mtf_strategy._evaluate(rows4,rows1,rows15,rows5)
+        self.assertIsNone(result["signal"])
+
     def test_structural_target_uses_confirmed_swing_high_and_low(self):
         values=[(108,92),(106,93),(104,95),(110,94),(105,90),(102,96),(107,97),(104,98)]
         rows=[candle(i*3600000,100,h,l,100,3600000) for i,(h,l) in enumerate(values)]
@@ -162,7 +208,7 @@ class SwingStrategyTests(unittest.TestCase):
     def test_diagnostics_report_new_periods(self):
         d=diagnose(flat(230,14400000),flat(100,3600000),flat(100,900000),now_ms=10**12)
         self.assertEqual(set(d["candleCloseAt"]),{"4h","1h","15m"})
-        self.assertEqual(d["entryModel"],"V3_5_TREND_PLUS_15M_SWEEP_REVERSAL")
+        self.assertEqual(d["entryModel"],"V3_6_TREND_PLUS_EMA_PULLBACK_PLUS_15M_SWEEP_REVERSAL")
         self.assertEqual(d["exitMode"],"TP_ONLY_NO_SL")
         self.assertEqual(set(d["checks"]),{"4小时主趋势","1小时回调","1小时趋势背景","15分钟入场形态","1小时结构止盈"})
     def test_v31_allows_trend_continuation_without_a_fresh_hourly_pullback(self):

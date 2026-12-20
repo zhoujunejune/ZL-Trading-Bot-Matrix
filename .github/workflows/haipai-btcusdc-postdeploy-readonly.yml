@@ -1,6 +1,6 @@
 name: Haipai BTCUSDC post-deploy read-only verification
 # Includes a read-only assertion for the live dashboard TP diagnostics contract.
-# Read-only verification for BTCUSDC V3.5 trend plus 15m sweep-reversal entry diagnostics and directional add-entry strategies.
+# Read-only verification for BTCUSDC V3.6 trend pullback plus 15m sweep-reversal entry diagnostics and directional add-entry strategies.
 # Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 # Verify the exact deployed release SHA and current API strategy contract after rollout.
 on:
@@ -122,7 +122,7 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
-              assert status['strategyVersion']=='BTCUSDC_SWING_V3_5_15M_REVERSAL_5M_CONFIRM_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
+              assert status['strategyVersion']=='BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'
