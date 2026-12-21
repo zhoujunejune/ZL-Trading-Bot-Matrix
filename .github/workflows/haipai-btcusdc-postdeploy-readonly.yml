@@ -277,7 +277,7 @@ jobs:
                       if len(raw.strip())%4==0: raw=base64.b64decode(raw,validate=True).decode("utf-8","replace")
                   except Exception: pass
                   print("READONLY_VERIFY_STATUS",status,"EXIT",inv.exit_code)
-                  print(raw[-9000:])
+                  print(raw[-18000:])
                   if status!="Success" or int(inv.exit_code)!=0: raise SystemExit(1)
                   break
           else:
