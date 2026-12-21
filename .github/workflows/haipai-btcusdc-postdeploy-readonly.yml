@@ -86,7 +86,33 @@ jobs:
                   {name:detail.get(name) for name in tp_fields}
                   for detail in position_details
               ],ensure_ascii=False))
-              print('LIVE_SIGNAL_DIAGNOSTIC',json.dumps(d.get('liveSignal') or {},ensure_ascii=False))
+              live_signal=d.get('liveSignal') or {}
+              new_diag=live_signal.get('newEntryDiagnostics') or {}
+              compact_signal={
+                  'strategyVersion':status.get('strategyVersion'),
+                  'scanStatus':live_signal.get('status'),
+                  'scanReason':live_signal.get('reason'),
+                  'scanUpdatedAt':live_signal.get('updatedAt'),
+                  'lastPrice':live_signal.get('lastPrice'),
+                  'marketDataSource':live_signal.get('marketDataSource'),
+                  'candleDataSources':live_signal.get('candleDataSources'),
+                  'newEntrySignalSides':live_signal.get('newEntrySignalSides'),
+                  'newEntryDiagnostics':{
+                      'status':new_diag.get('status'),
+                      'side':new_diag.get('side'),
+                      'reason':new_diag.get('reason'),
+                      'checks':new_diag.get('checks'),
+                      'klineCount':new_diag.get('klineCount'),
+                      'candleAgeSeconds':new_diag.get('candleAgeSeconds'),
+                      'formingKlinesExcluded':new_diag.get('formingKlinesExcluded'),
+                      'requiredKlines':new_diag.get('requiredKlines'),
+                      'signal':({k:(new_diag.get('signal') or {}).get(k) for k in
+                          ('side','price','setup','setup15','trigger5','strategy_version','candle_close')}
+                          if new_diag.get('signal') else None)
+                  }
+              }
+              print('LIVE_NEW_ENTRY_DIAGNOSTIC',json.dumps(compact_signal,ensure_ascii=False))
+              print('LIVE_ADD_ENTRY_DIAGNOSTIC',json.dumps(live_signal.get('addEntryDiagnostics') or {},ensure_ascii=False))
               print('PREFLIGHT_DIAGNOSTIC',json.dumps(d.get('preflight') or {},ensure_ascii=False))
               print('WALLET_DIAGNOSTIC',json.dumps(d.get('futuresWallet') or {},ensure_ascii=False))
               # Emit halt and recovery diagnostics before any assertion can stop the script.
