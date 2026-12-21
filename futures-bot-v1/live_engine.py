@@ -1553,6 +1553,21 @@ def main():
     api=bot.API()
     api.server_time()
     state=load()
+    # Migrate legacy global latches caused by transient polling/API failures.
+    # These are not owner-defined trading rules and must never disable the bot.
+    # Do not clear an unresolved order intent: it is reconciled below first.
+    legacy_cycle_halt=str(state.get("halt_reason") or "").startswith("Live cycle failure:")
+    if legacy_cycle_halt and not state.get("pending"):
+        previous_reason=state.get("halt_reason")
+        state["halt"]=False
+        state["halt_reason"]=None
+        state["halt_recovery_audit"]=list(state.get("halt_recovery_audit") or [])+[
+            {"at":dt.datetime.now(dt.timezone.utc).isoformat(),
+             "action":"clear_legacy_transient_cycle_failure_latch",
+             "previousReason":previous_reason}
+        ]
+        persist(state)
+        bot.log("futures_live_legacy_cycle_latch_cleared",previousReason=previous_reason)
     if state.get("pending"):
         live_control.save_enabled(False)
         try:
