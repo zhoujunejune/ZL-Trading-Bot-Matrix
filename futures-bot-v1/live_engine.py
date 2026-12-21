@@ -37,6 +37,33 @@ HEDGE_MODE=False
 def market_stream_status():
     return MARKET_STREAM.snapshot() if MARKET_STREAM else {"provider":"Binance USD-M WebSocket","connected":False,"fresh":False,"reason":"not_started"}
 
+def clear_legacy_transient_cycle_halt(state=None):
+    """Clear only legacy global latches created by transient live-cycle exceptions.
+
+    An unresolved market-order intent is deliberately left untouched so it can
+    be reconciled by the dedicated startup path. Positions and exchange orders
+    are never modified here.
+    """
+    state=load() if state is None else state
+    reason=str(state.get("halt_reason") or "")
+    if not (state.get("halt") and reason.startswith("Live cycle failure:")
+            and not state.get("pending")):
+        return False
+    state["halt"]=False
+    state["halt_reason"]=None
+    audit=list(state.get("halt_recovery_audit") or [])
+    audit.append({
+        "at":dt.datetime.now(dt.timezone.utc).isoformat(),
+        "action":"clear_legacy_transient_cycle_failure_latch",
+        "previousReason":reason,
+        "pendingOrder":False,
+        "positionsAndExchangeOrdersUntouched":True,
+    })
+    state["halt_recovery_audit"]=audit[-20:]
+    persist(state)
+    bot.log("futures_live_legacy_cycle_latch_cleared",previousReason=reason)
+    return True
+
 def record_cycle_error(state, exc):
     """Record a failed polling cycle without latching the worker or disabling live mode.
 
@@ -1550,24 +1577,12 @@ def tick(api,state,hedge):
         available,_=wallet_assets(api)
 
 def main():
+    # Migrate legacy transient-cycle locks before making any outbound request.
+    state=load()
+    clear_legacy_transient_cycle_halt(state)
     api=bot.API()
     api.server_time()
     state=load()
-    # Migrate legacy global latches caused by transient polling/API failures.
-    # These are not owner-defined trading rules and must never disable the bot.
-    # Do not clear an unresolved order intent: it is reconciled below first.
-    legacy_cycle_halt=str(state.get("halt_reason") or "").startswith("Live cycle failure:")
-    if legacy_cycle_halt and not state.get("pending"):
-        previous_reason=state.get("halt_reason")
-        state["halt"]=False
-        state["halt_reason"]=None
-        state["halt_recovery_audit"]=list(state.get("halt_recovery_audit") or [])+[
-            {"at":dt.datetime.now(dt.timezone.utc).isoformat(),
-             "action":"clear_legacy_transient_cycle_failure_latch",
-             "previousReason":previous_reason}
-        ]
-        persist(state)
-        bot.log("futures_live_legacy_cycle_latch_cleared",previousReason=previous_reason)
     if state.get("pending"):
         live_control.save_enabled(False)
         try:
