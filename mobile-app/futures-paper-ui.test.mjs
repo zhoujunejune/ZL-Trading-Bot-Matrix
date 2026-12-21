@@ -150,7 +150,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.8.0"'));
+  assert.ok(js.includes('APP_VERSION="1.9.0"'));
   assert.ok(js.includes('m.activation.requiredDistancePct'));
   assert.ok(js.includes('m.activation.distancePct'));
 });
@@ -170,7 +170,7 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.8.0"'));
+  assert.ok(js.includes('APP_VERSION="1.9.0"'));
 });
 
 
