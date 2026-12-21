@@ -66,14 +66,15 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
-  assert.ok(js.includes('V4超短线双向新开仓'));
+  assert.ok(js.includes('V4.1位置感知双向新开仓'));
   assert.ok(js.includes('补仓独立判断，距离门槛6.5%/8.5%'));
 });
 
 test("live panel exposes current signal scan and swing strategy diagnostics",()=>{
   for(const id of ["futuresSignalStatus","futuresSignalSide","futuresSignalPrices","futuresSignalStops",
     "futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck5m","futuresCheck1hTP","futuresCheckAdd",
-    "futuresBollingerContext","futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus","futuresSignalReason"])
+    "futuresBollingerContext","futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus","futuresSignalReason",
+    "futuresPriceLocation","futuresMicroTiming1m","futuresMicroPullbackPath"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.liveSignal","scan.reason","scan.checks","scan.updatedAt"])
     assert.ok(js.includes(field),field);
@@ -92,8 +93,9 @@ test("live panel diagnostics show V4 dual-side timeframes and the 0.7% notional 
   for(const label of ["4小时趋势背景（不作反向否决）","1小时结构背景（不作硬门槛）","15分钟多空入场形态","5分钟多空方向确认"])
     assert.ok(html.includes(label),label);
   assert.ok(js.includes('checks["5分钟辅助确认"]??checks["5分钟入场触发"]'));
-  assert.ok(js.includes("FUTURES_V4_STRATEGY_VERSION"));
-  assert.ok(js.includes("BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR"));
+  assert.ok(js.includes("FUTURES_V4_1_STRATEGY_VERSION"));
+  assert.ok(js.includes("BTCUSDC_SCALP_V4_1_DUAL_SIDE_LOCATION_AWARE_15M_5M_1M_AUX_TP_PCT_FLOOR"));
+  assert.ok(js.includes("FIVE_MINUTE_PULLBACK"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
 

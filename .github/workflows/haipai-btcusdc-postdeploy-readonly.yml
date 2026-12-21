@@ -151,10 +151,10 @@ jobs:
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
               assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
-              assert status['strategyVersion']=='BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
+              assert status['strategyVersion']=='BTCUSDC_SCALP_V4_1_DUAL_SIDE_LOCATION_AWARE_15M_5M_1M_AUX_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
               diag=live_signal.get('newEntryDiagnostics') or {}
               assert set((diag.get('sideDiagnostics') or {}).keys())=={'BUY','SELL'}, 'NEW_ENTRY_DUAL_SIDE_DIAGNOSTICS_MISSING'
-              assert live_signal.get('entryStrategyMode')=='DUAL_SIDE_INDEPENDENT_V4', 'NEW_ENTRY_MODEL_MISMATCH'
+              assert live_signal.get('entryStrategyMode')=='DUAL_SIDE_INDEPENDENT_V4_1', 'NEW_ENTRY_MODEL_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'

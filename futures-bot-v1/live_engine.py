@@ -1329,12 +1329,14 @@ def tick(api,state,hedge):
         c4h=api.candles(sym,"4h",250);c1h=api.candles(sym,"1h",100)
         c15=api.candles(sym,"15m",100)
         c5=api.candles(sym,"5m",100)
+        c1m=MARKET_STREAM.get_klines("1m",80) if MARKET_STREAM else None
+        api.candle_sources["1m"]="websocket" if c1m is not None else "websocket_auxiliary_waiting"
         now_ms=int(time.time()*1000)
-        raw_new_candidates=user_strategy_signals(c4h,c1h,c15,c5)
+        raw_new_candidates=user_strategy_signals(c4h,c1h,c15,c5,c1m=c1m)
         new_candidates=[x for x in raw_new_candidates if add_entry_signal_is_fresh(x,now_ms)]
         new_by_side={x["side"]:x for x in new_candidates}
         stale_new_count=len(raw_new_candidates)-len(new_candidates)
-        diag=strategy_diagnose(c4h,c1h,c15,c5)
+        diag=strategy_diagnose(c4h,c1h,c15,c5,c1m=c1m)
         # Per-side candidate freshness is separate from the existing add-entry monitor.
         side_diags=diag.setdefault("sideDiagnostics",{})
         for entry_side in ("BUY","SELL"):
@@ -1471,7 +1473,7 @@ def tick(api,state,hedge):
             "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
             "addEntryVolatility":volatility_reference,
             "staleStrategySignalsDiscarded":stale_new_count,
-            "entryStrategyMode":"DUAL_SIDE_INDEPENDENT_V4",
+            "entryStrategyMode":"DUAL_SIDE_INDEPENDENT_V4_1",
             "newEntryCandidates":new_candidates,
             "newEntryDiagnostics":diag,
             "addEntryDiagnostics":add_diagnostics,
@@ -1649,9 +1651,13 @@ def main():
     from market_stream import MarketStream
     MARKET_STREAM=MarketStream()
     api.market_stream=MARKET_STREAM
+    try:
+        MARKET_STREAM.seed_klines("1m",api.candles("BTCUSDC","1m",80))
+    except Exception as exc:
+        bot.log("futures_1m_auxiliary_history_seed_failed",errorClass=type(exc).__name__,error=str(exc)[:160])
     MARKET_STREAM.start()
     bot.log("futures_live_monitor_started",symbols=SYMBOLS,hedgeMode=hedge,armed=False,
-            marketFeed="Binance USD-M WebSocket markPrice@1s + aggTrade + kline_15m/1h/4h")
+            marketFeed="Binance USD-M WebSocket markPrice@1s + aggTrade + kline_1m/5m/15m/1h/4h")
     while True:
         try:tick(api,state,hedge)
         except Exception as exc:

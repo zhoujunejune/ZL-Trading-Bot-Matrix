@@ -7,7 +7,7 @@ from market_stream import MarketStream
 class MarketStreamTests(unittest.TestCase):
     def test_default_url_uses_binance_market_route_for_market_streams(self):
         stream = MarketStream()
-        self.assertEqual(stream.url, "wss://fstream.binance.com/market/stream?streams=btcusdc@markPrice@1s/btcusdc@aggTrade/btcusdc@kline_5m/btcusdc@kline_15m/btcusdc@kline_1h/btcusdc@kline_4h")
+        self.assertEqual(stream.url, "wss://fstream.binance.com/market/stream?streams=btcusdc@markPrice@1s/btcusdc@aggTrade/btcusdc@kline_1m/btcusdc@kline_5m/btcusdc@kline_15m/btcusdc@kline_1h/btcusdc@kline_4h")
         self.assertEqual(stream.mark_app, None)
         from market_stream import MARK_PRICE_URL
         self.assertEqual(MARK_PRICE_URL, "wss://fstream.binance.com/market/ws/btcusdc@markPrice@1s")
@@ -75,6 +75,27 @@ class MarketStreamTests(unittest.TestCase):
         self.assertEqual(len(rows),27)
         self.assertEqual(int(rows[-1][0]),current_open)
         self.assertEqual(rows[-1][4],"65020")
+
+    def test_1m_kline_is_optional_auxiliary_stream_with_seeded_history(self):
+        import time
+        now=int(time.time()*1000); current_open=now-now%60000
+        stream=MarketStream()
+        history=[]
+        for index in range(20):
+            open_time=current_open-(20-index)*60000
+            history.append([open_time,"65000","65030","64990","65010","10",
+                open_time+59999,"650000",20,"5","325000",True])
+        stream.seed_klines("1m",history)
+        payload={"stream":"btcusdc@kline_1m","data":{"e":"kline","E":now,"s":"BTCUSDC","k":{
+            "t":current_open,"T":current_open+59999,"s":"BTCUSDC","i":"1m",
+            "o":"65000","c":"65020","h":"65030","l":"64990","v":"12.5",
+            "n":30,"x":False,"q":"812500","V":"7","Q":"455000"}}}
+        stream._on_message(None,json.dumps(payload))
+        rows=stream.get_klines("1m",80)
+        self.assertIsNotNone(rows)
+        self.assertEqual(len(rows),21)
+        self.assertEqual(int(rows[-1][0]),current_open)
+        self.assertTrue(stream.snapshot()["klines"]["1m"]["fresh"])
 
     def test_stale_mark_is_not_used_even_when_trade_stream_is_active(self):
         stream=MarketStream()

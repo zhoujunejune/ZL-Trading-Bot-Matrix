@@ -17,9 +17,9 @@ def scenario(side,kind="sweep"):
         c5[-1]=candle(39*300000,100,101,93,94,300000)
     return c4,c1,c15,c5
 
-class DualSideScalpV4Tests(unittest.TestCase):
+class DualSideScalpV4_1Tests(unittest.TestCase):
     def test_strategy_version_matches_live_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_1_DUAL_SIDE_LOCATION_AWARE_15M_5M_1M_AUX_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_closed_candles_and_insufficient_data(self):
         row=candle(61000,100,103,99,102,60000);d=diagnose([row],[row],[row],now_ms=60000)
@@ -72,6 +72,52 @@ class DualSideScalpV4Tests(unittest.TestCase):
         self.assertEqual(_structural_target_1h(rows,"BUY",100,8),110)
         self.assertEqual(_structural_target_1h(rows,"SELL",100,8),90)
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)
+    def test_higher_timeframe_shortage_is_context_only(self):
+        _,_,c15,c5=scenario("BUY")
+        with patch.object(mtf_strategy,"_trend_direction",return_value=(None,None,None)):
+            result=mtf_strategy._evaluate([],[],c15,c5)
+        self.assertEqual(result["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
+        self.assertEqual(result["dataQuality"]["4h"],"CONTEXT_UNAVAILABLE")
+        self.assertEqual(result["dataQuality"]["1h"],"CONTEXT_UNAVAILABLE")
+
+    def test_1m_is_auxiliary_and_does_not_gate_countertrend_signal(self):
+        c4,c1,c15,c5=scenario("BUY"); c1m=flat(40,60000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
+            result=mtf_strategy._evaluate(c4,c1,c15,c5,c1m)
+        buy=result["sideDiagnostics"]["BUY"]
+        self.assertEqual(buy["status"],"SIGNAL")
+        self.assertTrue(buy["microTiming1m"]["available"])
+        self.assertTrue(buy["priceLocation"]["available"])
+        self.assertIn("entryQualityScore",buy["signal"])
+
+    def test_missing_1m_does_not_block_signal(self):
+        c4,c1,c15,c5=scenario("BUY")
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
+            result=mtf_strategy._evaluate(c4,c1,c15,c5,None)
+        self.assertEqual(result["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
+        self.assertFalse(result["sideDiagnostics"]["BUY"]["microTiming1m"]["available"])
+
+    def test_range_location_identifies_low_mid_high(self):
+        c1=flat(24,3600000)
+        for i,row in enumerate(c1):
+            row[2]=str(110+i*0.1); row[3]=str(90+i*0.1)
+        self.assertEqual(mtf_strategy._price_location(c1,[],90)["zone"],"LOW")
+        self.assertEqual(mtf_strategy._price_location(c1,[],120)["zone"],"HIGH")
+        self.assertEqual(mtf_strategy._price_location(c1,[],101)["zone"],"MID")
+
+    def test_five_minute_pullback_is_a_fifth_independent_channel(self):
+        c15=flat(100,900000); c5=flat(40,300000)
+        c15[-2]=candle(98*900000,100,106,99,102,900000)
+        c15[-1]=candle(99*900000,104,108,103,106,900000)
+        c5[-1]=candle(39*300000,100,103,99,102,300000)
+        with patch.object(mtf_strategy,"_ema",side_effect=[105.0,103.0,101.0,100.0]), \
+             patch.object(mtf_strategy,"_atr",side_effect=[10.0,10.0]):
+            result=mtf_strategy._side_evaluation("BUY",None,"NEUTRAL",flat(40,3600000),
+                c15,c5,None,106.0,None,None,None,None,
+                {"available":False,"zone":"UNKNOWN","label":"不可用"})
+        self.assertEqual(result["entryChannel"],"FIVE_MINUTE_PULLBACK")
+        self.assertEqual(result["setup15"],"5M_EMA_PULLBACK_RECLAIM")
+
     def test_add_signal_path_is_unchanged_and_separate(self):
         x=flat(40,900000);y=flat(40,300000)
         x[-1]=candle(39*900000,99,102,98,101,900000);y[-1]=candle(39*300000,99,102,98,101,300000)
