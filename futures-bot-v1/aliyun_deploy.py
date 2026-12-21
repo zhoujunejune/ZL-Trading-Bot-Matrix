@@ -90,10 +90,12 @@ from pathlib import Path
 expected_commit = "{sha}"
 expected_wd = "/opt/zl-futures-bot/releases/" + expected_commit
 source = Path("futures-bot-v1/mtf_strategy.py").read_text()
-match = re.search(r'^STRATEGY_VERSION\\s*=\\s*"([^"]+)"', source, re.M)
-if not match:
+strategy_prefix = 'STRATEGY_VERSION = "'
+if strategy_prefix not in source:
     raise SystemExit("PRODUCTION_RELEASE_VERIFY_FAILED: strategy version constant missing")
-expected_strategy = match.group(1)
+expected_strategy = source.split(strategy_prefix, 1)[1].split('"', 1)[0]
+if not expected_strategy:
+    raise SystemExit("PRODUCTION_RELEASE_VERIFY_FAILED: empty strategy version")
 last_error = None
 deadline = time.monotonic() + 90
 while time.monotonic() < deadline:
