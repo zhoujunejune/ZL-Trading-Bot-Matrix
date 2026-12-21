@@ -106,6 +106,9 @@ jobs:
                       'candleAgeSeconds':new_diag.get('candleAgeSeconds'),
                       'formingKlinesExcluded':new_diag.get('formingKlinesExcluded'),
                       'requiredKlines':new_diag.get('requiredKlines'),
+                      'indicators':{k:new_diag.get(k) for k in
+                          ('ema50_4h','ema200_4h','ema20_1h','ema50_1h',
+                           'ema9_15m','ema20_15m','ema9_5m','ema20_5m','last15mClose')},
                       'signal':({k:(new_diag.get('signal') or {}).get(k) for k in
                           ('side','price','setup','setup15','trigger5','strategy_version','candle_close')}
                           if new_diag.get('signal') else None)
