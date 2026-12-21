@@ -607,7 +607,7 @@ function renderFuturesStatus(s){
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","V3.6新开仓分三路：①趋势延续；②顺势回踩（15分钟EMA20回踩+5分钟轻量确认）；③4小时方向不明时的15分钟扫流动性反转+5分钟确认。补仓独立判断，距离门槛6.5%/8.5%；结构位止盈，净利润底线0.7%名义价值；机器人不设置止损。");
+ put("futuresSignalStops","V4超短线双向新开仓：趋势延续、顺势回踩、逆势短线反转、短线结构突破。多空独立扫描；4小时和1小时仅作背景，15分钟形成形态、5分钟确认。补仓独立判断；机器人只管理止盈，不设置止损。");
  const checks=scan.checks||{};
  const pullback15=scan.trendPullback15m===true;
  const pullback5=scan.trendPullbackConfirmed5m===true;
