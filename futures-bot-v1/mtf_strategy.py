@@ -270,8 +270,11 @@ def _side_evaluation(side, trend4h, bias1h, c1h, c15, c5, c1m, price,
                 "tpMode":"1H_STRUCTURE_OR_0_7PCT_NET_NOTIONAL_FLOOR","exitMode":"TP_ONLY_NO_SL"}}
     trend_label="偏多" if trend4h=="BUY" else ("偏空" if trend4h=="SELL" else "不明确")
     hour_label={"BULLISH":"偏多","BEARISH":"偏空"}.get(bias1h,"中性")
-    checks={"4小时主趋势":"仅作背景，不否决反向短线信号；当前"+trend_label,
-        "1小时趋势背景":"仅作结构/空间参考，不作硬门槛；当前"+hour_label,
+    dominant_label={"BUY":"偏多","SELL":"偏空"}.get(dominant_trend,"未形成明确主方向")
+    checks={"4小时主趋势":"方向优先级最高；当前"+trend_label,
+        "1小时趋势背景":"仅在4小时方向不明确时作为趋势备选；当前"+hour_label,
+        "趋势方向约束":("主方向"+dominant_label+"；本方向逆势，只允许15分钟扫流动性反转+5分钟强确认"
+            if countertrend else "主方向"+dominant_label+"；本方向顺势/当前无明确主方向，可按对应形态判断"),
         "价格位置":"当前"+location.get("label","区间位置不可用")+"；"+("对本方向有利" if favorable else "仅作参考，不作为硬性过滤"),
         "15分钟入场形态":"通过："+str(setup15) if setup15 else "未满足：等待15分钟反转、回踩、延续或局部突破",
         "5分钟辅助确认":"通过："+trigger5 if confirm5 else "未满足："+trigger5,
@@ -279,7 +282,7 @@ def _side_evaluation(side, trend4h, bias1h, c1h, c15, c5, c1m, price,
         "开仓条件":"通过："+names[channel] if channel else "未满足：当前方向缺少15分钟形态+5分钟确认",
         "1小时结构止盈":"成交后优先使用结构位："+str(target) if target is not None else
             "无有效结构位；成交后按0.7%名义价值净利润底线兜底"}
-    reason="候选通过："+names[channel] if candidate else "等待"+("做多" if side=="BUY" else "做空")+"形态；4小时/1小时只作背景，不能单独否决本方向"
+    reason="候选通过："+names[channel] if candidate else "等待"+("做多" if side=="BUY" else "做空")+"形态；4小时方向优先，4小时不明确时参考1小时；逆势仅允许15分钟扫流动性反转+5分钟强确认"
     return {"status":"SIGNAL" if candidate else "WAIT","side":side,"reason":reason,
         "dominantTrend":dominant_trend,"isCountertrend":bool(countertrend),
         "checks":checks,"channels":channels,"signal":candidate,"entryChannel":channel,
@@ -318,14 +321,19 @@ def _evaluate(c4h,c1h,c15,c5=None,c1m=None):
     elif close1<e20_1 and e20_1<=e50_1: bias1="BEARISH"
     else: bias1="NEUTRAL"
     location=_price_location(c1h,c15,price)
+    dominant_trend=(trend if trend in ("BUY","SELL") else
+                    "BUY" if bias1=="BULLISH" else
+                    "SELL" if bias1=="BEARISH" else None)
+    dominant_label={"BUY":"偏多","SELL":"偏空"}.get(dominant_trend,"未形成明确主方向")
     side_diags={}; candidates=[]
     for side in ("BUY","SELL"):
         item=_side_evaluation(side,trend,bias1,c1h,c15,c5,c1m,price,e50,e200,e20_1,e50_1,location)
         side_diags[side]=item
         if item.get("signal"): candidates.append(item["signal"])
     first=candidates[0] if candidates else None
-    checks={"4小时主趋势":"仅作背景，不否决反向短线；"+("偏多" if trend=="BUY" else "偏空" if trend=="SELL" else "方向不明确"),
-        "1小时趋势背景":"仅作结构/空间参考；"+("偏多" if bias1=="BULLISH" else "偏空" if bias1=="BEARISH" else "中性/数据不足"),
+    checks={"4小时主趋势":"方向优先级最高；"+("偏多" if trend=="BUY" else "偏空" if trend=="SELL" else "方向不明确"),
+        "1小时趋势背景":"仅在4小时方向不明确时作为趋势备选；"+("偏多" if bias1=="BULLISH" else "偏空" if bias1=="BEARISH" else "中性/数据不足"),
+        "趋势方向约束":"主方向"+dominant_label+"；逆势只允许15分钟扫流动性反转+5分钟强确认，普通逆势突破/回踩不触发",
         "价格位置":location.get("label","区间位置不可用"),
         "15分钟入场形态":"多空至少一侧出现有效形态" if candidates else "多空均等待15分钟入场形态",
         "5分钟辅助确认":"通过：至少一侧5分钟确认有效" if candidates else "等待对应方向5分钟确认",
@@ -337,7 +345,7 @@ def _evaluate(c4h,c1h,c15,c5=None,c1m=None):
         "sideDiagnostics":side_diags,"target":first.get("targetStructure") if first else None,
         "structureTargetPrice":first.get("targetStructure") if first else None,
         "trend4h":trend,"bias1h":bias1,
-        "dominantTrend":(trend if trend in ("BUY","SELL") else "BUY" if bias1=="BULLISH" else "SELL" if bias1=="BEARISH" else None),
+        "dominantTrend":dominant_trend,
         "ema50_4h":e50,"ema200_4h":e200,
         "ema20_1h":e20_1,"ema50_1h":e50_1,
         "ema9_15m":side_diags["BUY"]["indicators"]["ema9_15m"],

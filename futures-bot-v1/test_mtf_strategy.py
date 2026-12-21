@@ -84,7 +84,7 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
         a,b,x,y=scenario("BUY","breakout")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"SHORT_TERM_BREAKOUT"
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"SHORT_TERM_BREAKOUT")
         self.assertEqual(r["signal"]["trigger5"],"5M_MICRO_BREAKOUT")
     def test_reversal_waits_for_5m_soft_confirmation(self):
         a,b,x,y=scenario("BUY","wait5")
@@ -109,6 +109,15 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
         self.assertEqual(_structural_target_1h(rows,"BUY",100,8),110)
         self.assertEqual(_structural_target_1h(rows,"SELL",100,8),90)
         self.assertAlmostEqual(execution_levels("BUY",48000,49000)["stop"],47600)
+    def test_1h_becomes_primary_when_4h_direction_is_unclear(self):
+        a,b,x,y=scenario("SELL","breakout")
+        b=[candle(i*3600000,120-i*.2,121-i*.2,119-i*.2,120-i*.2,3600000) for i in range(100)]
+        with patch.object(mtf_strategy,"_trend_direction",return_value=(None,None,None)):
+            r=mtf_strategy._evaluate(a,b,x,y)
+        self.assertEqual(r["dominantTrend"],"SELL")
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"SIGNAL")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"WAIT")
+
     def test_higher_timeframe_shortage_is_context_only(self):
         _,_,c15,c5=scenario("BUY")
         with patch.object(mtf_strategy,"_trend_direction",return_value=(None,None,None)):
