@@ -37,6 +37,24 @@ HEDGE_MODE=False
 def market_stream_status():
     return MARKET_STREAM.snapshot() if MARKET_STREAM else {"provider":"Binance USD-M WebSocket","connected":False,"fresh":False,"reason":"not_started"}
 
+def record_cycle_error(state, exc):
+    """Record a failed polling cycle without latching the worker or disabling live mode.
+
+    A failed read/scan cycle means no new signal or order this round. The next
+    scheduled cycle retries normally. Durable pending-order reconciliation and
+    position/TP integrity checks retain their dedicated handling inside tick().
+    """
+    reason=type(exc).__name__+": "+str(exc)[:180]
+    state["last_cycle_error"]={"reason":reason,"at":dt.datetime.now(dt.timezone.utc).isoformat()}
+    scan=dict(state.get("last_scan") or {})
+    scan.update({"status":"WAIT","reason":"本轮接口或运行异常，未产生新开仓/补仓订单；等待下一轮重试："+reason,
+                 "updatedAt":int(time.time())})
+    state["last_scan"]=scan
+    persist(state)
+    bot.log("futures_live_cycle_error_non_latching",errorClass=type(exc).__name__,
+            error=str(exc)[:240],traceback=traceback.format_exc()[-3500:])
+    return reason
+
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
             "add_entry_eligibility":{},"add_entry_history":[],
@@ -1583,10 +1601,11 @@ def main():
     while True:
         try:tick(api,state,hedge)
         except Exception as exc:
-            reason="Live cycle failure: "+type(exc).__name__+": "+str(exc)[:120]
-            halt(state,reason)
-            bot.log("futures_live_cycle_error",errorClass=type(exc).__name__,
-                    error=str(exc)[:240],traceback=traceback.format_exc()[-3500:])
+            # A failed polling cycle is not a strategy risk lock. Do not latch
+            # state["halt"] and do not switch off the owner's live-order control.
+            # The next cycle retries; uncertain orders and TP integrity remain
+            # guarded by their explicit reconciliation paths inside tick().
+            record_cycle_error(state,exc)
         time.sleep(bot.LOOP_SECONDS)
 
 def add_entry_monitor_snapshot(state,quotes):
