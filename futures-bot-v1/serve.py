@@ -66,6 +66,9 @@ def worker():
     try:
         if bot.MODE=="live":
             live_control.disarm_at_startup()  # A restart must never auto-enable real money orders.
+            # Clear only stale global latches created by transient cycle exceptions
+            # before preflight performs any Binance network request.
+            live_engine.clear_legacy_transient_cycle_halt()
         # No outbound requests during Binance 418 cooldown. After expiry, allow a
         # one-off test order permission check (does not enter matching engine).
         check=assess(allow_trade_test=bot.MODE in ("paper","live"))
