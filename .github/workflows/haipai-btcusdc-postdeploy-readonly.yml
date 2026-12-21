@@ -291,4 +291,4 @@ jobs:
           PY
 
 # Run after backend rollout; all production checks are read-only.
-# Manual read-only diagnostic refresh for V3.5 reversal-entry release verification.
+# Manual read-only V4 release acceptance after backend and frontend rollout; Binance state remains read-only.
