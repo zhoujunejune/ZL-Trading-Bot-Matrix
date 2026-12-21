@@ -45,7 +45,11 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <div class="box"><small>真实 USDC 可用</small><b id="usdc">—</b></div>
 </div><div class="muted" id="blocker" style="margin-top:10px"></div></section>
 <section class="card"><h2>BTCUSDC 行情（实时价格）</h2><div id="prices" class="grid">加载中…</div>
-<small>只监控 BTCUSDC 一个交易品种；最多一笔机器人记录的实盘持仓。关闭开关只停止新的开仓，不会替你平仓。</small></section>
+<small>只监控 BTCUSDC 一个交易品种；持仓上限维持原配置。关闭开关只停止新的开仓，不会替你平仓。</small></section>
+<section class="card"><h2>超短线新开仓 · 多空独立扫描</h2><div class="grid">
+<div class="box"><small>多头 BUY</small><b id="buy-entry-signal">等待扫描</b><small id="buy-entry-detail">等待服务器诊断</small></div>
+<div class="box"><small>空头 SELL</small><b id="sell-entry-signal">等待扫描</b><small id="sell-entry-detail">等待服务器诊断</small></div></div>
+<p class="muted" id="entry-scan-summary" style="margin-top:12px">4小时和1小时只作背景；15分钟识别形态，5分钟确认；补仓规则独立。</p></section>
 <section class="card"><h2>交易所实盘持仓（机器人止盈 / 手动止损）</h2><div id="positions">加载中…</div>
 <small>仅显示机器人已记录并核对的持仓。显示价格和浮动盈亏为估算，订单成交以币安记录为准。</small></section>
 <section class="card"><h2>近期实盘平仓记录</h2><div id="trades">加载中…</div>
@@ -85,6 +89,15 @@ async function refresh(){
    const q=prices[k]||{};
    return '<div class="box"><small>'+esc(k)+'</small><b>'+fmt(q.price)+'</b><small>'+ (q.stale?"行情过期":"行情有效")+'</small></div>';
   }).join("");
+  const scan=d.liveSignal||{},sides=scan.newEntryDiagnostics?.sideDiagnostics||{};
+  for(const [side,prefix] of [["BUY","buy"],["SELL","sell"]]){
+   const item=sides[side]||{},candidate=item.signal||null;
+   const status=item.status==="SIGNAL"&&item.signalFresh!==false?"有效候选":item.status==="STALE"?"形态已过期":"等待条件";
+   const channel=({TREND_CONTINUATION:"趋势延续",TREND_PULLBACK:"顺势回踩",COUNTERTREND_REVERSAL:"短线反转",SHORT_TERM_BREAKOUT:"短线突破"})[item.entryChannel]||"未形成通道";
+   $(prefix+"-entry-signal").textContent=status+" · "+channel;
+   $(prefix+"-entry-detail").textContent=candidate?("信号价 "+fmt(candidate.price)+" · "+(candidate.setup15||"")):(item.reason||"等待该方向信号");
+  }
+  $("entry-scan-summary").textContent=(scan.reason||"等待新开仓扫描")+" · "+(scan.strategyVersion||d.strategyVersion||"策略版本待确认");
   const poses=d.positionDetails||[];
   $("positions").innerHTML=poses.length?poses.map(p=>
    '<div class="box" style="margin:8px 0"><div class="row"><strong>'+esc(p.symbol)+'</strong><strong class="'+(p.side==="BUY"?"good":"bad")+'">'+(p.side==="BUY"?"多单":"空单")+'</strong></div>'+

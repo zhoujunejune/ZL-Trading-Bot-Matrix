@@ -1335,6 +1335,28 @@ def tick(api,state,hedge):
         new_by_side={x["side"]:x for x in new_candidates}
         stale_new_count=len(raw_new_candidates)-len(new_candidates)
         diag=strategy_diagnose(c4h,c1h,c15,c5)
+        # Per-side candidate freshness is separate from the existing add-entry monitor.
+        side_diags=diag.setdefault("sideDiagnostics",{})
+        for entry_side in ("BUY","SELL"):
+            side_diag=side_diags.get(entry_side)
+            if not isinstance(side_diag,dict): continue
+            fresh_candidate=new_by_side.get(entry_side)
+            raw_candidate=side_diag.get("signal")
+            side_diag["signalFresh"]=bool(fresh_candidate)
+            if fresh_candidate:
+                side_diag["status"]="SIGNAL"
+                side_diag["signal"]=fresh_candidate
+                side_diag["reason"]="有效新开仓候选："+str(fresh_candidate.get("setup") or fresh_candidate.get("entryChannel"))
+            elif raw_candidate:
+                side_diag["status"]="STALE"
+                side_diag["signal"]=None
+                side_diag["reason"]="形态出现但已超出15分钟/5分钟有效窗口，本轮不允许执行"
+        diag["signals"]=list(new_by_side.values())
+        diag["signalSides"]=list(new_by_side.keys())
+        diag["signal"]=next(iter(new_by_side.values()),None)
+        diag["side"]=diag["signal"]["side"] if diag["signal"] else None
+        diag["status"]="SIGNAL" if new_by_side else "WAIT"
+        diag["reason"]=("多空独立候选："+", ".join(new_by_side.keys()) if new_by_side else "多空新开仓扫描完成，当前无有效候选")
         add_diagnostics=user_add_signals(c15,c5,now_ms)
         gate_price=float(api.mark(sym))
         add_by_side={}
@@ -1449,6 +1471,8 @@ def tick(api,state,hedge):
             "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
             "addEntryVolatility":volatility_reference,
             "staleStrategySignalsDiscarded":stale_new_count,
+            "entryStrategyMode":"DUAL_SIDE_INDEPENDENT_V4",
+            "newEntryCandidates":new_candidates,
             "newEntryDiagnostics":diag,
             "addEntryDiagnostics":add_diagnostics,
             "newEntrySignalSides":list(new_by_side.keys())}

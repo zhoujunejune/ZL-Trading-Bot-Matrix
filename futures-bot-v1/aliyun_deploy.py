@@ -11,7 +11,7 @@ import time
 
 REGION="ap-southeast-1"
 INSTANCE="bc690db99d43448ea0aed4b55547aafc"
-REPO="https://github.com/zhoujunejune/pikpakzl.git"
+REPO="https://github.com/zhoujunejune/ZL-Trading-Bot-Matrix.git"
 BRANCH="hotfix/haipai-tp4130-production-20261212"
 
 def main():

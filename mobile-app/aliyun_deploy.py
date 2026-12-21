@@ -40,7 +40,7 @@ rollback() {
 }
 trap 'code=$?; failed_command=$BASH_COMMAND; rollback "$code" "$failed_command"' ERR
 for f in index.html app.js manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png; do
-  curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/pikpakzl/$APP_SHA/mobile-app/$f" -o "$STAGE/$f"
+  curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/ZL-Trading-Bot-Matrix/$APP_SHA/mobile-app/$f" -o "$STAGE/$f"
 done
 python3 - "$STAGE" "$APP_SHA" <<'PY'
 from pathlib import Path

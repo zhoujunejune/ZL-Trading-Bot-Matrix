@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.7.0"; // Add-entry V2 handoff, soft 5m confirmation and chase guard.
+const APP_VERSION="1.8.0"; // BTCUSDC dual-side scalp V4 diagnostics.
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
 let EVENT10_FREQ_OPTIMIZED_VERSION=null; // Adopt only the version confirmed by both live APIs.
@@ -640,7 +640,26 @@ function renderFuturesStatus(s){
  const candleCounts=scan.klineCount||{}, required=scan.requiredKlines||{};
  const countText=["4h","1h","15m","5m"].map(tf=>tf+" "+(candleCounts[tf]??0)+"/"+(required[tf]??"—")+"根").join(" · ");
  put("futuresSignalReason",(scan.reason||"等待策略条件")+" · "+countText+(scanTime==="尚无扫描时间"?"":" · 更新于 "+scanTime));
- const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
+   const v4Diag=scan.newEntryDiagnostics||{},v4Sides=v4Diag.sideDiagnostics||scan.sideDiagnostics||{};
+  const v4Candidates=Array.isArray(scan.newEntryCandidates)?scan.newEntryCandidates:[];
+  const v4Names={TREND_CONTINUATION:"趋势延续",TREND_PULLBACK:"顺势回踩",COUNTERTREND_REVERSAL:"逆势短线反转",SHORT_TERM_BREAKOUT:"短线结构突破"};
+  const v4Price=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  for(const [side,signalId,detailId] of [["BUY","futuresBuyEntrySignal","futuresBuyEntryDetails"],["SELL","futuresSellEntrySignal","futuresSellEntryDetails"]]){
+   const item=v4Sides[side]||{},candidate=v4Candidates.find(x=>x.side===side)||item.signal||null;
+   const fresh=item.signalFresh!==false&&candidate!==null;
+   const stateText=item.status==="SIGNAL"&&fresh?"有效候选":item.status==="STALE"?"形态已过期":"等待条件";
+   put(signalId,stateText+" · "+(v4Names[item.entryChannel||candidate?.entryChannel]||"未形成通道"));
+   put(detailId,[candidate?("形态："+(candidate.setup15||candidate.setup||"")+"；信号价："+v4Price(candidate.price)):null,
+     item.reason||"等待该方向独立信号",item.checks?.["5分钟辅助确认"]||null].filter(Boolean).join("；"));
+  }
+  const v4SignalSides=Array.isArray(scan.newEntrySignalSides)?scan.newEntrySignalSides:(v4Diag.signalSides||[]);
+  put("futuresSignalStatus","[超短线双向V4] "+(scan.status==="SIGNAL"?"已形成有效候选":"等待多空独立条件"));
+  put("futuresSignalSide",v4SignalSides.length===2?"多空均有候选":v4SignalSides.includes("BUY")?"做多候选":v4SignalSides.includes("SELL")?"做空候选":"暂无新开仓候选");
+  put("futuresSignalPrices",v4SignalSides.length?v4SignalSides.map(side=>(side==="BUY"?"多 ":"空 ")+v4Price(v4Candidates.find(c=>c.side===side)?.price)).join(" / "):"— / "+v4Price(scan.lastPrice));
+  put("futuresSignalStops","V4超短线双向新开仓：趋势延续、顺势回踩、逆势短线反转、短线结构突破。4小时和1小时只作背景，15分钟识别形态，5分钟确认。补仓仍独立使用6.5%/8.5%距离及原补仓信号；止盈规则不变，机器人不设置止损。");
+  const v4Rows=[["futuresTrendPath","趋势延续"],["futuresPullbackPath","顺势回踩"],["futuresReversalPath","逆势反转"],["futuresBreakoutPath","短线突破"]];
+  for(const [id,key] of v4Rows)put(id,["BUY","SELL"].map(side=>(side==="BUY"?"多":"空")+"："+((v4Sides[side]?.channels||{})[key]||"未触发")).join("；"));
+  const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
  put("futuresBollingerContext","4小时EMA50/200 "+priceFmt(scan.ema50_4h)+" / "+priceFmt(scan.ema200_4h)+" · 1小时EMA20/50 "+priceFmt(scan.ema20_1h)+" / "+priceFmt(scan.ema50_1h));
  put("futuresTargetPrice",priceFmt(scan.structureTargetPrice??scan.targetPrice??scan.signal?.targetStructure));
  const estimatedTp=scan.estimatedTakeProfitPrice;

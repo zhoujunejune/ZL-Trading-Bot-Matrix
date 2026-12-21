@@ -66,7 +66,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
-  assert.ok(js.includes('V3.6新开仓分三路'));
+  assert.ok(js.includes('V4超短线双向新开仓'));
   assert.ok(js.includes('补仓独立判断，距离门槛6.5%/8.5%'));
 });
 
@@ -147,7 +147,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.7.0"'));
+  assert.ok(js.includes('APP_VERSION="1.8.0"'));
   assert.ok(js.includes('m.activation.requiredDistancePct'));
   assert.ok(js.includes('m.activation.distancePct'));
 });
@@ -167,17 +167,20 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.7.0"'));
+  assert.ok(js.includes('APP_VERSION="1.8.0"'));
 });
 
 
-test("V3.6 UI identifies the active strategy version and exposes all three new-entry paths",()=>{
- assert.ok(js.includes('"波段V3.6（趋势+回踩+反转）"'));
- for(const id of ["futuresTrendPath","futuresPullbackPath","futuresReversalPath"]) assert.ok(html.includes('id="'+id+'"'),id);
- for(const field of ["scan.trendPullback15m","scan.trendPullbackConfirmed5m","scan.reversalSide","scan.reversalConfirmed5m","TREND_PULLBACK","BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR"]) assert.ok(js.includes(field),field);
- assert.ok(js.includes("V3.6新开仓分三路"));
- assert.ok(html.includes("V3.6 顺势回踩通道"));
-});
+test("V4 UI exposes independent BUY/SELL diagnostics and four entry channels",()=>{
+ assert.ok(js.includes("BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR"));
+ for(const id of ["futuresBuyEntrySignal","futuresBuyEntryDetails","futuresSellEntrySignal","futuresSellEntryDetails",
+  "futuresTrendPath","futuresPullbackPath","futuresReversalPath","futuresBreakoutPath"])
+  assert.ok(html.includes('id="'+id+'"'),id);
+ for(const field of ["newEntryDiagnostics","sideDiagnostics","newEntrySignalSides","newEntryCandidates","COUNTERTREND_REVERSAL","SHORT_TERM_BREAKOUT"])
+  assert.ok(js.includes(field),field);
+ assert.ok(html.includes("4小时趋势背景（不作反向否决）"));
+ assert.ok(html.includes("逆势短线反转通道（多空）"));
+});;
 
 test("V3.2 UI separates the new-entry and add-entry signal explanations",()=>{
  assert.ok(js.includes('独立信号V3.2'));
