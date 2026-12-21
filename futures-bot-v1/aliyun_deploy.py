@@ -82,6 +82,72 @@ if p.exists():
 print('DEPLOY_SAFE_RESTART_CHECK=PASS')
 PY
 bash futures-bot-v1/install_aliyun.sh
+# A successful installer exit is not a release confirmation. Verify the exact immutable
+# SHA actually used by systemd, and match the strategy constant exposed by the live API.
+python3 - <<'PY'
+import json, re, subprocess, time, urllib.request
+from pathlib import Path
+expected_commit = "{sha}"
+expected_wd = "/opt/zl-futures-bot/releases/" + expected_commit
+source = Path("futures-bot-v1/mtf_strategy.py").read_text()
+match = re.search(r'^STRATEGY_VERSION\\s*=\\s*"([^"]+)"', source, re.M)
+if not match:
+    raise SystemExit("PRODUCTION_RELEASE_VERIFY_FAILED: strategy version constant missing")
+expected_strategy = match.group(1)
+last_error = None
+deadline = time.monotonic() + 90
+while time.monotonic() < deadline:
+    try:
+        active = subprocess.check_output(
+            ["systemctl", "is-active", "zl-futures-bot-paper.service"], text=True
+        ).strip()
+        wd = subprocess.check_output(
+            ["systemctl", "show", "zl-futures-bot-paper.service",
+             "-p", "WorkingDirectory", "--value"], text=True
+        ).strip()
+        exec_start = subprocess.check_output(
+            ["systemctl", "show", "zl-futures-bot-paper.service",
+             "-p", "ExecStart", "--value"], text=True
+        ).strip()
+        if active != "active":
+            raise RuntimeError("SYSTEMD_NOT_ACTIVE:" + active)
+        if wd != expected_wd:
+            raise RuntimeError("WORKING_DIRECTORY_MISMATCH:" + wd)
+        actual_commit = subprocess.check_output(
+            ["git", "-C", wd, "rev-parse", "HEAD"], text=True
+        ).strip()
+        if actual_commit != expected_commit:
+            raise RuntimeError("RUNNING_SHA_MISMATCH:" + actual_commit)
+        if "futures-bot-v1/serve.py" not in exec_start:
+            raise RuntimeError("EXECSTART_MISMATCH:" + exec_start[:180])
+        with urllib.request.urlopen("http://127.0.0.1:10000/status", timeout=5) as response:
+            status = json.loads(response.read().decode("utf-8"))
+        stream = status.get("marketStream") or dict()
+        klines = stream.get("klines") or dict()
+        if status.get("mode") != "live":
+            raise RuntimeError("API_MODE_MISMATCH")
+        if status.get("strategyVersion") != expected_strategy:
+            raise RuntimeError("API_STRATEGY_VERSION_MISMATCH:" + str(status.get("strategyVersion")))
+        if status.get("liveTradingEnabled") is not False:
+            raise RuntimeError("LIVE_SWITCH_NOT_OFF")
+        if status.get("workerRunning") is not True or status.get("workerError") not in (None, ""):
+            raise RuntimeError("WORKER_NOT_HEALTHY")
+        if not (stream.get("connected") is True and stream.get("fresh") is True
+                and stream.get("markPriceStreamConnected") is True):
+            raise RuntimeError("MARKET_STREAM_NOT_FRESH")
+        if not all((klines.get(tf) or dict()).get("fresh") is True
+                   for tf in ("5m", "15m", "1h", "4h")):
+            raise RuntimeError("KLINE_STREAM_NOT_FRESH")
+        print("PRODUCTION_RELEASE_SHA_VERIFIED=true")
+        print("PRODUCTION_STRATEGY_VERSION_VERIFIED=" + expected_strategy)
+        print("PRODUCTION_SERVICE_AND_API_VERIFIED=true")
+        break
+    except Exception as exc:
+        last_error = type(exc).__name__ + ":" + str(exc)[:180]
+        time.sleep(2)
+else:
+    raise SystemExit("PRODUCTION_RELEASE_VERIFY_FAILED:" + str(last_error))
+PY
 # Risk-lock recovery is deliberately excluded from deployment. Existing halt state is preserved.
 # Read-only production market-stream diagnostic via the local status endpoint.
 python3 - <<'PY'

@@ -1,6 +1,6 @@
 name: Haipai BTCUSDC post-deploy read-only verification
 # Includes a read-only assertion for the live dashboard TP diagnostics contract.
-# Read-only verification for BTCUSDC V3.6 trend pullback plus 15m sweep-reversal entry diagnostics and directional add-entry strategies.
+# Read-only verification for BTCUSDC V4 dual-side scalp entry diagnostics and directional add-entry strategies.
 # Post-release verification trigger: run after backend rollout to inspect the final immutable release.
 # Verify the exact deployed release SHA and current API strategy contract after rollout.
 on:
@@ -8,7 +8,6 @@ on:
     branches: [hotfix/haipai-tp4130-production-20261212]
     paths:
       - '.github/workflows/haipai-btcusdc-postdeploy-readonly.yml'
-      - 'futures-bot-v1/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
+    if: ${{ github.event_name == 'workflow_dispatch' || !contains(toJSON(github.event.commits), 'futures-bot-v1/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -154,7 +154,7 @@ jobs:
               assert status['strategyVersion']=='BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
               diag=live_signal.get('newEntryDiagnostics') or {}
               assert set((diag.get('sideDiagnostics') or {}).keys())=={'BUY','SELL'}, 'NEW_ENTRY_DUAL_SIDE_DIAGNOSTICS_MISSING'
-              assert diag.get('entryModel')=='V4_DUAL_SIDE_TREND_CONTINUATION_PULLBACK_REVERSAL_BREAKOUT_15M_5M', 'NEW_ENTRY_MODEL_MISMATCH'
+              assert live_signal.get('entryStrategyMode')=='DUAL_SIDE_INDEPENDENT_V4', 'NEW_ENTRY_MODEL_MISMATCH'
               live_signal=d.get('liveSignal') or {}
               add_monitor=d.get('addEntryMonitor') or {}
               assert isinstance(add_monitor,dict), 'ADD_ENTRY_MONITOR_MISSING'
