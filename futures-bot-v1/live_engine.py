@@ -1473,7 +1473,7 @@ def tick(api,state,hedge):
             "marketStream":stream_quote,"candleDataSources":dict(api.candle_sources),
             "addEntryVolatility":volatility_reference,
             "staleStrategySignalsDiscarded":stale_new_count,
-            "entryStrategyMode":"DUAL_SIDE_INDEPENDENT_V4_1",
+            "entryStrategyMode":"DUAL_SIDE_TREND_PRIORITY_V4_2",
             "newEntryCandidates":new_candidates,
             "newEntryDiagnostics":diag,
             "addEntryDiagnostics":add_diagnostics,

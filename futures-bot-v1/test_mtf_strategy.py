@@ -13,13 +13,17 @@ def scenario(side,kind="sweep"):
         c5[-1]=candle(39*300000,100,108 if kind=="breakout" else 107,99,107 if kind=="breakout" else 106,300000)
         if kind=="wait5": c5[-1]=candle(39*300000,101,102,98,99,300000)
     else:
-        c15[-1]=candle(99*900000,100,111,97,99,900000)
-        c5[-1]=candle(39*300000,100,101,93,94,300000)
+        if kind=="breakout":
+            c15[-1]=candle(99*900000,100,104,90,94,900000)
+            c5[-1]=candle(39*300000,100,101,93,94,300000)
+        else:
+            c15[-1]=candle(99*900000,100,111,97,99,900000)
+            c5[-1]=candle(39*300000,100,101,93,94,300000)
     return c4,c1,c15,c5
 
-class DualSideScalpV4_1Tests(unittest.TestCase):
+class DualSideScalpV4_2Tests(unittest.TestCase):
     def test_strategy_version_matches_live_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_1_DUAL_SIDE_LOCATION_AWARE_15M_5M_1M_AUX_TP_PCT_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_closed_candles_and_insufficient_data(self):
         row=candle(61000,100,103,99,102,60000);d=diagnose([row],[row],[row],now_ms=60000)
@@ -43,11 +47,44 @@ class DualSideScalpV4_1Tests(unittest.TestCase):
             r=mtf_strategy._evaluate(a,b,x,y)
         self.assertEqual(r["sideDiagnostics"]["SELL"]["entryChannel"],"COUNTERTREND_REVERSAL")
         self.assertEqual(r["signal"]["side"],"SELL")
-    def test_short_term_breakout_requires_15m_structure_and_5m_micro_break(self):
+    def test_bearish_primary_trend_blocks_routine_long_breakout(self):
         a,b,x,y=scenario("BUY","breakout")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"SHORT_TERM_BREAKOUT")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"WAIT")
+        self.assertIsNone(r["sideDiagnostics"]["BUY"]["signal"])
+        self.assertTrue(r["sideDiagnostics"]["BUY"]["isCountertrend"])
+
+    def test_bullish_primary_trend_blocks_routine_short_breakout(self):
+        a,b,x,y=scenario("SELL","breakout")
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",110.0,105.0)):
+            r=mtf_strategy._evaluate(a,b,x,y)
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"WAIT")
+        self.assertIsNone(r["sideDiagnostics"]["SELL"]["signal"])
+        self.assertTrue(r["sideDiagnostics"]["SELL"]["isCountertrend"])
+
+    def test_4h_primary_trend_takes_priority_over_conflicting_1h_context(self):
+        a,b,x,y=scenario("BUY","breakout")
+        b=[candle(i*3600000,120-i*.2,121-i*.2,119-i*.2,120-i*.2,3600000) for i in range(100)]
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)):
+            r=mtf_strategy._evaluate(a,b,x,y)
+        self.assertEqual(r["dominantTrend"],"BUY")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"WAIT")
+
+    def test_countertrend_sweep_requires_strong_5m_confirmation(self):
+        a,b,x,y=scenario("BUY")
+        y[-1]=candle(39*300000,100,107,99,101,300000)
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
+            r=mtf_strategy._evaluate(a,b,x,y)
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"WAIT")
+        self.assertIsNone(r["sideDiagnostics"]["BUY"]["signal"])
+
+    def test_short_term_breakout_requires_15m_structure_and_5m_micro_break(self):
+        a,b,x,y=scenario("BUY","breakout")
+        with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",105.0,100.0)):
+            r=mtf_strategy._evaluate(a,b,x,y)
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"SHORT_TERM_BREAKOUT"
         self.assertEqual(r["signal"]["trigger5"],"5M_MICRO_BREAKOUT")
     def test_reversal_waits_for_5m_soft_confirmation(self):
         a,b,x,y=scenario("BUY","wait5")

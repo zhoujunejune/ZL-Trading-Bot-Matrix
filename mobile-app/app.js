@@ -1,8 +1,8 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.9.0"; // BTCUSDC dual-side location-aware scalp V4.1 diagnostics.
-const FUTURES_V4_1_STRATEGY_VERSION="BTCUSDC_SCALP_V4_1_DUAL_SIDE_LOCATION_AWARE_15M_5M_1M_AUX_TP_PCT_FLOOR";
+const APP_VERSION="1.10.0"; // BTCUSDC trend-priority dual-side scalp V4.2 diagnostics.
+const FUTURES_V4_2_STRATEGY_VERSION="BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR";
 const FUTURES_V4_STRATEGY_VERSION="BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR";
 const $=id=>document.getElementById(id);
 const state={busy:false,manualBusy:false,lastEvent:[],eventRecords:[],eventTotal:0,eventPageSize:25,eventHistoryBusy:false,eventHistorySignature:'',homeHistorySignature:'',eventHistoryError:null,eventRefreshBusy:false,eventOnline:false,eventLedgerOnline:false,eventLedgerLastSyncAt:0,eventLedgerSettledCount:null,eventLastStatus:null,eventLastStatusAt:null,eventLastError:null,eventEpoch:0,eventFetchController:null,eventRetryTimer:null,eventRetryDelayMs:1200,eventLastResumeAt:0,eventLifecycle:"foreground"};
@@ -603,7 +603,7 @@ function renderFuturesStatus(s){
  const scan=s.liveSignal||{};
  const scanLabels={WAIT:"等待策略条件",SIGNAL:scan.addEntryGate?.allowed===false?"策略信号通过，等待补仓资格":"已形成候选信号",CANDIDATE:"候选信号核验中",ORDERING:"正在提交订单",POSITION_OPEN:"已有持仓/已开仓",BLOCKED:"暂不允许开仓"};
  const strategyVersion=String(scan.strategyVersion||scan.signal?.strategy_version||s.strategyVersion||"");
- const strategyLabel=strategyVersion===FUTURES_V4_1_STRATEGY_VERSION?"超短线双向V4.1（位置识别）":strategyVersion===FUTURES_V4_STRATEGY_VERSION?"超短线双向V4（多空独立）":/BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR/.test(strategyVersion)?"波段V3.6（趋势+回踩+反转）":/BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM/.test(strategyVersion)?"补仓信号V2":/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
+ const strategyLabel=strategyVersion===FUTURES_V4_2_STRATEGY_VERSION?"超短线双向V4.2（趋势优先）":strategyVersion===FUTURES_V4_STRATEGY_VERSION?"超短线双向V4（多空独立）":/BTCUSDC_SWING_V3_6_TREND_PULLBACK_15M_5M_CONFIRM_TP_PCT_FLOOR/.test(strategyVersion)?"波段V3.6（趋势+回踩+反转）":/BTCUSDC_ADD_V2_15M_PRIMARY_5M_SOFT_CONFIRM/.test(strategyVersion)?"补仓信号V2":/BTCUSDC_SWING_V3_2_INDEPENDENT_NEW_ADD_15M_5M_TP1H/.test(strategyVersion)?"独立信号V3.2":/BTCUSDC_SWING_V3_1_4H_TREND_1H_CONTEXT_15M_MULTI_SETUP_5M_MULTI_TRIGGER_TP1H/.test(strategyVersion)?"波段V3.1":/BTCUSDC_SWING_V2_4H_TREND_1H_RECENT_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V2":/BTCUSDC_SWING_V1_4H_TREND_1H_PULLBACK_15M_CONFIRM_TP1H/.test(strategyVersion)?"波段V1":(strategyVersion||"版本待确认");
  put("futuresSignalStatus","["+strategyLabel+"] "+(scanLabels[scan.status]||"等待实盘扫描"));
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -663,10 +663,10 @@ function renderFuturesStatus(s){
      candidate?.entryQualityScore!==undefined?("位置评分："+candidate.entryQualityScore):null].filter(Boolean).join("；"));
   }
   const v4SignalSides=Array.isArray(scan.newEntrySignalSides)?scan.newEntrySignalSides:(v4Diag.signalSides||[]);
-  put("futuresSignalStatus","[超短线双向"+(strategyVersion===FUTURES_V4_1_STRATEGY_VERSION?"V4.1":"V4")+"] "+(scan.status==="SIGNAL"?"已形成有效候选":"等待多空独立条件"));
+  put("futuresSignalStatus","[超短线双向"+(strategyVersion===FUTURES_V4_2_STRATEGY_VERSION?"V4.2":"V4")+"] "+(scan.status==="SIGNAL"?"已形成有效候选":"等待多空独立条件"));
   put("futuresSignalSide",v4SignalSides.length===2?"多空均有候选":v4SignalSides.includes("BUY")?"做多候选":v4SignalSides.includes("SELL")?"做空候选":"暂无新开仓候选");
   put("futuresSignalPrices",v4SignalSides.length?v4SignalSides.map(side=>(side==="BUY"?"多 ":"空 ")+v4Price(v4Candidates.find(c=>c.side===side)?.price)).join(" / "):"— / "+v4Price(scan.lastPrice));
-  put("futuresSignalStops","V4.1位置感知双向新开仓：趋势延续、顺势回踩、逆势反转、15分钟结构突破、5分钟回踩。4小时/1小时只作背景，15分钟形成形态、5分钟确认；1分钟仅辅助定位，不作为开仓门槛。价格高低位用于候选质量评分，不单独拦截信号。补仓独立判断，距离门槛6.5%/8.5%；止盈规则不变，机器人不设置止损。");
+  put("futuresSignalStops","V4.2趋势优先双向新开仓：4小时方向优先，4小时不明确时参考1小时；顺势通道包含趋势延续、顺势回踩、15分钟结构突破、5分钟回踩。逆势开仓必须同时满足15分钟扫流动性反转和5分钟强确认，普通逆势突破/EMA回踩不触发。1分钟仅辅助定位，不作为开仓门槛；价格高低位仅用于候选评分。补仓独立判断，距离门槛6.5%/8.5%；止盈规则不变，机器人不设置止损。");
   const v4Rows=[["futuresTrendPath","趋势延续"],["futuresPullbackPath","顺势回踩"],["futuresReversalPath","逆势反转"],["futuresBreakoutPath","短线突破"],["futuresMicroPullbackPath","5分钟回踩"]];
   for(const [id,key] of v4Rows)put(id,["BUY","SELL"].map(side=>(side==="BUY"?"多":"空")+"："+((v4Sides[side]?.channels||{})[key]||"未触发")).join("；"));
   const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
