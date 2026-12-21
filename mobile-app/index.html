@@ -314,7 +314,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="kvline"><span class="label">每日亏损锁定</span><span class="value">不启用</span></div>
   <div class="kvline"><span class="label">止损次数锁定</span><span class="value" id="futuresLossStreak">不启用（手动出场）</span></div>
   <div class="kvline"><span class="label">今日开仓次数</span><span class="value" id="futuresDailyEntries">—</span></div>
-  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓有三条独立通道：趋势延续、15分钟EMA20顺势回踩+5分钟轻量确认、逆势短线反转与短线结构突破由多空独立通道识别；新开仓按最近12根已收盘1小时K线结构设置止盈
+  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓使用V4四条独立通道：趋势延续、顺势回踩、逆势短线反转、短线结构突破；BUY与SELL独立扫描，4小时和1小时仅作背景，15分钟识别形态、5分钟确认；成交后按已确认1小时结构止盈，并执行0.7%名义价值净利润底线
 ，最低预估净利润为总持仓名义价值的0.7%；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
  </div>
  <div class="card">
