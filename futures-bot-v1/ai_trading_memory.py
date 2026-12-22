@@ -444,6 +444,11 @@ class TradingMemory:
             }
             try:
                 result = self._call_deepseek(context)
+                allowed_case_ids = {item["eventId"] for item in similar}
+                result["supporting_case_ids"] = [
+                    case_id for case_id in result["supporting_case_ids"]
+                    if case_id in allowed_case_ids
+                ]
             except Exception as exc:
                 with conn:
                     conn.execute("""
