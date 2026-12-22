@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.10.0"; // BTCUSDC trend-priority dual-side scalp V4.2 diagnostics.
+const APP_VERSION="1.11.0"; // BTCUSDC trend-priority dual-side scalp V4.2 diagnostics.
 const FUTURES_V4_2_STRATEGY_VERSION="BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR";
 const FUTURES_V4_STRATEGY_VERSION="BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR";
 const $=id=>document.getElementById(id);
@@ -882,7 +882,7 @@ async function refreshFutures(){
 function navigate(page){
  for(const el of document.querySelectorAll(".section-panel"))el.classList.toggle("active",el.id==="panel-"+page);
  for(const el of document.querySelectorAll(".tab"))el.classList.toggle("selected",el.dataset.go===page);
- if(page==="records")void loadMoreEventSignals();
+ if(page==="records")void loadMoreEventSignals();\n if(page==="ai")void refreshAiResearch();
  if(page==="futures")void refreshFutures();
  if(page==="stats"||page==="event10")refreshTradeJournal();
  history.replaceState(null,"","#"+page);
@@ -931,7 +931,65 @@ function configureReverseAlertSetting(){
  });
 }
 
-// User-declared actual trade tally, kept in native Android preferences.
+
+// AI research panel: read-only summary endpoint; no trading controls or order calls.
+let aiResearchBusy=false;
+const aiNumber=v=>Number.isFinite(Number(v))?Number(v).toLocaleString("zh-CN"):"—";
+const aiTime=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?stamp(n):"—";};
+async function refreshAiResearch(){
+ if(aiResearchBusy||document.hidden||!$("panel-ai")?.classList.contains("active"))return;
+ aiResearchBusy=true;
+ const refreshButton=$("aiRefresh");if(refreshButton)refreshButton.disabled=true;
+ try{
+  const r=await fetch("/futures/api/ai-memory",{credentials:"same-origin",cache:"no-store"});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const d=await r.json();
+  if(d.ok!==true)throw Error(d.error||"AI_MEMORY_UNAVAILABLE");
+  const worker=d.worker||{},latest=d.latestDecision||null,t=d.tradeReconciliation||{};
+  put("aiWorkerState",worker.running===true?"运行中":worker.error?"运行异常":"未运行");
+  put("aiWorkerDetail",worker.running===true?"后台影子研究线程已启动":"后台线程未确认运行");
+  put("aiApiState",d.apiConfigured===true?"DeepSeek API 已配置":"未配置 API Key");
+  put("aiModelName",d.model||"—");put("aiStrategyVersion",d.strategyVersion||"—");
+  put("aiLastCycle",aiTime(worker.lastCycleAt));
+  put("aiLastResult",worker.lastResult?.analysis||worker.lastResult?.status||"暂无周期结果");
+  put("aiSignalCases",aiNumber(d.signalCases));put("aiDecisionCount",aiNumber(d.aiDecisions));
+  put("aiPendingCount",aiNumber(d.pendingDecisions));
+  put("aiLatestSide",latest?.candidate_side==="BUY"?"做多候选":latest?.candidate_side==="SELL"?"做空候选":latest?.candidate_side||"—");
+  put("aiLatestAction",latest?.action||"暂无分析");
+  put("aiLatestConfidence",latest?.confidence==null?"—":(Number(latest.confidence)*100).toFixed(1)+"%");
+  put("aiLatestStatus",latest?.status||"—");put("aiLatestTime",aiTime(latest?.created_at_ms));
+  const channels=$("aiChannelStats");channels.replaceChildren();
+  const entries=Object.entries(d.byChannel||{});
+  if(!entries.length)channels.append(node("div","mini","尚未积累到有效信号案例；等待新信号进入 AI 记忆。"));
+  for(const [name,sides] of entries){
+   const card=node("div","record");card.append(node("strong","record-title",name));
+   for(const [side,label] of [["BUY","多头 BUY"],["SELL","空头 SELL"]]){
+    const v=sides?.[side]||{},rate=v.positiveRatePct==null?"样本不足":Number(v.positiveRatePct).toFixed(1)+"%";
+    card.append(node("div","record-note",label+" · 15分钟方向正收益率 "+rate+" · 样本 "+aiNumber(v.sampled15mCount)));
+   }
+   channels.append(card);
+  }
+  put("aiFillCount",aiNumber(t.fillCount));
+  put("aiRealizedPnl",t.realizedPnlComplete===false?"历史不完整":t.netAccountingComplete===false?"净盈亏暂不可用":t.realizedPnlUSDC==null?"等待成交同步":Number(t.realizedPnlUSDC).toFixed(4)+" USDC");
+  put("aiCommission",t.commissionUSDC==null?"—":Number(t.commissionUSDC).toFixed(4)+" USDC");
+  put("aiFunding",t.fundingUSDC==null?"—":Number(t.fundingUSDC).toFixed(4)+" USDC");
+  put("aiCycles",t.fillCount?aiNumber(t.closedCycles)+" 已完成 / "+aiNumber(t.openCycles)+" 未完成":"—");
+  put("aiReconcileNote",t.fillCount?
+   "最后同步："+aiTime(t.lastSyncAtMs)+"；信号归因："+String(t.signalAttribution||"未关联")+"。资金费率按品种汇总，不分配到多空仓位。":
+   "暂无可用成交数据。需服务器具备只读成交历史权限；此页面不会发出交易请求。");
+  put("aiWorkerNote",(worker.error?"Worker 错误："+String(worker.error):worker.running?"AI 研究线程已启动。":"AI 研究线程尚未确认运行。")+
+   (d.apiConfigured?" DeepSeek API 已配置。":" DeepSeek API 未配置，当前不会调用模型。")+
+   " · 影子研究，不参与交易执行。");
+  pill("aiWorkerState",worker.running===true&&!worker.error?"good":worker.error?"bad":"",worker.running===true&&!worker.error?"运行中":worker.error?"运行异常":"未运行");
+ }catch(e){
+  pill("aiWorkerState","bad","暂不可用");
+  put("aiWorkerNote","AI 数据读取失败："+String(e).slice(0,160)+"。请检查永续服务和 AI 记忆接口。");
+  put("aiApiState","未能核验");
+ }finally{
+  aiResearchBusy=false;if(refreshButton)refreshButton.disabled=false;
+ }
+}
+\n// User-declared actual trade tally, kept in native Android preferences.
 // Never infer completed trades from strategy signals or send trades to the server.
 let tradeActionBusy=false;
 function realTradeBridge(){
@@ -1012,13 +1070,13 @@ $("tradeUndoButton").addEventListener("click",()=>doTradeJournalAction("undo"));
 refreshTradeJournal();
 
 for(const btn of document.querySelectorAll("[data-go]"))btn.addEventListener("click",()=>navigate(btn.dataset.go));
-$("futuresRefresh").addEventListener("click",()=>void refreshFutures());
+$("futuresRefresh").addEventListener("click",()=>void refreshFutures());\nif($("aiRefresh"))$("aiRefresh").addEventListener("click",()=>void refreshAiResearch());
 
 
 $("futuresMarginSave").addEventListener("click",()=>void saveFuturesMargin());
 $("futuresLiveOn").addEventListener("click",()=>void futuresLiveControl(true));
 $("futuresLiveOff").addEventListener("click",()=>void futuresLiveControl(false));
-setInterval(()=>{if(location.hash==="#futures"&&!document.hidden)void refreshFutures();},10000);
+setInterval(()=>{if(location.hash==="#futures"&&!document.hidden)void refreshFutures();},10000);\nsetInterval(()=>{if(location.hash==="#ai"&&!document.hidden)void refreshAiResearch();},15000);
 configureReverseAlertSetting();
 $("refresh").addEventListener("click",()=>void refresh());
 $("eRecordScroll").addEventListener("scroll",onEventHistoryScroll,{passive:true});
