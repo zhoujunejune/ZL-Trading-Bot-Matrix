@@ -124,6 +124,15 @@ class BinanceTradeReconciler:
                       entry_type=excluded.entry_type
                 """, (symbol,str(order_id),position_side,source_event_id,strategy_version,
                       entry_channel,entry_type,int(self.clock() if created_at_ms is None else created_at_ms)))
+                # If the exchange fill was synchronized before its order link was
+                # persisted, backfill it immediately without waiting for another
+                # Binance history query (or relying on the two-hour overlap).
+                conn.execute("""
+                    UPDATE fills SET source_event_id=?,strategy_version=?,
+                        entry_channel=?,entry_type=?
+                    WHERE symbol=? AND order_id=?
+                """, (source_event_id,strategy_version,entry_channel,entry_type,
+                      symbol,str(order_id)))
             return True
         finally:
             conn.close()
