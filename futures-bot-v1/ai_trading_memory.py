@@ -269,7 +269,8 @@ class TradingMemory:
             conn.close()
 
     def retrieve_similar(self, *, side, entry_channel=None, dominant_trend=None,
-                         setup15=None, trigger5=None, is_countertrend=None, limit=5):
+                         setup15=None, trigger5=None, is_countertrend=None,
+                         exclude_event_id=None, limit=5):
         conn = self._connect()
         try:
             rows = conn.execute("""
@@ -279,6 +280,8 @@ class TradingMemory:
             """, (side,)).fetchall()
             ranked = []
             for row in rows:
+                if exclude_event_id and row["source_event_id"] == exclude_event_id:
+                    continue
                 outcome = self._case_outcome(row, "15m")
                 score = 0
                 if entry_channel and row["entry_channel"] == entry_channel:
@@ -394,6 +397,7 @@ class TradingMemory:
             setup15=event["setup15"],
             trigger5=event["trigger5"],
             is_countertrend=bool(event["is_countertrend"]),
+            exclude_event_id=event_id,
         )
         conn = self._connect()
         decision_id = uuid.uuid4().hex
