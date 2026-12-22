@@ -882,7 +882,8 @@ async function refreshFutures(){
 function navigate(page){
  for(const el of document.querySelectorAll(".section-panel"))el.classList.toggle("active",el.id==="panel-"+page);
  for(const el of document.querySelectorAll(".tab"))el.classList.toggle("selected",el.dataset.go===page);
- if(page==="records")void loadMoreEventSignals();\n if(page==="ai")void refreshAiResearch();
+ if(page==="records")void loadMoreEventSignals();
+ if(page==="ai")void refreshAiResearch();
  if(page==="futures")void refreshFutures();
  if(page==="stats"||page==="event10")refreshTradeJournal();
  history.replaceState(null,"","#"+page);
@@ -989,7 +990,8 @@ async function refreshAiResearch(){
   aiResearchBusy=false;if(refreshButton)refreshButton.disabled=false;
  }
 }
-\n// User-declared actual trade tally, kept in native Android preferences.
+
+// User-declared actual trade tally, kept in native Android preferences.
 // Never infer completed trades from strategy signals or send trades to the server.
 let tradeActionBusy=false;
 function realTradeBridge(){
@@ -1070,13 +1072,15 @@ $("tradeUndoButton").addEventListener("click",()=>doTradeJournalAction("undo"));
 refreshTradeJournal();
 
 for(const btn of document.querySelectorAll("[data-go]"))btn.addEventListener("click",()=>navigate(btn.dataset.go));
-$("futuresRefresh").addEventListener("click",()=>void refreshFutures());\nif($("aiRefresh"))$("aiRefresh").addEventListener("click",()=>void refreshAiResearch());
+$("futuresRefresh").addEventListener("click",()=>void refreshFutures());
+if($("aiRefresh"))$("aiRefresh").addEventListener("click",()=>void refreshAiResearch());
 
 
 $("futuresMarginSave").addEventListener("click",()=>void saveFuturesMargin());
 $("futuresLiveOn").addEventListener("click",()=>void futuresLiveControl(true));
 $("futuresLiveOff").addEventListener("click",()=>void futuresLiveControl(false));
-setInterval(()=>{if(location.hash==="#futures"&&!document.hidden)void refreshFutures();},10000);\nsetInterval(()=>{if(location.hash==="#ai"&&!document.hidden)void refreshAiResearch();},15000);
+setInterval(()=>{if(location.hash==="#futures"&&!document.hidden)void refreshFutures();},10000);
+setInterval(()=>{if(location.hash==="#ai"&&!document.hidden)void refreshAiResearch();},15000);
 configureReverseAlertSetting();
 $("refresh").addEventListener("click",()=>void refresh());
 $("eRecordScroll").addEventListener("scroll",onEventHistoryScroll,{passive:true});
