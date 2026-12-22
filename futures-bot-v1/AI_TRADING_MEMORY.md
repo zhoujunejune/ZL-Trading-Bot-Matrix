@@ -38,7 +38,8 @@ The memory worker syncs local signal observations even if no DeepSeek key is con
 - AI decisions are sampled at 15 and 60 minutes using forward mark-price movement.
 - Binance `userTrades` supplies per-fill `realizedPnl`, `commission`, `positionSide`, `orderId`, and trade IDs. The reconciler rebuilds each HEDGE LONG/SHORT position cycle and computes realized PnL less USDC commissions; adds and partial reductions remain within the same cycle.
 - `FUNDING_FEE` income is shown separately at BTCUSDC account/symbol level. Binance income rows do not provide a reliable LONG/SHORT position-side key, so funding is **not** falsely allocated to an individual cycle.
-- Historical trade cycles are not yet reliably joined to strategy signal IDs/channels because the durable closed-position ledger does not retain the complete entry-order-to-signal relationship. The dashboard explicitly labels signal attribution as not linked.
+- New confirmed entries now persist an exact Binance `orderId → source event / strategy version / entry channel / NEW-or-ADD` mapping immediately after fill confirmation. The reconciler joins that mapping to `userTrades.orderId`, including when the fill was synced before the mapping was written (the next overlapping sync backfills it).
+- Old fills from before this linkage was introduced remain unattributed; cycles with missing or mixed channel/version metadata are excluded from channel performance rather than guessed.
 - Signal-forward and AI mark-price observations remain distinct from realized trade PnL.
 - A sample count below 30 is labelled LOW; observed historical rates are not treated as a proven predictive edge.
 - The model is only called for fresh audited \`SIGNAL\` candidates, at most one new analysis per worker cycle. No periodic calls are made on every tick.
