@@ -68,6 +68,7 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <div class="box"><small>资金费率（USDC，未分摊）</small><b id="ai-funding">—</b></div>
 <div class="box"><small>已完成仓位周期</small><b id="ai-cycles">—</b></div>
 </div>
+<div id="ai-realized-channels" class="muted" style="margin-top:8px">真实成交通道统计等待订单归因。</div>
 <div id="ai-reconciliation-note" class="muted" style="margin-top:8px;font-size:13px">真实成交盈亏需等待只读 Binance 成交同步。</div>
 <div id="ai-memory-note" class="muted" style="margin-top:12px;font-size:13px">AI 仅做研究和影子判断，不参与下单。</div>
 </section>
@@ -102,6 +103,13 @@ async function refreshAiMemory(){
   $("ai-commission").textContent=hasFills?fmt(Number(t.commissionUSDC||0)):"—";
   $("ai-funding").textContent=Number(t.fundingRecordCount||0)>0?fmt(Number(t.fundingUSDC||0)):"—";
   $("ai-cycles").textContent=hasFills?String(t.closedCycles||0)+" 已完成 / "+String(t.openCycles||0)+" 未完成":"—";
+  const actualChannels=Object.entries(t.byEntryChannel||{});
+  $("ai-realized-channels").innerHTML=actualChannels.length?
+   "<strong>真实成交通道净表现（不含未分摊资金费率）</strong>"+actualChannels.map(([name,v])=>
+    '<div class="box" style="margin:6px 0"><strong>'+esc(name)+'</strong>'+
+    '<div class="row"><small>净已实现：'+fmt(Number(v.netBeforeFundingUSDC||0))+' USDC</small>'+
+    '<small>胜率：'+fmt(Number(v.winRatePct||0))+'% · 完成周期：'+esc(v.closedCycles||0)+'</small></div></div>').join(""):
+   "真实成交通道统计尚无可归因的已完成仓位周期。历史旧成交不一定有订单关联；新开仓会从成交确认后记录信号关联。";
   $("ai-reconciliation-note").textContent=hasFills?
    "Binance 成交："+String(t.fillCount)+" 笔；已实现盈亏含部分平仓；资金费率仅按 BTCUSDC 品种汇总，未分配到 LONG/SHORT。信号归因："+String(t.signalAttribution||"未关联")+
    "。最后同步："+(t.lastSyncAtMs?new Date(Number(t.lastSyncAtMs)).toLocaleString():"未知"):
