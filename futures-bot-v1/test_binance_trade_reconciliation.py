@@ -101,11 +101,12 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertFalse(any("/order" in call[1] for call in api.calls))
 
     def test_realized_channel_statistics_never_mix_strategy_versions(self):
+        base = 1_799_999_900_000
         fills = [
-            self.fill(1, 1000, "BUY", "LONG", 1, 100, fee=0.1),
-            self.fill(2, 1100, "SELL", "LONG", 1, 102, pnl=2, fee=0.1),
-            self.fill(3, 1200, "BUY", "LONG", 1, 100, fee=0.1),
-            self.fill(4, 1300, "SELL", "LONG", 1, 98, pnl=-2, fee=0.1),
+            self.fill(1, base, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(2, base+100, "SELL", "LONG", 1, 102, pnl=2, fee=0.1),
+            self.fill(3, base+200, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(4, base+300, "SELL", "LONG", 1, 98, pnl=-2, fee=0.1),
         ]
         links = [
             {"symbol":"BTCUSDC","order_id":101,"position_side":"LONG",
