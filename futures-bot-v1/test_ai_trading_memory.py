@@ -1,0 +1,193 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from ai_trading_memory import TradingMemory
+from signal_audit import SignalAudit
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class TradingMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.audit_path = root / "signal-audit.sqlite3"
+        self.memory_path = root / "ai-memory.sqlite3"
+        self.audit = SignalAudit(self.audit_path)
+        self.now = 1_800_000_000_000
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def record_signal(self, now_ms, price, candle5, candle15, side="BUY"):
+        diagnostic = {
+            "status": "SIGNAL",
+            "isCountertrend": True,
+            "dominantTrend": "SELL",
+            "entryChannel": "COUNTERTREND_REVERSAL",
+            "setup15": "15M_SWEEP_RECLAIM_REVERSAL",
+            "trigger5": "5M_MICRO_BREAKOUT",
+            "entryQualityScore": 76,
+            "reason": "test signal",
+            "signal": {"side": side, "price": price},
+        }
+        sides = {
+            "BUY": diagnostic if side == "BUY" else {"status": "WAIT"},
+            "SELL": diagnostic if side == "SELL" else {"status": "WAIT"},
+        }
+        return self.audit.record_scan(
+            symbol="BTCUSDC",
+            strategy_version="V4.3_TEST",
+            now_ms=now_ms,
+            candle_15m_open_ms=candle15,
+            candle_5m_open_ms=candle5,
+            price=price,
+            side_diagnostics=sides,
+        )
+
+    def make_memory(self, api_key="", opener=None):
+        return TradingMemory(
+            db_path=self.memory_path,
+            audit_db_path=self.audit_path,
+            api_key=api_key,
+            clock=lambda: self.now,
+            opener=opener,
+        )
+
+    def test_sync_retrieves_similar_cases_and_labels_price_only_metrics(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+        self.record_signal(self.now + 901_000, 102.0,
+                           self.now + 300_000, self.now + 900_000)
+        memory = self.make_memory()
+        result = memory.sync_signal_cases(self.now + 902_000)
+        self.assertTrue(result["sourceAvailable"])
+        self.assertGreaterEqual(result["synced"], 2)
+
+        cases = memory.retrieve_similar(
+            side="BUY",
+            entry_channel="COUNTERTREND_REVERSAL",
+            dominant_trend="SELL",
+            setup15="15M_SWEEP_RECLAIM_REVERSAL",
+            trigger5="5M_MICRO_BREAKOUT",
+            is_countertrend=True,
+        )
+        self.assertTrue(cases)
+        self.assertEqual(cases[0]["entryChannel"], "COUNTERTREND_REVERSAL")
+        self.assertIn("forward15mOutcome", cases[0])
+        summary = memory.summary()
+        self.assertIn("realizedTradePnlIntegrated", summary)
+        self.assertFalse(summary["realizedTradePnlIntegrated"])
+        self.assertIn("not realized trade PnL", summary["warning"])
+
+    def test_process_once_uses_historical_cases_and_saves_ai_decision(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+        self.record_signal(self.now + 901_000, 102.0,
+                           self.now + 300_000, self.now + 900_000)
+        self.record_signal(self.now + 902_000, 101.5,
+                           self.now + 600_000, self.now + 900_000)
+
+        captured = {}
+
+        def fake_opener(request, timeout=0):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse({
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "action": "WAIT",
+                            "confidence": 0.62,
+                            "rationale": "需要更多确认",
+                            "risk_flags": ["逆势信号"],
+                            "supporting_case_ids": [],
+                            "invalidation_conditions": ["跌破结构低点"],
+                        }, ensure_ascii=False)
+                    }
+                }]
+            })
+
+        memory = self.make_memory(api_key="test-key", opener=fake_opener)
+        result = memory.process_once(
+            market_context={"fresh": True, "markPrice": 101.5},
+            scan_context={"strategyVersion": "V4.3_TEST"},
+            now_ms=self.now + 903_000,
+        )
+        self.assertEqual(result["analysis"]["status"], "ANALYZED")
+        user_prompt = captured["body"]["messages"][1]["content"]
+        self.assertIn("similarHistoricalCases", user_prompt)
+        self.assertIn("historicalStatistics", user_prompt)
+        self.assertEqual(captured["body"]["response_format"]["type"], "json_object")
+        summary = memory.summary()
+        self.assertEqual(summary["aiDecisions"], 1)
+        self.assertEqual(summary["latestDecision"]["action"], "WAIT")
+
+    def test_missing_api_key_never_attempts_remote_call(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+        memory = self.make_memory(api_key="")
+        result = memory.process_once(
+            market_context={"fresh": True, "markPrice": 100.0},
+            now_ms=self.now + 1_000,
+        )
+        self.assertEqual(result["analysis"], "SKIPPED")
+        self.assertEqual(memory.summary()["aiDecisions"], 0)
+
+    def test_decision_validation_is_forward_price_not_pnl(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+        self.record_signal(self.now + 901_000, 102.0,
+                           self.now + 300_000, self.now + 900_000)
+
+        def fake_opener(request, timeout=0):
+            return FakeResponse({
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "action": "BUY",
+                            "confidence": 0.7,
+                            "rationale": "test",
+                            "risk_flags": [],
+                            "supporting_case_ids": [],
+                            "invalidation_conditions": [],
+                        })
+                    }
+                }]
+            })
+
+        memory = self.make_memory(api_key="test-key", opener=fake_opener)
+        memory.process_once(
+            market_context={"fresh": True, "markPrice": 102.0},
+            now_ms=self.now + 902_000,
+        )
+        updated = memory.validate_decisions(103.0, self.now + 902_000 + 901_000)
+        self.assertGreaterEqual(updated, 1)
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            row = conn.execute(
+                "SELECT validation_15m_json FROM ai_decisions"
+            ).fetchone()
+            validation = json.loads(row[0])
+            self.assertAlmostEqual(validation["aiActionDirectionalChangePct"], 0.980392, places=5)
+            self.assertIn("not trade PnL", validation["metricDefinition"])
+        finally:
+            conn.close()
+
+    def test_memory_database_is_private_and_integrity_is_ok(self):
+        memory = self.make_memory()
+        memory.sync_signal_cases(self.now)
+        self.assertEqual(self.memory_path.stat().st_mode & 0o077, 0)
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
