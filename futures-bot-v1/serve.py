@@ -16,6 +16,7 @@ import live_control
 import live_settings
 import live_engine
 from ai_trading_memory import TradingMemory
+from binance_trade_reconciliation import BinanceTradeReconciler
 from market_health import snapshot as market_snapshot
 from position_view import view as paper_position_view
 from paper_portfolio import positions_for_display, reserved_margin
@@ -26,7 +27,7 @@ from wallet_view import parse_futures_wallet, public_wallet
 BOOT_AT=dt.datetime.now(dt.timezone.utc).isoformat()
 WORKER={"running":False,"error":None,"finished_at":None,"preflight":None,"wallet":None}
 LIVE_WORKER={"running":False,"error":None,"finished_at":None}
-AI_MEMORY_WORKER={"running":False,"error":None,"lastCycleAt":None,"lastResult":None}
+AI_MEMORY_WORKER={"running":False,"error":None,"lastCycleAt":None,"lastResult":None,"tradeReconciliation":None}
 QUOTE_STOP=threading.Event()
 
 def live_worker():
@@ -48,6 +49,8 @@ def ai_memory_worker():
     AI_MEMORY_WORKER["running"]=True
     try:
         memory=TradingMemory()
+        reconciler=BinanceTradeReconciler()
+        last_reconciliation=0.0
         while not QUOTE_STOP.is_set():
             try:
                 market=live_engine.market_stream_status()
@@ -60,6 +63,20 @@ def ai_memory_worker():
                     "lastCycleAt":dt.datetime.now(dt.timezone.utc).isoformat(),
                     "lastResult":result,"error":None,
                 })
+                # Binance account reconciliation is read-only and rate-limited to
+                # one sync every five minutes. It never calls an order endpoint.
+                if (os.getenv("BINANCE_API_KEY") and os.getenv("BINANCE_API_SECRET")
+                        and time.monotonic()-last_reconciliation>=300):
+                    try:
+                        recon_result=reconciler.sync(bot.API(),symbol="BTCUSDC")
+                        AI_MEMORY_WORKER["tradeReconciliation"]={
+                            **reconciler.summary("BTCUSDC"),"lastSync":recon_result}
+                        last_reconciliation=time.monotonic()
+                    except Exception as recon_exc:
+                        AI_MEMORY_WORKER["tradeReconciliationError"]=(
+                            type(recon_exc).__name__+":"+str(recon_exc)[:140])
+                        # Retry after five minutes; do not hammer Binance on failures.
+                        last_reconciliation=time.monotonic()
             except Exception as exc:
                 AI_MEMORY_WORKER["error"]=type(exc).__name__+":"+str(exc)[:140]
                 bot.log("ai_memory_cycle_failed",errorClass=type(exc).__name__)
@@ -344,6 +361,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path=="/api/ai-memory":
             try:
                 payload=TradingMemory().summary(strategy_version=live_engine.STRATEGY_VERSION)
+                payload["tradeReconciliation"]=BinanceTradeReconciler().summary("BTCUSDC")
                 payload["worker"]={**AI_MEMORY_WORKER}
                 self.send_json(payload)
             except Exception as exc:
