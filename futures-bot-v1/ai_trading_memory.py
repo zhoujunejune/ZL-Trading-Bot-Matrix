@@ -97,6 +97,7 @@ class TradingMemory:
                         action TEXT,
                         confidence REAL,
                         rationale TEXT,
+                        context_json TEXT NOT NULL DEFAULT '{}',
                         risk_flags_json TEXT NOT NULL DEFAULT '[]',
                         evidence_json TEXT NOT NULL DEFAULT '[]',
                         response_json TEXT NOT NULL DEFAULT '{}',
@@ -113,6 +114,13 @@ class TradingMemory:
                         value TEXT NOT NULL
                     );
                 """)
+                decision_columns = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(ai_decisions)")
+                }
+                if "context_json" not in decision_columns:
+                    conn.execute(
+                        "ALTER TABLE ai_decisions ADD COLUMN context_json TEXT NOT NULL DEFAULT '{}'"
+                    )
         finally:
             conn.close()
 
@@ -442,6 +450,11 @@ class TradingMemory:
                     "doNotChangeTradingRules": True,
                 },
             }
+            with conn:
+                conn.execute(
+                    "UPDATE ai_decisions SET context_json=? WHERE source_event_id=?",
+                    (_json(context), event_id),
+                )
             try:
                 result = self._call_deepseek(context)
                 allowed_case_ids = {item["eventId"] for item in similar}
