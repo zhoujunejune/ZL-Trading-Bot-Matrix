@@ -119,6 +119,34 @@ jobs:
               print('AI_MEMORY_READONLY_DIAGNOSTIC_ERROR=' + type(exc).__name__ + ':' + str(exc)[:180])
               raise SystemExit(7)
           PY2
+          echo '===LATEST_AI_DECISIONS_DB_READONLY==='
+          python3 - <<'PY3'
+          import datetime, json, os, pathlib, sqlite3
+          db=pathlib.Path('/var/lib/zl-futures-bot/ai-trading-memory.sqlite3')
+          if not db.is_file():
+              print('AI_MEMORY_DB_MISSING')
+          else:
+              con=sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True,timeout=5)
+              con.row_factory=sqlite3.Row
+              try:
+                  cols=[r['name'] for r in con.execute('PRAGMA table_info(ai_decisions)')]
+                  wanted=['created_at_ms','candidate_side','action','confidence','status','error_code','retry_count','next_retry_at_ms','model']
+                  fields=[x for x in wanted if x in cols]
+                  rows=[dict(r) for r in con.execute(
+                      'SELECT '+','.join(fields)+' FROM ai_decisions ORDER BY created_at_ms DESC LIMIT 5')]
+                  for row in rows:
+                      stamp=row.get('created_at_ms')
+                      if stamp is not None:
+                          row['created_at_utc']=datetime.datetime.fromtimestamp(
+                              stamp/1000,datetime.timezone.utc).isoformat()
+                      err=str(row.get('error_code') or '')
+                      secret=os.getenv('DEEPSEEK_API_KEY','')
+                      if secret: err=err.replace(secret,'[REDACTED]')
+                      row['error_code']=err[:300]
+                  print('LATEST_AI_DECISIONS=' + json.dumps(rows,ensure_ascii=False,sort_keys=True))
+              finally:
+                  con.close()
+          PY3
           echo '===RECENT_AI_WORKER_LOGS==='
           journalctl -u zl-futures-bot-paper.service -n 180 --no-pager -o cat 2>/dev/null | grep -Ei 'ai_memory|deepseek|ai-trading-memory' | tail -n 30
           """
