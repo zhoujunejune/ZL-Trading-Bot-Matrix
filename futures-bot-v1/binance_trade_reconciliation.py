@@ -285,7 +285,9 @@ class BinanceTradeReconciler:
             cycle["averageEntryPrice"] = (cycle["entryQuote"] / cycle["entryQty"]
                                           if cycle["entryQty"] else None)
             cycle["closed"] = cycle["remainingQty"] <= 1e-9
-            cycle["netBeforeFunding"] = cycle["realizedPnl"] - cycle["commission"]
+            cycle["netBeforeFunding"] = (
+                cycle["realizedPnl"] - cycle["commission"]
+                if cycle["commissionUnconverted"] <= 1e-12 else None)
         return cycles, anomalies
 
     def summary(self, symbol="BTCUSDC"):
@@ -306,13 +308,18 @@ class BinanceTradeReconciler:
         # when the direction-level position cycle is still open.
         realized = sum(x["realizedPnl"] for x in cycles)
         commissions = sum(x["commission"] for x in cycles)
-        net = realized - commissions
+        known_net_cycles = [x for x in cycles if x["netBeforeFunding"] is not None]
+        net_complete = len(known_net_cycles) == len(cycles)
+        net = sum(x["netBeforeFunding"] for x in known_net_cycles)
         funding_total = sum(_f(x["income"]) for x in fund
                             if str(x.get("asset") or ASSET).upper() == ASSET)
-        wins = sum(x["netBeforeFunding"] > 0 for x in closed)
+        accounted_closed = [x for x in closed if x["netBeforeFunding"] is not None]
+        wins = sum(x["netBeforeFunding"] > 0 for x in accounted_closed)
         by_channel = {}
         attributed = []
         for cycle in closed:
+            if cycle["netBeforeFunding"] is None:
+                continue
             signals = cycle.get("entrySignals") or []
             channels = {x.get("entryChannel") for x in signals if x.get("entryChannel")}
             versions = {x.get("strategyVersion") for x in signals if x.get("strategyVersion")}
@@ -341,13 +348,16 @@ class BinanceTradeReconciler:
             "ok": True, "symbol": symbol, "source": "Binance USD-M userTrades + FUNDING_FEE income",
             "positionCycles": len(cycles), "closedCycles": len(closed),
             "openCycles": len(cycles)-len(closed), "wins": wins,
-            "losses": len(closed)-wins,
-            "winRatePct": round(wins/len(closed)*100, 2) if closed else None,
+            "losses": len(accounted_closed)-wins,
+            "accountedClosedCycles":len(accounted_closed),
+            "winRatePct": round(wins/len(accounted_closed)*100, 2) if accounted_closed else None,
             "realizedPnlUSDC": round(realized, 8),
             "commissionUSDC": round(commissions, 8),
-            "netBeforeFundingUSDC": round(net, 8),
+            "netBeforeFundingUSDC": round(net, 8) if net_complete else None,
+            "netAccountingComplete":net_complete,
+            "cyclesWithUnconvertedCommission":len(cycles)-len(known_net_cycles),
             "fundingUSDC": round(funding_total, 8),
-            "netAfterFundingAccountLevelUSDC": round(net+funding_total, 8),
+            "netAfterFundingAccountLevelUSDC": round(net+funding_total, 8) if net_complete else None,
             "fundingAllocation": "UNALLOCATED_BY_POSITION_SIDE",
             "cycles": cycles[-100:], "anomalies": anomalies[-100:],
             "fillCount": len(fills), "fundingRecordCount": len(fund),
@@ -358,5 +368,6 @@ class BinanceTradeReconciler:
             "lastSyncAtMs": int(meta.get(symbol+":last_sync_at", 0)) if meta else None,
             "realizedTradePnlIntegrated": True,
             "signalAttribution": "EXACT_ORDER_ID_LINK_FOR_NEW_ENTRIES; historical fills before rollout remain unlinked; mixed-channel cycles excluded from channel stats",
-            "warning": "仓位周期净值已按成交核算；资金费率仅做账户/品种级汇总，未分摊到LONG/SHORT周期。"
+            "warning": ("仓位周期净值已按成交核算；资金费率仅做账户/品种级汇总，未分摊到LONG/SHORT周期。"
+                        if net_complete else "存在非USDC手续费，未做汇率换算；净盈亏和相关胜率暂不显示，避免低估费用。")
         }
