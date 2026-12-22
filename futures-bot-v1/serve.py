@@ -4,6 +4,7 @@ import datetime as dt
 import html
 import json
 import os
+import pathlib
 import threading
 import time
 import traceback
@@ -15,6 +16,8 @@ from live_dashboard import PAGE as LIVE_PAGE
 import live_control
 import live_settings
 import live_engine
+from ai_trading_memory import TradingMemory, backup_sqlite_database
+from binance_trade_reconciliation import BinanceTradeReconciler
 from market_health import snapshot as market_snapshot
 from position_view import view as paper_position_view
 from paper_portfolio import positions_for_display, reserved_margin
@@ -25,6 +28,7 @@ from wallet_view import parse_futures_wallet, public_wallet
 BOOT_AT=dt.datetime.now(dt.timezone.utc).isoformat()
 WORKER={"running":False,"error":None,"finished_at":None,"preflight":None,"wallet":None}
 LIVE_WORKER={"running":False,"error":None,"finished_at":None}
+AI_MEMORY_WORKER={"running":False,"error":None,"lastCycleAt":None,"lastResult":None,"tradeReconciliation":None,"backup":None}
 QUOTE_STOP=threading.Event()
 
 def live_worker():
@@ -40,6 +44,76 @@ def live_worker():
         bot.log("live_worker_failed",errorClass=type(e).__name__)
     finally:
         LIVE_WORKER["running"]=False
+
+def ai_memory_worker():
+    """Research-only memory sync and DeepSeek shadow analysis; never touches orders."""
+    AI_MEMORY_WORKER["running"]=True
+    try:
+        memory=TradingMemory()
+        reconciler=BinanceTradeReconciler()
+        last_reconciliation=-300.0
+        last_backup=0.0
+        while not QUOTE_STOP.is_set():
+            try:
+                # Local-only SQLite online backups; no trading records or secrets
+                # are uploaded. Backup failures never block the live trading worker.
+                if time.monotonic()-last_backup>=24*60*60:
+                    try:
+                        memory_backup=backup_sqlite_database(memory.db_path)
+                        recon_backup=backup_sqlite_database(reconciler.db_path)
+                        AI_MEMORY_WORKER["backup"]={
+                            "ok":bool(memory_backup.get("ok") and recon_backup.get("ok")),
+                            "memory":pathlib.Path(memory_backup.get("path","")).name if memory_backup.get("ok") else memory_backup.get("reason"),
+                            "reconciliation":pathlib.Path(recon_backup.get("path","")).name if recon_backup.get("ok") else recon_backup.get("reason"),
+                            "at":dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "scope":"LOCAL_ONLY_LAST_7_DAILY_COPIES",
+                        }
+                    except Exception as backup_exc:
+                        AI_MEMORY_WORKER["backup"]={
+                            "ok":False,"errorClass":type(backup_exc).__name__,
+                            "at":dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "scope":"LOCAL_ONLY_LAST_7_DAILY_COPIES",
+                        }
+                    last_backup=time.monotonic()
+                    if not (AI_MEMORY_WORKER.get("backup") or {}).get("ok"):
+                        # Retry a failed local backup after five minutes, not every poll.
+                        last_backup-=24*60*60-300
+                market=live_engine.market_stream_status()
+                scan={
+                    "strategyVersion":live_engine.STRATEGY_VERSION,
+                    "lastScan":(live_engine.load().get("last_scan") or {}),
+                }
+                # Refresh real exchange PnL before analyzing a fresh signal so the
+                # first shadow decision after startup can use existing trade history.
+                # This is read-only and rate-limited to one sync every five minutes.
+                if (os.getenv("BINANCE_API_KEY") and os.getenv("BINANCE_API_SECRET")
+                        and time.monotonic()-last_reconciliation>=300):
+                    try:
+                        recon_result=reconciler.sync(bot.API(),symbol="BTCUSDC")
+                        AI_MEMORY_WORKER["tradeReconciliation"]={
+                            **reconciler.summary("BTCUSDC"),"lastSync":recon_result}
+                        last_reconciliation=time.monotonic()
+                    except Exception as recon_exc:
+                        AI_MEMORY_WORKER["tradeReconciliationError"]=(
+                            type(recon_exc).__name__+":"+str(recon_exc)[:140])
+                        # Retry after five minutes; do not hammer Binance on failures.
+                        last_reconciliation=time.monotonic()
+                result=memory.process_once(market_context=market,scan_context=scan)
+                AI_MEMORY_WORKER.update({
+                    "lastCycleAt":dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "lastResult":result,"error":None,
+                })
+            except Exception as exc:
+                AI_MEMORY_WORKER["error"]=type(exc).__name__+":"+str(exc)[:140]
+                bot.log("ai_memory_cycle_failed",errorClass=type(exc).__name__)
+            if QUOTE_STOP.wait(30):
+                break
+    except Exception as exc:
+        AI_MEMORY_WORKER["error"]=type(exc).__name__+":"+str(exc)[:140]
+        bot.log("ai_memory_worker_failed",errorClass=type(exc).__name__)
+    finally:
+        AI_MEMORY_WORKER["running"]=False
+
 
 def refresh_wallet():
     """Read-only Binance account wallet refresh (120s), independent of paper PnL.
@@ -310,6 +384,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(payload)
         elif path=="/status":
             self.send_json(public_snapshot())
+        elif path=="/api/ai-memory":
+            try:
+                payload=TradingMemory().summary(strategy_version=live_engine.STRATEGY_VERSION)
+                payload["tradeReconciliation"]=BinanceTradeReconciler().summary("BTCUSDC")
+                payload["worker"]={**AI_MEMORY_WORKER}
+                self.send_json(payload)
+            except Exception as exc:
+                self.send_json({"ok":False,"error":"ai_memory_unavailable",
+                                "errorClass":type(exc).__name__},503)
         elif path in ("/","/index.html","/dashboard","/dashboard/"):
             payload=(LIVE_PAGE if bot.MODE=="live" else PAGE).encode()
             self.send_response(200)
@@ -336,6 +419,8 @@ def main():
         raise RuntimeError("Invalid futures engine mode")
     t=threading.Thread(target=worker,name="futures-engine",daemon=True)
     t.start()
+    if bot.MODE=="live" and os.getenv("ENABLE_LIVE_ENGINE","false").lower()=="true":
+        threading.Thread(target=ai_memory_worker,name="ai-trading-memory",daemon=True).start()
     port=int(os.environ.get("PORT","10000"))
     bot.log("paper_control_http_ready",port=port,boundHost=os.environ.get("BIND_HOST", "127.0.0.1"))
     ThreadingHTTPServer((os.environ.get("BIND_HOST", "127.0.0.1"),port),Handler).serve_forever()

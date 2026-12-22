@@ -34,7 +34,7 @@ def _json(value):
 
 
 class SignalAudit:
-    """Append one row per side and closed 15m/5m candle pair; sample outcomes."""
+    """Record independent NEW/ADD signal events and sample forward-price outcomes."""
 
     def __init__(self, db_path=None):
         configured = db_path or os.getenv("SIGNAL_AUDIT_DB_PATH") or DEFAULT_DB_PATH
@@ -86,9 +86,13 @@ class SignalAudit:
         return conn
 
     @staticmethod
-    def _event_id(symbol, side, strategy_version, candle_15m_open_ms, candle_5m_open_ms):
-        raw = "|".join((str(symbol), str(side), str(strategy_version),
-                        str(candle_15m_open_ms), str(candle_5m_open_ms)))
+    def _event_id(symbol, side, strategy_version, candle_15m_open_ms,
+                  candle_5m_open_ms, entry_type=None):
+        parts = (str(symbol), str(side), str(strategy_version),
+                 str(candle_15m_open_ms), str(candle_5m_open_ms))
+        if entry_type:
+            parts += (str(entry_type).upper(),)
+        raw = "|".join(parts)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     @staticmethod
@@ -183,6 +187,100 @@ class SignalAudit:
                         _number(diagnostic.get("entryQualityScore")),
                         signal_price, current, current, current, current,
                         now_ms + CHECKPOINTS[0][1], _json(snapshot),
+                    ))
+                    inserted += max(0, conn.execute("SELECT changes()").fetchone()[0])
+
+                    # A candle-pair event can first be observed as WAIT and
+                    # become a valid SIGNAL later in the same 5m candle. The
+                    # deterministic event key is intentionally stable, so
+                    # promote that existing row exactly once when the signal
+                    # first appears; reset the forward-price baseline to the
+                    # actual signal observation rather than the earlier WAIT.
+                    if status == "SIGNAL" and selected_candidate and signal_price is not None:
+                        existing = conn.execute(
+                            "SELECT status FROM signal_events WHERE event_id=?",
+                            (event_id,),
+                        ).fetchone()
+                        if existing and existing["status"] != "SIGNAL":
+                            conn.execute("""
+                                UPDATE signal_events SET
+                                    observed_at_ms=?, status='SIGNAL',
+                                    is_countertrend=?, dominant_trend=?, entry_channel=?,
+                                    setup15=?, trigger5=?, reason=?, quality_score=?,
+                                    signal_price=?, observation_price=?, high_since=?,
+                                    low_since=?, last_price=?, checkpoints_json='{}',
+                                    next_checkpoint_ms=?, snapshot_json=?
+                                WHERE event_id=?
+                            """, (
+                                now_ms,
+                                int(bool(diagnostic.get("isCountertrend",
+                                    (selected_candidate or {}).get("isCountertrend", False)))),
+                                diagnostic.get("dominantTrend") or (selected_candidate or {}).get("dominantTrend"),
+                                diagnostic.get("entryChannel") or (selected_candidate or {}).get("entryChannel"),
+                                diagnostic.get("setup15") or (selected_candidate or {}).get("setup15"),
+                                diagnostic.get("trigger5") or (selected_candidate or {}).get("trigger5"),
+                                str(diagnostic.get("reason") or "")[:1000],
+                                _number(diagnostic.get("entryQualityScore")),
+                                signal_price, current, current, current, current,
+                                now_ms + CHECKPOINTS[0][1], _json(snapshot), event_id,
+                            ))
+                            updated += max(0, conn.execute("SELECT changes()").fetchone()[0])
+
+                # Record an independently eligible ADD candidate as its own
+                # event. It must not collide with the NEW-entry event for the
+                # same side/candle pair, because the two strategies have
+                # different entry channels and order attribution.
+                for side in ("BUY", "SELL"):
+                    decision = execution_decisions.get(side) or {}
+                    if decision.get("status") != "ENTRY_ELIGIBLE" or decision.get("entryType") != "ADD":
+                        continue
+                    add_diagnostic = dict(add_diagnostics.get(side) or {})
+                    add_candidate = add_diagnostic.get("signal") or {}
+                    if not add_candidate:
+                        continue
+                    add_event_id = self._event_id(
+                        symbol, side, strategy_version, candle_15m_open_ms,
+                        candle_5m_open_ms, entry_type="ADD")
+                    add_channel = (add_candidate.get("entryChannel")
+                                   or add_candidate.get("entry_channel")
+                                   or add_candidate.get("setup")
+                                   or "INDEPENDENT_ADD_SIGNAL_V2")
+                    add_snapshot_diagnostic = {
+                        **add_diagnostic,
+                        "status": "SIGNAL",
+                        "signal": add_candidate,
+                        "entryChannel": add_channel,
+                        "entry_type": "ADD",
+                    }
+                    add_snapshot = {
+                        "sideDiagnostic": add_snapshot_diagnostic,
+                        "rawCandidate": add_candidate,
+                        "executionDecision": decision,
+                        "addEntryDiagnostic": add_diagnostic,
+                        "entryType": "ADD",
+                    }
+                    conn.execute("""
+                        INSERT OR IGNORE INTO signal_events (
+                            event_id,symbol,side,strategy_version,observed_at_ms,
+                            candle_15m_open_ms,candle_5m_open_ms,status,
+                            is_countertrend,dominant_trend,entry_channel,setup15,
+                            trigger5,reason,quality_score,signal_price,
+                            observation_price,high_since,low_since,last_price,
+                            checkpoints_json,next_checkpoint_ms,snapshot_json
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, '{}',?,?)
+                    """, (
+                        add_event_id, str(symbol), side, str(strategy_version), now_ms,
+                        candle_15m_open_ms, candle_5m_open_ms, "SIGNAL",
+                        int(bool(add_candidate.get("isCountertrend", False))),
+                        add_candidate.get("dominantTrend"),
+                        add_channel,
+                        add_candidate.get("setup15"),
+                        add_candidate.get("trigger5"),
+                        str(add_diagnostic.get("reason") or "独立补仓信号及执行资格通过")[:1000],
+                        _number(add_candidate.get("entryQualityScore")),
+                        _number(add_candidate.get("price")),
+                        current, current, current, current,
+                        now_ms + CHECKPOINTS[0][1], _json(add_snapshot),
                     ))
                     inserted += max(0, conn.execute("SELECT changes()").fetchone()[0])
 

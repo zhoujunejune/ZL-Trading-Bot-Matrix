@@ -1,0 +1,69 @@
+name: Haipai AI Trading Memory CI
+on:
+  push:
+    branches:
+      - feature/haipai-ai-trading-memory-20261222
+    paths:
+      - "futures-bot-v1/ai_trading_memory.py"
+      - "futures-bot-v1/binance_trade_reconciliation.py"
+      - "futures-bot-v1/test_binance_trade_reconciliation.py"
+      - "futures-bot-v1/test_ai_trading_memory.py"
+      - "futures-bot-v1/signal_audit.py"
+      - "futures-bot-v1/serve.py"
+      - "futures-bot-v1/live_dashboard.py"
+      - ".github/workflows/haipai-ai-trading-memory-ci.yml"
+  pull_request:
+    branches:
+      - hotfix/haipai-tp4130-production-20261212
+    paths:
+      - "futures-bot-v1/**"
+      - ".github/workflows/haipai-ai-trading-memory-ci.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: python -m pip install -r futures-bot-v1/requirements.txt
+      - name: Compile backend
+        run: python -m compileall -q futures-bot-v1
+      - name: Run all backend tests
+        working-directory: futures-bot-v1
+        env:
+          LIVE_CONTROL_FILE: \${{ runner.temp }}/zl-live-control-test.json
+          DEEPSEEK_API_KEY: ""
+        run: python -m unittest discover -v -p "test_*.py"
+      - name: Check embedded live dashboard JavaScript
+        working-directory: futures-bot-v1
+        run: |
+          python - <<'PY'
+          from live_dashboard import PAGE
+          script=PAGE.split("<script>",1)[1].split("</script>",1)[0]
+          open("/tmp/haipai-live-dashboard.js","w").write(script)
+          PY
+          node --check /tmp/haipai-live-dashboard.js
+      - name: Verify AI memory module is isolated from order APIs
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          source=Path("futures-bot-v1/ai_trading_memory.py").read_text()
+          forbidden=("new_order(", "cancel_order(", "set_leverage(", "set_margin_type(",
+                     "/fapi/v1/order", "/fapi/v1/algoOrder")
+          assert not any(token in source for token in forbidden)
+          assert "realizedTradePnlIntegrated" in source
+          assert "not realized trade PnL" in source
+          reconciliation=Path("futures-bot-v1/binance_trade_reconciliation.py").read_text()
+          assert 'api.call("GET"' in reconciliation
+          assert 'api.call("POST"' not in reconciliation
+          assert 'api.call("DELETE"' not in reconciliation
+          assert "/fapi/v1/order" not in reconciliation
+          assert "/fapi/v1/algoOrder" not in reconciliation
+          print("AI_MEMORY_AND_READ_ONLY_RECONCILIATION_ISOLATION_PASS")
+          PY

@@ -21,6 +21,7 @@ import live_settings
 from controls import read_control
 from position_view import view as position_view
 from signal_audit import SignalAudit
+from binance_trade_reconciliation import BinanceTradeReconciler
 
 
 SYMBOLS=("BTCUSDC",)
@@ -1178,8 +1179,32 @@ def enter(api,state,s,qty,info,hedge,leverage):
             except Exception as fill_exc:
                 bot.log("futures_entry_fill_detail_unavailable_using_order_result",
                         symbol=sym,orderId=order_id,errorClass=type(fill_exc).__name__)
+        entry_type=s.get("entry_type") or "NEW"
+        signal_event_id=None
+        try:
+            if s.get("candle_close") is not None and s.get("timing_candle_open") is not None:
+                signal_event_id=SignalAudit._event_id(
+                    sym,s["side"],STRATEGY_VERSION,
+                    int(s["candle_close"]),int(s["timing_candle_open"]),
+                    entry_type=entry_type if entry_type == "ADD" else None)
+        except (TypeError,ValueError,OverflowError):
+            signal_event_id=None
+        entry_channel=s.get("entryChannel") or s.get("entry_channel") or s.get("setup")
         entry_record={"orderId":order_id,"clientOrderId":cid,
-            "qty":record_qty,"price":record_price,"atMs":int(time.time()*1000)}
+            "qty":record_qty,"price":record_price,"atMs":int(time.time()*1000),
+            "sourceEventId":signal_event_id,"strategyVersion":STRATEGY_VERSION,
+            "entryChannel":entry_channel,"entryType":entry_type}
+        if order_id and signal_event_id:
+            try:
+                BinanceTradeReconciler().record_signal_link(
+                    symbol=sym,order_id=order_id,position_side=pos_side,
+                    source_event_id=signal_event_id,strategy_version=STRATEGY_VERSION,
+                    entry_channel=entry_channel,entry_type=entry_type)
+            except Exception as link_exc:
+                # Attribution is research metadata; a storage error must not alter
+                # a confirmed exchange fill or interrupt TP protection.
+                bot.log("futures_trade_signal_link_write_failed",symbol=sym,
+                        orderId=order_id,errorClass=type(link_exc).__name__)
         if prior:
             trade=prior
             entries=_entry_ledger(trade)
@@ -1564,11 +1589,16 @@ def tick(api,state,hedge):
                 else:
                     decision_status = "NO_NEW_ENTRY_SIGNAL"
                     decision_reason = (side_diags.get(audit_side) or {}).get("reason") or "本轮没有有效新开仓候选"
+                queued_candidate = next(
+                    (item[0] for item in candidates if item[0].get("side") == audit_side),
+                    None,
+                )
                 audit_decisions[audit_side] = {
                     "status": decision_status,
                     "reason": str(decision_reason)[:500],
                     "liveSwitchEnabled": bool(active),
                     "hasOpenPosition": bool(audit_existing),
+                    "entryType": queued_candidate.get("entry_type") if queued_candidate else None,
                     "newEntryCandidateFresh": audit_side in new_by_side,
                     "addEntryCandidateFresh": bool((add_diagnostics.get(audit_side) or {}).get("signalFresh")),
                     "distanceGate": add_gates.get(audit_side),

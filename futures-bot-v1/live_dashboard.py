@@ -54,10 +54,84 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <small>仅显示机器人已记录并核对的持仓。显示价格和浮动盈亏为估算，订单成交以币安记录为准。</small></section>
 <section class="card"><h2>近期实盘平仓记录</h2><div id="trades">加载中…</div>
 <small>历史模拟交易不计入实盘盈亏。遇到订单结果不明、未归属真实持仓或交易所 API 异常时暂停新开仓，防止重复下单。</small></section>
+<section class="card" id="ai-memory-card"><h2>AI 交易记忆 · 影子研究</h2>
+<div class="grid">
+<div class="box"><small>已归档信号案例</small><b id="ai-memory-cases">读取中</b></div>
+<div class="box"><small>DeepSeek 分析次数</small><b id="ai-memory-decisions">读取中</b></div>
+<div class="box"><small>模型 API 状态</small><b id="ai-memory-api">读取中</b></div>
+<div class="box"><small>最近 AI 判断</small><b id="ai-memory-latest">—</b></div>
+</div>
+<div id="ai-memory-channels" class="muted" style="margin-top:12px">正在读取五条入场通道的历史表现…</div>
+<div class="grid" style="margin-top:12px">
+<div class="box"><small>Binance 已实现盈亏（USDC）</small><b id="ai-realized-pnl">等待成交同步</b></div>
+<div class="box"><small>成交手续费（USDC）</small><b id="ai-commission">—</b></div>
+<div class="box"><small>资金费率（USDC，未分摊）</small><b id="ai-funding">—</b></div>
+<div class="box"><small>已完成仓位周期</small><b id="ai-cycles">—</b></div>
+</div>
+<div id="ai-realized-channels" class="muted" style="margin-top:8px">真实成交通道统计等待订单归因。</div>
+<div id="ai-reconciliation-note" class="muted" style="margin-top:8px;font-size:13px">真实成交盈亏需等待只读 Binance 成交同步。</div>
+<div id="ai-memory-note" class="muted" style="margin-top:12px;font-size:13px">AI 仅做研究和影子判断，不参与下单。</div>
+</section>
 </main><script>
 const $=id=>document.getElementById(id);let busy=false,paramsDirty=false,paramsAvailable=false,liveActive=false;
 const esc=v=>String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=v=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(4):"—";
+
+async function refreshAiMemory(){
+ try{
+  const r=await fetch("/api/ai-memory",{cache:"no-store"});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const d=await r.json();
+  $("ai-memory-cases").textContent=String(d.signalCases??0);
+  $("ai-memory-decisions").textContent=String(d.aiDecisions??0);
+  $("ai-memory-api").textContent=d.apiConfigured?"DeepSeek API 已配置":"未配置 API Key";
+  $("ai-memory-api").className=d.apiConfigured?"good":"warn";
+  const latest=d.latestDecision;
+  $("ai-memory-latest").textContent=latest?(String(latest.action||"待处理")+" · "+String(latest.candidate_side||"")):"暂无判断";
+  const channels=d.byChannel||{};
+  const entries=Object.entries(channels);
+  $("ai-memory-channels").innerHTML=entries.length?entries.map(([name,sides])=>{
+   const buy=sides.BUY||{},sell=sides.SELL||{};
+   const rate=v=>v.positiveRatePct===null||v.positiveRatePct===undefined?"样本不足":Number(v.positiveRatePct).toFixed(1)+"%";
+   return '<div class="box" style="margin:8px 0"><strong>'+esc(name)+'</strong>'+
+    '<div class="row"><small>15m方向正收益率 · BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个样本）</small>'+
+    '<small>15m方向正收益率 · SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个样本）</small></div></div>';
+  }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
+  const t=d.tradeReconciliation||{};
+  const hasFills=Number(t.fillCount||0)>0;
+  $("ai-realized-pnl").textContent=hasFills?
+   (t.realizedPnlComplete===false?"历史不完整":fmt(Number(t.realizedPnlUSDC||0))):"等待成交同步";
+  $("ai-commission").textContent=hasFills?
+   (t.cycleRebuildComplete===false?"部分成交记录":fmt(Number(t.commissionUSDC||0))):"—";
+  $("ai-funding").textContent=Number(t.fundingRecordCount||0)>0?fmt(Number(t.fundingUSDC||0)):"—";
+  $("ai-cycles").textContent=hasFills?String(t.closedCycles||0)+" 已完成 / "+String(t.openCycles||0)+" 未完成":"—";
+  const actualChannels=Object.entries(t.byEntryChannel||{});
+  $("ai-realized-channels").innerHTML=actualChannels.length?
+   "<strong>真实成交通道净表现（不含未分摊资金费率）</strong>"+actualChannels.map(([name,v])=>
+    '<div class="box" style="margin:6px 0"><strong>'+esc(name)+'</strong>'+
+    '<div class="row"><small>净已实现：'+fmt(Number(v.netBeforeFundingUSDC||0))+' USDC</small>'+
+    '<small>胜率：'+fmt(Number(v.winRatePct||0))+'% · 完成周期：'+esc(v.closedCycles||0)+'</small></div></div>').join(""):
+   "真实成交通道统计尚无可归因的已完成仓位周期。历史旧成交不一定有订单关联；新开仓会从成交确认后记录信号关联。";
+  $("ai-reconciliation-note").textContent=hasFills?
+   "Binance 成交："+String(t.fillCount)+" 笔；已实现盈亏含部分平仓；资金费率仅按 BTCUSDC 品种汇总，未分配到 LONG/SHORT。"+
+   (t.cycleRebuildComplete===false?
+    "检测到"+String(t.anomalyCount||0)+"条无法完整重建的成交记录（可能是仓位在历史查询窗口开始前已开仓）；总盈亏不完整，不能用于评估策略。":
+    t.netAccountingComplete===false?"存在非USDC手续费未换算，净盈亏暂不显示，避免漏算费用。":"")+
+   "信号归因："+String(t.signalAttribution||"未关联")+
+   "。最后同步："+(t.lastSyncAtMs?new Date(Number(t.lastSyncAtMs)).toLocaleString():"未知"):
+   "尚无 Binance 成交数据。需要服务器配置可读取成交历史的 API Key；同步只调用 GET 接口，不会下单。";
+  const backup=d.worker?.backup;
+  const backupText=!backup?"尚未执行":backup.ok?"最近一次本地备份成功":"最近一次本地备份失败，请检查服务器磁盘/权限";
+  $("ai-memory-note").textContent=(d.warning||"")+
+   " · Worker："+(d.worker?.running?"运行中":"未运行")+
+   " · 真实成交盈亏模块："+(t.realizedTradePnlIntegrated?"已接入，等待/已完成同步":"未接入")+
+   " · SQLite 本地备份："+backupText+"（仅本机保留最近7份，不是异地灾备）";
+ }catch(e){
+  $("ai-memory-api").textContent="暂不可用";
+  $("ai-memory-note").textContent="AI 记忆接口读取失败："+e.message;
+ }
+}
+
 async function refresh(){
  try{
   const r=await fetch("/status",{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);
@@ -156,5 +230,5 @@ async function toggle(enabled){
  }catch(e){$("message").textContent="操作失败："+e.message}
  finally{busy=false;await refresh()}
 }
-refresh();setInterval(refresh,5000);
+refresh();setInterval(refresh,5000);refreshAiMemory();setInterval(refreshAiMemory,15000);
 </script></body></html>"""
