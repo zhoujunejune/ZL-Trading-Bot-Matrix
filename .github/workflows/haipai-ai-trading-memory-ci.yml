@@ -38,6 +38,15 @@ jobs:
           LIVE_CONTROL_FILE: \${{ runner.temp }}/zl-live-control-test.json
           DEEPSEEK_API_KEY: ""
         run: python -m unittest discover -v -p "test_*.py"
+      - name: Check embedded live dashboard JavaScript
+        working-directory: futures-bot-v1
+        run: |
+          python - <<'PY'
+          from live_dashboard import PAGE
+          script=PAGE.split("<script>",1)[1].split("</script>",1)[0]
+          open("/tmp/haipai-live-dashboard.js","w").write(script)
+          PY
+          node --check /tmp/haipai-live-dashboard.js
       - name: Verify AI memory module is isolated from order APIs
         run: |
           python - <<'PY'
