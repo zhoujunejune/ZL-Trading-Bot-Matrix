@@ -23,6 +23,65 @@ PROMPT_VERSION = "haipai-memory-v1"
 HORIZONS = (("15m", 900_000), ("60m", 3_600_000))
 
 
+def backup_sqlite_database(source_path, backup_dir=None, now=None, keep=7):
+    """Create an atomic, integrity-checked local SQLite backup using the online API."""
+    source = pathlib.Path(source_path)
+    if not source.is_file():
+        return {"ok": False, "reason": "SOURCE_NOT_FOUND"}
+    destination_dir = pathlib.Path(
+        backup_dir or os.getenv("AI_MEMORY_BACKUP_DIR")
+        or "/var/lib/zl-futures-bot/backups"
+    )
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(destination_dir, 0o700)
+    except OSError:
+        pass
+    stamp = time.strftime("%Y%m%d", time.gmtime(
+        (time.time() if now is None else float(now))
+    ))
+    target = destination_dir / (source.stem + "-" + stamp + source.suffix)
+    temporary = target.with_name(target.name + ".tmp")
+    try:
+        source_uri = "file:" + str(source.resolve()) + "?mode=ro"
+        with sqlite3.connect(source_uri, uri=True, timeout=10) as src:
+            with sqlite3.connect(str(temporary), timeout=10) as dst:
+                src.backup(dst)
+                check = dst.execute("PRAGMA integrity_check").fetchone()
+                if not check or check[0] != "ok":
+                    raise RuntimeError("SQLITE_BACKUP_INTEGRITY_CHECK_FAILED")
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        os.replace(temporary, target)
+        try:
+            dir_fd = os.open(str(destination_dir), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+        backups = sorted(
+            destination_dir.glob(source.stem + "-*" + source.suffix),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in backups[max(1, int(keep)):]:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        return {"ok": True, "path": str(target), "integrity": "ok"}
+    finally:
+        try:
+            if temporary.exists():
+                temporary.unlink()
+        except OSError:
+            pass
+
+
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
