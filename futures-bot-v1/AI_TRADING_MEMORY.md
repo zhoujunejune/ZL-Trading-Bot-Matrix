@@ -34,7 +34,7 @@ The memory worker syncs local signal observations even if no DeepSeek key is con
 
 - Historical cases are retrieved by side, entry channel, trend, setup, trigger, and countertrend flag.
 - Channel statistics use sampled 15-minute forward directional price movement.
-- AI decisions are stored once per source signal and include the model, prompt version, action, confidence, rationale, risk flags, and evidence IDs.
+- AI decisions are stored once per source signal and include the model, prompt version, complete input context, action, confidence, rationale, risk flags, and evidence IDs. Returned evidence IDs are restricted to cases actually retrieved.
 - AI decisions are sampled at 15 and 60 minutes using forward mark-price movement.
 - These are signal/mark-price observations, **not realized trade PnL**. The dashboard explicitly states that realized trade PnL reconciliation is not integrated in this first slice.
 - A sample count below 30 is labelled LOW; observed historical rates are not treated as a proven predictive edge.
