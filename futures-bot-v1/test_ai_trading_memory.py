@@ -149,6 +149,11 @@ class TradingMemoryTests(unittest.TestCase):
         self.assertIn("historicalStatistics", user_prompt)
         self.assertIn("realizedTradePerformance", user_prompt)
         self.assertIn("COUNTERTREND_REVERSAL", user_prompt)
+        prompt_context = json.loads(user_prompt.split("\\n",1)[1])
+        self.assertTrue(prompt_context["realizedTradePerformance"]["available"])
+        self.assertAlmostEqual(
+            prompt_context["realizedTradePerformance"]["closedCycleStatistics"]["netBeforeFundingUSDC"],
+            4.8)
         self.assertEqual(captured["body"]["response_format"]["type"], "json_object")
         summary = memory.summary()
         self.assertEqual(summary["aiDecisions"], 1)
