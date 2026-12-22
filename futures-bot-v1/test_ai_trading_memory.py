@@ -128,6 +128,15 @@ class TradingMemoryTests(unittest.TestCase):
         summary = memory.summary()
         self.assertEqual(summary["aiDecisions"], 1)
         self.assertEqual(summary["latestDecision"]["action"], "WAIT")
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            context = json.loads(conn.execute(
+                "SELECT context_json FROM ai_decisions"
+            ).fetchone()[0])
+            self.assertIn("historicalStatistics", context)
+            self.assertIn("similarHistoricalCases", context)
+        finally:
+            conn.close()
 
     def test_missing_api_key_never_attempts_remote_call(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
