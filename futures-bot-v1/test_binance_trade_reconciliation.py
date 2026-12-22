@@ -1,0 +1,104 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from binance_trade_reconciliation import BinanceTradeReconciler
+
+
+class FakeAPI:
+    def __init__(self, fills=None, income=None):
+        self.fills = fills or []
+        self.income = income or []
+        self.calls = []
+
+    def call(self, method, path, params=None, signed=False):
+        self.calls.append((method, path, dict(params or {}), signed))
+        rows = self.fills if path.endswith("userTrades") else self.income
+        start, end = params["startTime"], params["endTime"]
+        return [x for x in rows if start <= x["time"] <= end]
+
+
+class BinanceTradeReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name) / "reconciliation.sqlite3"
+        self.recon = BinanceTradeReconciler(self.db, clock=lambda: 1_800_000_000_000)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    @staticmethod
+    def fill(tid, time_ms, side, position_side, qty, price, pnl=0, fee=0.01):
+        return {
+            "id": tid, "orderId": tid + 100, "time": time_ms,
+            "symbol": "BTCUSDC", "side": side, "positionSide": position_side,
+            "qty": str(qty), "price": str(price), "realizedPnl": str(pnl),
+            "commission": str(fee), "commissionAsset": "USDC",
+        }
+
+    def test_rebuilds_hedge_long_and_short_independently(self):
+        rows = [
+            self.fill(1, 1000, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(2, 1100, "SELL", "SHORT", 2, 110, fee=0.2),
+            self.fill(3, 1200, "BUY", "LONG", 1, 102, pnl=2, fee=0.1),
+            self.fill(4, 1300, "BUY", "SHORT", 2, 105, pnl=10, fee=0.2),
+        ]
+        cycles, anomalies = self.recon.rebuild_cycles(rows)
+        self.assertFalse(anomalies)
+        self.assertEqual(len(cycles), 2)
+        by_side = {x["positionSide"]: x for x in cycles}
+        self.assertAlmostEqual(by_side["LONG"]["averageEntryPrice"], 100)
+        self.assertAlmostEqual(by_side["LONG"]["netBeforeFunding"], 1.8)
+        self.assertAlmostEqual(by_side["SHORT"]["netBeforeFunding"], 9.6)
+        self.assertTrue(all(x["closed"] for x in cycles))
+
+    def test_adds_and_partial_closes_stay_in_one_position_cycle(self):
+        rows = [
+            self.fill(1, 1000, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(2, 1100, "BUY", "LONG", 1, 120, fee=0.1),
+            self.fill(3, 1200, "SELL", "LONG", 0.5, 130, pnl=10, fee=0.05),
+            self.fill(4, 1300, "SELL", "LONG", 1.5, 110, pnl=0, fee=0.15),
+        ]
+        cycles, anomalies = self.recon.rebuild_cycles(rows)
+        self.assertFalse(anomalies)
+        self.assertEqual(len(cycles), 1)
+        cycle = cycles[0]
+        self.assertTrue(cycle["closed"])
+        self.assertAlmostEqual(cycle["averageEntryPrice"], 110)
+        self.assertAlmostEqual(cycle["realizedPnl"], 10)
+        self.assertAlmostEqual(cycle["commission"], 0.4)
+        self.assertAlmostEqual(cycle["netBeforeFunding"], 9.6)
+
+    def test_read_only_sync_deduplicates_and_keeps_funding_unallocated(self):
+        fills = [
+            self.fill(1, 1_799_999_900_000, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(2, 1_799_999_950_000, "SELL", "LONG", 1, 110, pnl=10, fee=0.1),
+        ]
+        funding = [{
+            "symbol": "BTCUSDC", "tranId": 55, "time": 1_799_999_925_000,
+            "income": "-0.02", "asset": "USDC", "incomeType": "FUNDING_FEE",
+        }]
+        api = FakeAPI(fills, funding)
+        first = self.recon.sync(api)
+        second = self.recon.sync(api)
+        summary = self.recon.summary()
+        self.assertTrue(first["ok"] and second["ok"])
+        self.assertEqual(summary["fillCount"], 2)
+        self.assertEqual(summary["fundingRecordCount"], 1)
+        self.assertAlmostEqual(summary["realizedPnlUSDC"], 10)
+        self.assertAlmostEqual(summary["commissionUSDC"], 0.2)
+        self.assertAlmostEqual(summary["fundingUSDC"], -0.02)
+        self.assertEqual(summary["fundingAllocation"], "UNALLOCATED_BY_POSITION_SIDE")
+        self.assertTrue(summary["realizedTradePnlIntegrated"])
+        self.assertTrue(all(call[0] == "GET" and call[3] for call in api.calls))
+        self.assertFalse(any("/order" in call[1] for call in api.calls))
+
+    def test_orphan_reduce_is_reported_not_silently_attributed(self):
+        rows = [self.fill(9, 1000, "SELL", "LONG", 1, 90, pnl=-10)]
+        cycles, anomalies = self.recon.rebuild_cycles(rows)
+        self.assertFalse(cycles)
+        self.assertEqual(anomalies[0]["reason"], "ORPHAN_REDUCE_FILL")
+
+
+if __name__ == "__main__":
+    unittest.main()
