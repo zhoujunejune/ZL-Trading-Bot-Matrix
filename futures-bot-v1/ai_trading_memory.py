@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 import uuid
 
+from binance_trade_reconciliation import BinanceTradeReconciler
+
 DEFAULT_MEMORY_DB = "/var/lib/zl-futures-bot/ai-trading-memory.sqlite3"
 DEFAULT_AUDIT_DB = "/var/lib/zl-futures-bot/signal-audit.sqlite3"
 DEFAULT_MODEL = "deepseek-flash"
@@ -37,7 +39,7 @@ class TradingMemory:
     """Durable external memory; DeepSeek receives retrieved evidence per request."""
 
     def __init__(self, db_path=None, audit_db_path=None, api_key=None,
-                 model=None, clock=None, opener=None):
+                 model=None, clock=None, opener=None, trade_reconciler=None):
         self.db_path = pathlib.Path(db_path or os.getenv("AI_MEMORY_DB_PATH")
                                     or DEFAULT_MEMORY_DB)
         self.audit_db_path = pathlib.Path(
@@ -46,6 +48,7 @@ class TradingMemory:
         self.model = model or os.getenv("DEEPSEEK_MODEL", DEFAULT_MODEL)
         self.clock = clock or (lambda: int(time.time() * 1000))
         self.opener = opener or urllib.request.urlopen
+        self.trade_reconciler = trade_reconciler
         self._ensure_schema()
 
     def _connect(self):
@@ -359,7 +362,8 @@ class TradingMemory:
             "你是 BTCUSDC 永续合约的交易研究助手，不是交易执行器。"
             "只能依据输入的当前数据和历史案例分析；不得编造历史数据、胜率或成交结果。"
             "历史 signal audit 是信号后的价格表现，不是真实成交盈亏。"
-            "样本不足时必须明确说明不确定性。不要建议修改杠杆、保证金、补仓、TP或SL。"
+            "若提供realizedTradePerformance，它仅代表完全闭合且精确归因的真实仓位周期净值（已实现盈亏减USDC手续费，不含资金费率）；不可与信号方向胜率混为一谈。"
+            "样本不足或归因覆盖率不足时必须明确说明不确定性。不要建议修改杠杆、保证金、补仓、TP或SL。"
             "只输出 JSON，字段为 action(BUY/SELL/WAIT)、confidence(0到1)、"
             "rationale、risk_flags(字符串数组)、supporting_case_ids(字符串数组)、"
             "invalidation_conditions(字符串数组)。"
@@ -436,6 +440,14 @@ class TradingMemory:
             strategy_version=event["strategy_version"],
             exclude_event_id=event_id,
         )
+        try:
+            reconciler = self.trade_reconciler or BinanceTradeReconciler()
+            reconciliation = reconciler.summary(event["symbol"])
+            channel_key = str(event["strategy_version"])+"::"+str(channel or "")
+            actual_channel_performance = (reconciliation.get("byEntryChannel") or {}).get(channel_key)
+        except Exception as recon_exc:
+            reconciliation = {"ok":False,"errorClass":type(recon_exc).__name__}
+            actual_channel_performance = None
         conn = self._connect()
         decision_id = uuid.uuid4().hex
         try:
@@ -475,6 +487,18 @@ class TradingMemory:
                     strategy_version=event["strategy_version"],
                 ),
                 "similarHistoricalCases": similar,
+                "realizedTradePerformance": {
+                    "available": bool(actual_channel_performance),
+                    "strategyVersion": event["strategy_version"],
+                    "entryChannel": channel,
+                    "closedCycleStatistics": actual_channel_performance,
+                    "totalClosedCycles": reconciliation.get("closedCycles"),
+                    "attributedClosedCycles": reconciliation.get("attributedClosedCycles"),
+                    "unattributedClosedCycles": reconciliation.get("unattributedClosedCycles"),
+                    "metricDefinition": "exchange userTrades realizedPnl minus USDC commissions for fully closed, exactly attributed position cycles; excludes funding",
+                    "fundingAllocatedToCycle": False,
+                    "warning": "No channel edge is inferred when exact order-to-signal attribution is unavailable.",
+                },
                 "constraints": {
                     "researchOnly": True,
                     "mayExecuteOrders": False,
