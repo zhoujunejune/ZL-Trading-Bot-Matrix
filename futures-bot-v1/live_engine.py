@@ -1179,16 +1179,17 @@ def enter(api,state,s,qty,info,hedge,leverage):
             except Exception as fill_exc:
                 bot.log("futures_entry_fill_detail_unavailable_using_order_result",
                         symbol=sym,orderId=order_id,errorClass=type(fill_exc).__name__)
+        entry_type=s.get("entry_type") or "NEW"
         signal_event_id=None
         try:
             if s.get("candle_close") is not None and s.get("timing_candle_open") is not None:
                 signal_event_id=SignalAudit._event_id(
                     sym,s["side"],STRATEGY_VERSION,
-                    int(s["candle_close"]),int(s["timing_candle_open"]))
+                    int(s["candle_close"]),int(s["timing_candle_open"]),
+                    entry_type=entry_type if entry_type == "ADD" else None)
         except (TypeError,ValueError,OverflowError):
             signal_event_id=None
         entry_channel=s.get("entryChannel") or s.get("entry_channel") or s.get("setup")
-        entry_type=s.get("entry_type") or "NEW"
         entry_record={"orderId":order_id,"clientOrderId":cid,
             "qty":record_qty,"price":record_price,"atMs":int(time.time()*1000),
             "sourceEventId":signal_event_id,"strategyVersion":STRATEGY_VERSION,
