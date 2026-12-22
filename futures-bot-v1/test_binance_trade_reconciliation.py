@@ -84,6 +84,9 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
             symbol="BTCUSDC",order_id=101,position_side="LONG",
             source_event_id="event-long-1",strategy_version="V4.3_TEST",
             entry_channel="CHANNEL_A",entry_type="NEW"))
+        linked_before_resync = self.recon.summary()
+        self.assertEqual(linked_before_resync["attributedClosedCycles"], 1)
+        self.assertIn("V4.3_TEST::CHANNEL_A", linked_before_resync["byEntryChannel"])
         second = self.recon.sync(api)
         summary = self.recon.summary()
         self.assertTrue(first["ok"] and second["ok"])
