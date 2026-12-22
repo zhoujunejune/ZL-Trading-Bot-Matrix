@@ -585,5 +585,53 @@ class TradingMemoryTests(unittest.TestCase):
             conn.close()
 
 
+    def test_deepseek_json_prompt_includes_explicit_object_example(self):
+        captured = {}
+        expected = {
+            "action": "WAIT", "confidence": 0.5, "rationale": "test",
+            "risk_flags": [], "supporting_case_ids": [],
+            "invalidation_conditions": [],
+        }
+        def opener(request, timeout=0):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse({"choices": [{
+                "finish_reason": "stop",
+                "message": {"content": json.dumps(expected, ensure_ascii=False)}
+            }]})
+        memory = self.make_memory(api_key="test-key", opener=opener)
+        result = memory._call_deepseek({"candidate": {"side": "BUY"}})
+        self.assertEqual(result["action"], "WAIT")
+        self.assertIn('"action":"WAIT"', captured["body"]["messages"][0]["content"])
+        self.assertEqual(captured["body"]["response_format"], {"type": "json_object"})
+        self.assertEqual(captured["body"]["max_tokens"], 2400)
+
+    def test_deepseek_parser_accepts_fenced_json_compatibly(self):
+        payload = {
+            "action": "SELL", "confidence": 0.7, "rationale": "结构转弱",
+            "risk_flags": [], "supporting_case_ids": [],
+            "invalidation_conditions": [],
+        }
+        def opener(request, timeout=0):
+            fence = chr(96) * 3
+            return FakeResponse({"choices": [{
+                "finish_reason": "stop",
+                "message": {"content": fence + "json\n" + json.dumps(payload, ensure_ascii=False) + "\n" + fence}
+            }]})
+        memory = self.make_memory(api_key="test-key", opener=opener)
+        result = memory._call_deepseek({"candidate": {"side": "SELL"}})
+        self.assertEqual(result["action"], "SELL")
+        self.assertEqual(result["confidence"], 0.7)
+
+    def test_deepseek_truncated_output_is_classified_separately(self):
+        def opener(request, timeout=0):
+            return FakeResponse({"choices": [{
+                "finish_reason": "length",
+                "message": {"content": '{"action":"WAIT"'}
+            }]})
+        memory = self.make_memory(api_key="test-key", opener=opener)
+        with self.assertRaisesRegex(RuntimeError, "DEEPSEEK_OUTPUT_TRUNCATED"):
+            memory._call_deepseek({"candidate": {"side": "BUY"}})
+
+
 if __name__ == "__main__":
     unittest.main()
