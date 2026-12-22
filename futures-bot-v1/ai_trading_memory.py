@@ -44,12 +44,16 @@ def backup_sqlite_database(source_path, backup_dir=None, now=None, keep=7):
     temporary = target.with_name(target.name + ".tmp")
     try:
         source_uri = "file:" + str(source.resolve()) + "?mode=ro"
-        with sqlite3.connect(source_uri, uri=True, timeout=10) as src:
-            with sqlite3.connect(str(temporary), timeout=10) as dst:
-                src.backup(dst)
-                check = dst.execute("PRAGMA integrity_check").fetchone()
-                if not check or check[0] != "ok":
-                    raise RuntimeError("SQLITE_BACKUP_INTEGRITY_CHECK_FAILED")
+        src = sqlite3.connect(source_uri, uri=True, timeout=10)
+        dst = sqlite3.connect(str(temporary), timeout=10)
+        try:
+            src.backup(dst)
+            check = dst.execute("PRAGMA integrity_check").fetchone()
+            if not check or check[0] != "ok":
+                raise RuntimeError("SQLITE_BACKUP_INTEGRITY_CHECK_FAILED")
+        finally:
+            dst.close()
+            src.close()
         try:
             os.chmod(temporary, 0o600)
         except OSError:
