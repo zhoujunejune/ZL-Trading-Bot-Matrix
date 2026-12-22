@@ -197,7 +197,8 @@ test("V3.2 UI separates the new-entry and add-entry signal explanations",()=>{
  assert.ok(js.includes("5分钟触发类型"));
 });
 
-\ntest("AI research panel is available in the mobile app and remains read-only",()=>{
+
+test("AI research panel is available in the mobile app and remains read-only",()=>{
   assert.ok(html.includes('id="panel-ai"'));
   assert.ok(html.includes('data-go="ai"'));
   assert.ok(html.includes("AI 研究"));
