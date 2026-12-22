@@ -58,13 +58,9 @@ def ai_memory_worker():
                     "strategyVersion":live_engine.STRATEGY_VERSION,
                     "lastScan":(live_engine.load().get("last_scan") or {}),
                 }
-                result=memory.process_once(market_context=market,scan_context=scan)
-                AI_MEMORY_WORKER.update({
-                    "lastCycleAt":dt.datetime.now(dt.timezone.utc).isoformat(),
-                    "lastResult":result,"error":None,
-                })
-                # Binance account reconciliation is read-only and rate-limited to
-                # one sync every five minutes. It never calls an order endpoint.
+                # Refresh real exchange PnL before analyzing a fresh signal so the
+                # first shadow decision after startup can use existing trade history.
+                # This is read-only and rate-limited to one sync every five minutes.
                 if (os.getenv("BINANCE_API_KEY") and os.getenv("BINANCE_API_SECRET")
                         and time.monotonic()-last_reconciliation>=300):
                     try:
@@ -77,6 +73,11 @@ def ai_memory_worker():
                             type(recon_exc).__name__+":"+str(recon_exc)[:140])
                         # Retry after five minutes; do not hammer Binance on failures.
                         last_reconciliation=time.monotonic()
+                result=memory.process_once(market_context=market,scan_context=scan)
+                AI_MEMORY_WORKER.update({
+                    "lastCycleAt":dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "lastResult":result,"error":None,
+                })
             except Exception as exc:
                 AI_MEMORY_WORKER["error"]=type(exc).__name__+":"+str(exc)[:140]
                 bot.log("ai_memory_cycle_failed",errorClass=type(exc).__name__)
