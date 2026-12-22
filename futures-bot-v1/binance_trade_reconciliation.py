@@ -219,6 +219,7 @@ class BinanceTradeReconciler:
             row["position_side"] = str(row.get("position_side", row.get("positionSide", ""))).upper()
             row["realized_pnl"] = row.get("realized_pnl", row.get("realizedPnl", 0))
             row["commission_asset"] = row.get("commission_asset", row.get("commissionAsset", ASSET))
+            row["order_id"] = str(row.get("order_id", row.get("orderId", "")) or "")
             if row["position_side"] not in ("LONG", "SHORT"):
                 anomalies.append({"tradeId": row["trade_id"], "reason": "UNKNOWN_POSITION_SIDE"})
                 continue
@@ -239,12 +240,14 @@ class BinanceTradeReconciler:
                              "entryQty": 0.0, "remainingQty": 0.0, "entryQuote": 0.0,
                              "realizedPnl": 0.0, "commission": 0.0,
                              "commissionUnconverted": 0.0, "entryTradeIds": [], "exitTradeIds": [],
-                             "entrySignals": []}
+                             "entryOrderIds": [], "entrySignals": []}
                     active[key] = cycle
                 cycle["entryQty"] += qty
                 cycle["remainingQty"] += qty
                 cycle["entryQuote"] += qty * price
                 cycle["entryTradeIds"].append(str(fill["trade_id"]))
+                if fill.get("order_id") and fill["order_id"] not in cycle["entryOrderIds"]:
+                    cycle["entryOrderIds"].append(fill["order_id"])
                 if fill.get("source_event_id"):
                     signal_link = {"sourceEventId":fill["source_event_id"],
                                    "strategyVersion":fill.get("strategy_version"),
@@ -313,9 +316,13 @@ class BinanceTradeReconciler:
             signals = cycle.get("entrySignals") or []
             channels = {x.get("entryChannel") for x in signals if x.get("entryChannel")}
             versions = {x.get("strategyVersion") for x in signals if x.get("strategyVersion")}
-            if signals and len(channels)==1 and len(versions)==1:
+            all_entry_orders_linked = (bool(cycle.get("entryOrderIds"))
+                and len({x.get("orderId") for x in signals if x.get("orderId")}) == len(cycle["entryOrderIds"]))
+            if all_entry_orders_linked and len(channels)==1 and len(versions)==1:
                 channel = next(iter(channels)); version = next(iter(versions))
-                item = by_channel.setdefault(channel, {"strategyVersion":version,"closedCycles":0,
+                channel_key = version+"::"+channel
+                item = by_channel.setdefault(channel_key, {"strategyVersion":version,
+                    "entryChannel":channel,"closedCycles":0,
                     "wins":0,"realizedPnlUSDC":0.0,"commissionUSDC":0.0,"netBeforeFundingUSDC":0.0})
                 item["closedCycles"] += 1
                 item["wins"] += int(cycle["netBeforeFunding"] > 0)
