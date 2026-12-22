@@ -140,6 +140,38 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertIsNone(summary["netBeforeFundingUSDC"])
         self.assertEqual(summary["cyclesWithUnconvertedCommission"],1)
 
+    def test_missing_commission_asset_is_unknown_not_assumed_usdc(self):
+        base = 1_799_999_900_000
+        entry = self.fill(1,base,"BUY","LONG",1,100,fee=0.01)
+        entry.pop("commissionAsset")
+        exit_fill = self.fill(2,base+100,"SELL","LONG",1,102,pnl=2,fee=0.1)
+        self.recon.sync(FakeAPI([entry,exit_fill],[]))
+        summary = self.recon.summary()
+        self.assertFalse(summary["netAccountingComplete"])
+        self.assertIsNone(summary["netBeforeFundingUSDC"])
+        self.assertEqual(summary["cyclesWithUnconvertedCommission"],1)
+
+    def test_orphan_reduction_makes_accounting_incomplete(self):
+        base = 1_799_999_900_000
+        orphan = self.fill(9,base,"SELL","LONG",1,90,pnl=-10)
+        self.recon.sync(FakeAPI([orphan],[]))
+        summary = self.recon.summary()
+        self.assertFalse(summary["cycleRebuildComplete"])
+        self.assertFalse(summary["realizedPnlComplete"])
+        self.assertIsNone(summary["netBeforeFundingUSDC"])
+        self.assertEqual(summary["anomalyCount"],1)
+
+    def test_initial_sync_is_bounded_to_90_days_and_seven_day_windows(self):
+        now = 1_800_000_000_000
+        api = FakeAPI([],[])
+        result = self.recon.sync(api,now_ms=now)
+        self.assertEqual(result["coverageStartMs"],now-90*86_400_000)
+        self.assertTrue(api.calls)
+        for method,path,params,signed in api.calls:
+            self.assertEqual(method,"GET")
+            self.assertTrue(signed)
+            self.assertLessEqual(params["endTime"]-params["startTime"]+1,7*86_400_000)
+
     def test_orphan_reduce_is_reported_not_silently_attributed(self):
         rows = [self.fill(9, 1000, "SELL", "LONG", 1, 90, pnl=-10)]
         cycles, anomalies = self.recon.rebuild_cycles(rows)
