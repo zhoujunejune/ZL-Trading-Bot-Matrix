@@ -151,6 +151,16 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertIsNone(summary["netBeforeFundingUSDC"])
         self.assertEqual(summary["cyclesWithUnconvertedCommission"],1)
 
+    def test_malformed_exchange_fill_aborts_sync_without_advancing_cursor(self):
+        base=1_799_999_900_000
+        malformed=self.fill(1,base,"BUY","LONG",1,100)
+        malformed.pop("realizedPnl")
+        with self.assertRaisesRegex(RuntimeError,"BINANCE_FILL_ROW_MISSING_REQUIRED_FIELDS"):
+            self.recon.sync(FakeAPI([malformed],[]),now_ms=base+100)
+        summary=self.recon.summary()
+        self.assertEqual(summary["fillCount"],0)
+        self.assertIsNone(summary["lastSyncAtMs"])
+
     def test_orphan_reduction_makes_accounting_incomplete(self):
         base = 1_799_999_900_000
         orphan = self.fill(9,base,"SELL","LONG",1,90,pnl=-10)
