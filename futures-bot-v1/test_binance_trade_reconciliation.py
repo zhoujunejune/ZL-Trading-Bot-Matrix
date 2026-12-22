@@ -191,7 +191,8 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
 
     def test_schema_migrates_existing_fill_table_with_attribution_columns(self):
         import sqlite3
-        conn=sqlite3.connect(self.db)
+        legacy_db=Path(self.temp.name)/"legacy.sqlite3"
+        conn=sqlite3.connect(legacy_db)
         try:
             conn.execute("""CREATE TABLE fills(
                 symbol TEXT NOT NULL,trade_id TEXT NOT NULL,order_id TEXT,
@@ -202,8 +203,8 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
             conn.commit()
         finally:
             conn.close()
-        migrated=BinanceTradeReconciler(self.db)
-        conn=sqlite3.connect(self.db)
+        migrated=BinanceTradeReconciler(legacy_db)
+        conn=sqlite3.connect(legacy_db)
         try:
             columns={x[1] for x in conn.execute("PRAGMA table_info(fills)")}
         finally:
