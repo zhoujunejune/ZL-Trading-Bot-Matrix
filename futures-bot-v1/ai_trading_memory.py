@@ -343,7 +343,7 @@ class TradingMemory:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": "请分析下面的当前候选信号，并结合历史经验。请严格输出 JSON。\\n" + _json(context)},
+                {"role": "user", "content": "请分析下面的当前候选信号，并结合历史经验。请严格输出 JSON。\n" + _json(context)},
             ],
             "response_format": {"type": "json_object"},
             "max_tokens": 1600,
@@ -381,13 +381,16 @@ class TradingMemory:
         parsed["action"] = action
         parsed["confidence"] = confidence
         parsed["rationale"] = str(parsed.get("rationale") or "")[:2000]
-        parsed["risk_flags"] = [str(x)[:300] for x in (parsed.get("risk_flags") or [])[:10]]
+        risk_flags = parsed.get("risk_flags")
+        evidence_ids = parsed.get("supporting_case_ids")
+        invalidations = parsed.get("invalidation_conditions")
+        parsed["risk_flags"] = [str(x)[:300] for x in risk_flags[:10]] if isinstance(risk_flags, list) else []
         parsed["supporting_case_ids"] = [
-            str(x)[:100] for x in (parsed.get("supporting_case_ids") or [])[:10]
-        ]
+            str(x)[:100] for x in evidence_ids[:10]
+        ] if isinstance(evidence_ids, list) else []
         parsed["invalidation_conditions"] = [
-            str(x)[:300] for x in (parsed.get("invalidation_conditions") or [])[:10]
-        ]
+            str(x)[:300] for x in invalidations[:10]
+        ] if isinstance(invalidations, list) else []
         return parsed
 
     def analyze_signal(self, event, market_context=None, scan_context=None, now_ms=None):
