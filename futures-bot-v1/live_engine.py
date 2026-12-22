@@ -20,6 +20,7 @@ import live_control
 import live_settings
 from controls import read_control
 from position_view import view as position_view
+from signal_audit import SignalAudit
 
 
 SYMBOLS=("BTCUSDC",)
@@ -31,6 +32,7 @@ from mtf_strategy import (signals as user_strategy_signals, add_signals as user_
                           signal as user_strategy, diagnose as strategy_diagnose,
                           STRATEGY_VERSION, TP_STRUCTURE_LOOKBACK_1H, _closed_klines, _structural_target_1h)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
+SIGNAL_AUDIT=SignalAudit()
 MARKET_STREAM=None
 HEDGE_MODE=False
 
@@ -1533,6 +1535,66 @@ def tick(api,state,hedge):
                 "exitMode":"TP_ONLY_NO_SL"})
         elif new_candidates:
             state["last_scan"].update({"status":"WAIT","reason":"新开仓信号已出现；当前方向已有持仓或执行条件未满足"})
+        # Research-only audit: record both directions after the V4.2 filters have
+        # run, including stale/WAIT outcomes and the raw candidate before freshness
+        # rejection. This never mutates the order state or strategy decisions.
+        try:
+            audit_c15, _ = _closed_klines(c15, now_ms)
+            audit_c5, _ = _closed_klines(c5, now_ms)
+            audit_decisions = {}
+            queued_sides = {item[0].get("side") for item in candidates}
+            add_gates = state["last_scan"].get("addEntryGates") or {}
+            for audit_side in ("BUY", "SELL"):
+                audit_slot = position_key(sym, position_side(audit_side, hedge))
+                audit_existing = state["live_positions"].get(audit_slot)
+                if block_reason:
+                    decision_status = "BLOCKED_GLOBAL"
+                    decision_reason = block_reason
+                elif audit_side in queued_sides:
+                    decision_status = "ENTRY_ELIGIBLE"
+                    decision_reason = "信号及本轮方向执行门槛通过，进入后续下单流程"
+                elif audit_existing:
+                    decision_status = "WAIT_ADD"
+                    decision_reason = (add_gates.get(audit_side) or {}).get("reason") or (
+                        (add_diagnostics.get(audit_side) or {}).get("reason") or
+                        "已有同方向持仓，等待独立补仓信号及补仓资格")
+                elif audit_side in new_by_side:
+                    decision_status = "SIGNAL_NOT_QUEUED"
+                    decision_reason = "新开仓候选有效，但未进入本轮执行队列（可能已处理过该信号键）"
+                else:
+                    decision_status = "NO_NEW_ENTRY_SIGNAL"
+                    decision_reason = (side_diags.get(audit_side) or {}).get("reason") or "本轮没有有效新开仓候选"
+                audit_decisions[audit_side] = {
+                    "status": decision_status,
+                    "reason": str(decision_reason)[:500],
+                    "liveSwitchEnabled": bool(active),
+                    "hasOpenPosition": bool(audit_existing),
+                    "newEntryCandidateFresh": audit_side in new_by_side,
+                    "addEntryCandidateFresh": bool((add_diagnostics.get(audit_side) or {}).get("signalFresh")),
+                    "distanceGate": add_gates.get(audit_side),
+                }
+            raw_candidate_map = {str(item.get("side")): item for item in raw_new_candidates
+                                 if isinstance(item, dict) and item.get("side") in ("BUY", "SELL")}
+            audit_result = SIGNAL_AUDIT.record_scan(
+                symbol=sym,
+                strategy_version=STRATEGY_VERSION,
+                now_ms=now_ms,
+                candle_15m_open_ms=int(audit_c15[-1][0]) if audit_c15 else None,
+                candle_5m_open_ms=int(audit_c5[-1][0]) if audit_c5 else None,
+                price=float(latest_mark if latest_mark is not None else gate_price),
+                side_diagnostics=side_diags,
+                raw_candidates_by_side=raw_candidate_map,
+                execution_decisions=audit_decisions,
+                add_diagnostics=add_diagnostics,
+            )
+            if audit_result["inserted"]:
+                bot.log("futures_signal_audit_recorded", symbol=sym,
+                        inserted=audit_result["inserted"], strategyVersion=STRATEGY_VERSION)
+        except Exception as audit_exc:
+            # Audit failures must never interrupt scanning, position reconciliation,
+            # TP maintenance, or the existing order flow.
+            bot.log("futures_signal_audit_write_failed",
+                    errorClass=type(audit_exc).__name__, error=str(audit_exc)[:180])
         persist(state)
         if block_reason:
             continue

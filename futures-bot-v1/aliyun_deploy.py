@@ -140,6 +140,33 @@ while time.monotonic() < deadline:
         if not all((klines.get(tf) or dict()).get("fresh") is True
                    for tf in ("5m", "15m", "1h", "4h")):
             raise RuntimeError("KLINE_STREAM_NOT_FRESH")
+        # The signal audit lives beside the existing durable live ledger, not in
+        # the UI/API response. Require fresh BUY and SELL rows before accepting release.
+        audit_db = Path("/var/lib/zl-futures-bot/signal-audit.sqlite3")
+        if not audit_db.is_file():
+            raise RuntimeError("SIGNAL_AUDIT_DB_NOT_CREATED")
+        import sqlite3, stat
+        audit_mode = stat.S_IMODE(audit_db.stat().st_mode)
+        if audit_mode & 0o077:
+            raise RuntimeError("SIGNAL_AUDIT_DB_PERMISSIONS_NOT_PRIVATE:" + oct(audit_mode))
+        with sqlite3.connect("file:" + str(audit_db) + "?mode=ro", uri=True, timeout=5) as audit_conn:
+            integrity = audit_conn.execute("PRAGMA integrity_check").fetchone()[0]
+            audit_count = audit_conn.execute(
+                "SELECT COUNT(*) FROM signal_events WHERE strategy_version=?",
+                (expected_strategy,)
+            ).fetchone()[0]
+            audit_sides = sorted(row[0] for row in audit_conn.execute(
+                "SELECT DISTINCT side FROM signal_events WHERE strategy_version=?",
+                (expected_strategy,)
+            ).fetchall())
+        if integrity != "ok":
+            raise RuntimeError("SIGNAL_AUDIT_DB_INTEGRITY_FAILED:" + str(integrity))
+        if audit_count < 2 or audit_sides != ["BUY", "SELL"]:
+            raise RuntimeError("SIGNAL_AUDIT_DUAL_SIDE_ROWS_NOT_READY:" + str(audit_count) + ":" + str(audit_sides))
+        print("SIGNAL_AUDIT_DB_VERIFIED=true")
+        print("SIGNAL_AUDIT_EVENT_COUNT=" + str(audit_count))
+        print("SIGNAL_AUDIT_DIRECTIONS=BUY,SELL")
+        print("SIGNAL_AUDIT_DB_MODE=" + oct(audit_mode))
         print("PRODUCTION_RELEASE_SHA_VERIFIED=true")
         print("PRODUCTION_STRATEGY_VERSION_VERIFIED=" + expected_strategy)
         print("PRODUCTION_SERVICE_AND_API_VERIFIED=true")
