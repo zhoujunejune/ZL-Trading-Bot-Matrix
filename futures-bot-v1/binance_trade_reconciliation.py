@@ -163,7 +163,19 @@ class BinanceTradeReconciler:
     def rebuild_cycles(fills):
         """Rebuild HEDGE LONG/SHORT cycles from ordered fills; preserve partial closes/adds."""
         cycles, active, anomalies = [], {}, []
-        for fill in sorted(fills, key=lambda x: (int(x["time_ms"]), int(x["trade_id"]))):
+        normalized = []
+        for source in fills:
+            row = dict(source)
+            row["trade_id"] = str(row.get("trade_id", row.get("id", "")))
+            row["time_ms"] = int(row.get("time_ms", row.get("time", 0)) or 0)
+            row["position_side"] = str(row.get("position_side", row.get("positionSide", ""))).upper()
+            row["realized_pnl"] = row.get("realized_pnl", row.get("realizedPnl", 0))
+            row["commission_asset"] = row.get("commission_asset", row.get("commissionAsset", ASSET))
+            if row["position_side"] not in ("LONG", "SHORT"):
+                anomalies.append({"tradeId": row["trade_id"], "reason": "UNKNOWN_POSITION_SIDE"})
+                continue
+            normalized.append(row)
+        for fill in sorted(normalized, key=lambda x: (int(x["time_ms"]), int(x["trade_id"]))):
             key = (fill["symbol"], fill["position_side"])
             opening_side = "BUY" if fill["position_side"] == "LONG" else "SELL"
             qty, price = _f(fill["qty"]), _f(fill["price"])
