@@ -151,11 +151,19 @@ class BinanceTradeReconciler:
                 for row in fills:
                     if row.get("symbol", symbol) != symbol:
                         continue
+                    required_fields=("id","time","side","positionSide","qty","price","realizedPnl","commission")
+                    missing=[name for name in required_fields if row.get(name) is None]
+                    if missing:
+                        raise RuntimeError("BINANCE_FILL_ROW_MISSING_REQUIRED_FIELDS:"+",".join(missing))
                     trade_id = row.get("id")
+                    try:
+                        int(trade_id)
+                    except (TypeError,ValueError,OverflowError):
+                        raise RuntimeError("BINANCE_FILL_TRADE_ID_INVALID")
                     pos_side = str(row.get("positionSide") or "").upper()
                     side = str(row.get("side") or "").upper()
-                    if trade_id is None or pos_side not in ("LONG", "SHORT") or side not in ("BUY", "SELL"):
-                        continue
+                    if pos_side not in ("LONG", "SHORT") or side not in ("BUY", "SELL"):
+                        raise RuntimeError("BINANCE_FILL_SIDE_OR_POSITION_SIDE_INVALID")
                     order_id = str(row.get("orderId") or "")
                     link = links.get(order_id) or {}
                     conn.execute("""
@@ -172,7 +180,7 @@ class BinanceTradeReconciler:
                     """, (symbol, str(trade_id), order_id,
                           int(row.get("time") or 0), side, pos_side, _f(row.get("qty")),
                           _f(row.get("price")), _f(row.get("realizedPnl")),
-                          _f(row.get("commission")), row.get("commissionAsset"),
+                          _f(row.get("commission")), (row.get("commissionAsset") or "UNKNOWN"),
                           json.dumps(row, separators=(",", ":"), default=str),
                           link.get("source_event_id"),link.get("strategy_version"),
                           link.get("entry_channel"),link.get("entry_type")))
