@@ -118,6 +118,25 @@ class TradingMemoryTests(unittest.TestCase):
         self.assertEqual(row[4], "COUNTERTREND_REVERSAL")
         self.assertEqual(json.loads(row[5]), {})
 
+        # The second database must refresh the promoted event's metadata too,
+        # not just its status/checkpoints, otherwise retrieval sees a WAIT row.
+        memory = self.make_memory()
+        sync_result = memory.sync_signal_cases(self.now+6_000)
+        self.assertTrue(sync_result["sourceAvailable"])
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            remembered = conn.execute("""
+                SELECT status,observed_at_ms,signal_price,entry_channel
+                FROM signal_cases WHERE source_event_id=?
+            """, (SignalAudit._event_id(
+                "BTCUSDC","BUY","V4.3_TEST",candle15,candle5),)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(remembered[0], "SIGNAL")
+        self.assertEqual(remembered[1], self.now+5_000)
+        self.assertAlmostEqual(remembered[2], 101.25)
+        self.assertEqual(remembered[3], "COUNTERTREND_REVERSAL")
+
 
     def test_sync_retrieves_similar_cases_and_labels_price_only_metrics(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
