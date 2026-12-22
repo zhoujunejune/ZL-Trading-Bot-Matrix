@@ -64,7 +64,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 .message{padding:12px;border:1px solid #dcecf8;border-radius:13px;background:#f1f8ff;font-size:12px;color:#52748e;margin-top:10px;line-height:1.65}
 .section-panel{display:none}.section-panel.active{display:block}
 .tabs{position:fixed;bottom:0;left:0;right:0;background:#ffffffed;backdrop-filter:blur(15px);border-top:1px solid #dbeaf4;padding:8px 11px calc(9px + env(safe-area-inset-bottom));z-index:10}
-.tabs-inner{max-width:760px;margin:auto;display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.tabs-inner{max-width:760px;margin:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
 .tab{border:0;border-radius:14px;background:transparent;color:#7089a4;padding:8px 2px;display:flex;flex-direction:column;gap:3px;align-items:center;font-size:11px;font-weight:680}
 .tab svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.tab.selected{background:#d8edff;color:#147ecb}
 .hero{position:relative;text-align:center;min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:26px 12px 20px;overflow:hidden}
@@ -337,6 +337,47 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <p class="site-footnote">永续机器人独立记账；不会把模拟盈亏显示成真实账户收益。</p>
  </div>
 </section>
+<section id="panel-ai" class="section-panel" aria-label="AI研究">
+ <h1 class="hi">AI 研究</h1><p class="desc">DeepSeek · BTCUSDC 永续影子分析 · 只研究，不控制交易</p>
+ <div class="card">
+  <div class="card-top"><div class="card-title">AI 运行状态</div><span class="pill" id="aiWorkerState">读取中</span></div>
+  <div class="kvline"><span class="label">AI 研究 Worker</span><span class="value" id="aiWorkerDetail">正在检查</span></div>
+  <div class="kvline"><span class="label">DeepSeek API</span><span class="value" id="aiApiState">正在检查</span></div>
+  <div class="kvline"><span class="label">使用模型</span><span class="value" id="aiModelName">—</span></div>
+  <div class="kvline"><span class="label">策略版本</span><span class="value" id="aiStrategyVersion">—</span></div>
+  <div class="kvline"><span class="label">最近运行</span><span class="value" id="aiLastCycle">—</span></div>
+  <div class="kvline"><span class="label">最近运行结果</span><span class="value" id="aiLastResult">—</span></div>
+  <div class="message" id="aiWorkerNote" role="status" aria-live="polite">正在读取 AI 服务状态…</div>
+ </div>
+ <div class="stat-row" aria-label="AI研究统计">
+  <div class="stat"><span class="k">归档信号案例</span><span class="v" id="aiSignalCases">—</span></div>
+  <div class="stat"><span class="k">AI分析次数</span><span class="v" id="aiDecisionCount">—</span></div>
+  <div class="stat"><span class="k">待处理分析</span><span class="v" id="aiPendingCount">—</span></div>
+ </div>
+ <div class="card">
+  <div class="card-title">最近 AI 判断</div>
+  <div class="kvline"><span class="label">判断方向</span><span class="value" id="aiLatestSide">—</span></div>
+  <div class="kvline"><span class="label">AI 决策</span><span class="value" id="aiLatestAction">暂无分析</span></div>
+  <div class="kvline"><span class="label">置信度</span><span class="value" id="aiLatestConfidence">—</span></div>
+  <div class="kvline"><span class="label">决策状态</span><span class="value" id="aiLatestStatus">—</span></div>
+  <div class="kvline"><span class="label">分析时间</span><span class="value" id="aiLatestTime">—</span></div>
+ </div>
+ <div class="card">
+  <div class="card-title">五条入场通道 · 历史样本表现</div>
+  <div id="aiChannelStats" class="records"><div class="mini">等待 AI 记忆数据…</div></div>
+ </div>
+ <div class="card">
+  <div class="card-title">真实成交核对（只读）</div>
+  <div class="kvline"><span class="label">已同步成交</span><span class="value" id="aiFillCount">—</span></div>
+  <div class="kvline"><span class="label">已实现盈亏</span><span class="value" id="aiRealizedPnl">—</span></div>
+  <div class="kvline"><span class="label">手续费</span><span class="value" id="aiCommission">—</span></div>
+  <div class="kvline"><span class="label">资金费率</span><span class="value" id="aiFunding">—</span></div>
+  <div class="kvline"><span class="label">仓位周期</span><span class="value" id="aiCycles">—</span></div>
+  <p class="site-footnote" id="aiReconcileNote">等待成交同步说明…</p>
+ </div>
+ <div class="message">安全边界：AI 仅进行历史案例检索、信号分析和结果评估。AI 不会开仓、补仓、平仓，也不会修改杠杆、保证金、止盈、止损或实盘开关。AI 判断不等于交易指令。</div>
+ <button class="btn primary full" id="aiRefresh" type="button">立即刷新 AI 数据</button>
+</section>
 <section id="panel-stats" class="section-panel" aria-label="信号统计">
  <h1 class="hi">数据统计</h1><p class="desc" id="eStatsStrategy">正在核实当前策略版本 · 非真实交易收益</p>
  <div class="card">
@@ -393,6 +434,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 <nav class="tabs" aria-label="底部导航"><div class="tabs-inner">
  <button class="tab selected" data-go="event10" type="button" aria-label="十分钟信号"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12l5-5m-5 0v5h5"/></svg>信号</button>
  <button class="tab" data-go="futures" type="button" aria-label="BTCUSDC永续"><svg viewBox="0 0 24 24"><path d="M4 17l5-5 4 3 7-9"/><path d="M14 6h6v6"/></svg>永续</button>
+ <button class="tab" data-go="ai" type="button" aria-label="AI研究"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9a6 6 0 0 0-6-6Z"/><path d="M9 9h.01M15 9h.01M9 19h6m-3-4v4"/></svg>AI研究</button>
  <button class="tab" data-go="stats" type="button" aria-label="统计"><svg viewBox="0 0 24 24"><path d="M4 20V11m5 9V5m5 15v-8m5 8V8"/><path d="M2 21h20"/></svg>统计</button>
  <button class="tab" data-go="records" type="button" aria-label="记录"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></svg>记录</button>
  <button class="tab" data-go="more" type="button" aria-label="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>设置</button>
