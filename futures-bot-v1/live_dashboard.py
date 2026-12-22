@@ -120,9 +120,12 @@ async function refreshAiMemory(){
    "信号归因："+String(t.signalAttribution||"未关联")+
    "。最后同步："+(t.lastSyncAtMs?new Date(Number(t.lastSyncAtMs)).toLocaleString():"未知"):
    "尚无 Binance 成交数据。需要服务器配置可读取成交历史的 API Key；同步只调用 GET 接口，不会下单。";
+  const backup=d.worker?.backup;
+  const backupText=!backup?"尚未执行":backup.ok?"最近一次本地备份成功":"最近一次本地备份失败，请检查服务器磁盘/权限";
   $("ai-memory-note").textContent=(d.warning||"")+
    " · Worker："+(d.worker?.running?"运行中":"未运行")+
-   " · 真实成交盈亏模块："+(t.realizedTradePnlIntegrated?"已接入，等待/已完成同步":"未接入");
+   " · 真实成交盈亏模块："+(t.realizedTradePnlIntegrated?"已接入，等待/已完成同步":"未接入")+
+   " · SQLite 本地备份："+backupText+"（仅本机保留最近7份，不是异地灾备）";
  }catch(e){
   $("ai-memory-api").textContent="暂不可用";
   $("ai-memory-note").textContent="AI 记忆接口读取失败："+e.message;
