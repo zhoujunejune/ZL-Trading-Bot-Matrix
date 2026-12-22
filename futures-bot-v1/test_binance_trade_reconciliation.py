@@ -96,7 +96,7 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertTrue(summary["realizedTradePnlIntegrated"])
         self.assertEqual(summary["attributedClosedCycles"],1)
         self.assertEqual(summary["byEntryChannel"]["V4.3_TEST::CHANNEL_A"]["closedCycles"],1)
-        self.assertAlmostEqual(summary["byEntryChannel"]["CHANNEL_A"]["netBeforeFundingUSDC"],9.8)
+        self.assertAlmostEqual(summary["byEntryChannel"]["V4.3_TEST::CHANNEL_A"]["netBeforeFundingUSDC"],9.8)
         self.assertTrue(all(call[0] == "GET" and call[3] for call in api.calls))
         self.assertFalse(any("/order" in call[1] for call in api.calls))
 
