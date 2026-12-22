@@ -168,6 +168,37 @@ class TradingMemoryTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_deepseek_does_not_receive_channel_pnl_when_cycle_rebuild_is_incomplete(self):
+        self.record_signal(self.now,100.0,self.now,self.now)
+        self.record_signal(self.now+901_000,102.0,self.now+300_000,self.now+900_000)
+        self.record_signal(self.now+902_000,101.5,self.now+600_000,self.now+900_000)
+        orphan = {
+            "id":9,"orderId":109,"time":self.now+10,"symbol":"BTCUSDC",
+            "side":"SELL","positionSide":"LONG","qty":"1","price":"90",
+            "realizedPnl":"-10","commission":"0.1","commissionAsset":"USDC",
+        }
+        class ReconciliationAPI:
+            def call(self,method,path,params=None,signed=False):
+                return [orphan] if path.endswith("userTrades") and params["startTime"]<=orphan["time"]<=params["endTime"] else []
+        self.reconciler.sync(ReconciliationAPI(),now_ms=self.now+100)
+        captured={}
+        def fake_opener(request,timeout=0):
+            captured["body"]=json.loads(request.data.decode("utf-8"))
+            return FakeResponse({"choices":[{"message":{"content":json.dumps({
+                "action":"WAIT","confidence":0.5,"rationale":"test",
+                "risk_flags":[],"supporting_case_ids":[],"invalidation_conditions":[]})}}]})
+        memory=self.make_memory(api_key="test-key",opener=fake_opener)
+        memory.process_once(market_context={"fresh":True,"markPrice":101.5},
+                            scan_context={"strategyVersion":"V4.3_TEST"},
+                            now_ms=self.now+903_000)
+        prompt=captured["body"]["messages"][1]["content"]
+        context=json.loads(prompt.split("\\n",1)[1])
+        performance=context["realizedTradePerformance"]
+        self.assertFalse(performance["available"])
+        self.assertIsNone(performance["closedCycleStatistics"])
+        self.assertFalse(performance["cycleRebuildComplete"])
+        self.assertEqual(performance["anomalyCount"],1)
+
     def test_retrieval_and_summary_do_not_mix_strategy_versions(self):
         self.record_signal(self.now, 100.0, self.now, self.now,
                            strategy_version="V4.2_OLD")
