@@ -1,0 +1,53 @@
+# Haipai AI Trading Memory (shadow-only)
+
+## Purpose
+
+This service gives DeepSeek durable external memory. DeepSeek Chat Completions is stateless: this application stores evidence in SQLite and retrieves it for each new analysis. It does not fine-tune or modify model weights.
+
+## Components
+
+- \`signal-audit.sqlite3\`: existing append-only signal observations; read as a source.
+- \`ai-trading-memory.sqlite3\`: separate private database containing synchronized signal cases and AI decisions.
+- \`ai_trading_memory.py\`: sync, similarity retrieval, descriptive statistics, DeepSeek JSON analysis, and forward-price validation.
+- \`serve.py\`: starts a research-only worker in live-engine mode and exposes read-only \`GET /api/ai-memory\`.
+- \`live_dashboard.py\`: displays memory and shadow-analysis status.
+
+## Configuration
+
+The production systemd unit already loads the optional environment file:
+
+\`/etc/zl-futures-bot-panel.env\`
+
+Add the API key there on the server (never commit it to GitHub):
+
+\`DEEPSEEK_API_KEY=<your key>\`
+
+Optional:
+
+- \`DEEPSEEK_MODEL=deepseek-flash\` (default)
+- \`AI_MEMORY_DB_PATH=/var/lib/zl-futures-bot/ai-trading-memory.sqlite3\`
+- \`SIGNAL_AUDIT_DB_PATH=/var/lib/zl-futures-bot/signal-audit.sqlite3\`
+
+The memory worker syncs local signal observations even if no DeepSeek key is configured. Without the key, it makes no DeepSeek network request and the dashboard reports that the API is not configured. After adding the key, a controlled service restart is required for systemd to load the environment variable. This code change alone does not deploy or restart production.
+
+## Memory and evaluation semantics
+
+- Historical cases are retrieved by side, entry channel, trend, setup, trigger, and countertrend flag.
+- Channel statistics use sampled 15-minute forward directional price movement.
+- AI decisions are stored once per source signal and include the model, prompt version, action, confidence, rationale, risk flags, and evidence IDs.
+- AI decisions are sampled at 15 and 60 minutes using forward mark-price movement.
+- These are signal/mark-price observations, **not realized trade PnL**. The dashboard explicitly states that realized trade PnL reconciliation is not integrated in this first slice.
+- A sample count below 30 is labelled LOW; observed historical rates are not treated as a proven predictive edge.
+- The model is only called for fresh audited \`SIGNAL\` candidates, at most one new analysis per worker cycle. No periodic calls are made on every tick.
+
+## Safety boundary
+
+This module does not import the order engine, does not call Binance order endpoints, and cannot place, modify, or cancel orders. It does not change leverage, margin, add-entry thresholds, TP, SL, live switch, or V4.3 strategy decisions. DeepSeek output is stored as shadow research only.
+
+## Verification
+
+Run:
+
+\`python -m unittest discover -s futures-bot-v1 -v -p 'test_*.py'\`
+
+The CI workflow also compiles the backend and checks that this module contains no order API calls.
