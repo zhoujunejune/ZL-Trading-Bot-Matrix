@@ -530,5 +530,60 @@ class TradingMemoryTests(unittest.TestCase):
             conn.close()
 
 
+
+    def test_stale_pending_decision_is_recovered_after_worker_restart(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+
+        def successful_opener(request, timeout=0):
+            return FakeResponse({
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "action": "WAIT",
+                            "confidence": 0.3,
+                            "rationale": "recovered abandoned pending analysis",
+                            "risk_flags": [],
+                            "supporting_case_ids": [],
+                            "invalidation_conditions": [],
+                        })
+                    }
+                }]
+            })
+
+        memory = self.make_memory(api_key="test-key", opener=successful_opener)
+        memory.sync_signal_cases(self.now + 1_000)
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            event_id = conn.execute(
+                "SELECT source_event_id FROM signal_cases WHERE status='SIGNAL'"
+            ).fetchone()[0]
+            conn.execute("""
+                INSERT INTO ai_decisions (
+                    decision_id,source_event_id,created_at_ms,model,prompt_version,
+                    candidate_side,observed_price,status
+                ) VALUES(?,?,?,?,?,?,?,'PENDING')
+            """, ("abandoned-pending",event_id,self.now-120_000,
+                  "test-model","test-prompt","BUY",100.0))
+            conn.commit()
+        finally:
+            conn.close()
+
+        recovered = memory.process_once(
+            market_context={"fresh": True, "markPrice": 100.2},
+            scan_context={"strategyVersion": "V4.3_TEST"},
+            now_ms=self.now + 2_000,
+        )
+        self.assertEqual(recovered["analysis"]["status"], "ANALYZED")
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            row = conn.execute(
+                "SELECT status,retry_count FROM ai_decisions WHERE source_event_id=?",
+                (event_id,),
+            ).fetchone()
+            self.assertEqual(row, ("ANALYZED", 1))
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()
