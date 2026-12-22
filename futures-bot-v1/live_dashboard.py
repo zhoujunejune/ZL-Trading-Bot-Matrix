@@ -62,6 +62,13 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <div class="box"><small>最近 AI 判断</small><b id="ai-memory-latest">—</b></div>
 </div>
 <div id="ai-memory-channels" class="muted" style="margin-top:12px">正在读取五条入场通道的历史表现…</div>
+<div class="grid" style="margin-top:12px">
+<div class="box"><small>Binance 已实现盈亏（USDC）</small><b id="ai-realized-pnl">等待成交同步</b></div>
+<div class="box"><small>成交手续费（USDC）</small><b id="ai-commission">—</b></div>
+<div class="box"><small>资金费率（USDC，未分摊）</small><b id="ai-funding">—</b></div>
+<div class="box"><small>已完成仓位周期</small><b id="ai-cycles">—</b></div>
+</div>
+<div id="ai-reconciliation-note" class="muted" style="margin-top:8px;font-size:13px">真实成交盈亏需等待只读 Binance 成交同步。</div>
 <div id="ai-memory-note" class="muted" style="margin-top:12px;font-size:13px">AI 仅做研究和影子判断，不参与下单。</div>
 </section>
 </main><script>
@@ -89,9 +96,19 @@ async function refreshAiMemory(){
     '<div class="row"><small>15m方向正收益率 · BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个样本）</small>'+
     '<small>15m方向正收益率 · SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个样本）</small></div></div>';
   }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
+  const t=d.tradeReconciliation||{};
+  const hasFills=Number(t.fillCount||0)>0;
+  $("ai-realized-pnl").textContent=hasFills?fmt(Number(t.realizedPnlUSDC||0)):"等待成交同步";
+  $("ai-commission").textContent=hasFills?fmt(Number(t.commissionUSDC||0)):"—";
+  $("ai-funding").textContent=Number(t.fundingRecordCount||0)>0?fmt(Number(t.fundingUSDC||0)):"—";
+  $("ai-cycles").textContent=hasFills?String(t.closedCycles||0)+" 已完成 / "+String(t.openCycles||0)+" 未完成":"—";
+  $("ai-reconciliation-note").textContent=hasFills?
+   "Binance 成交："+String(t.fillCount)+" 笔；已实现盈亏含部分平仓；资金费率仅按 BTCUSDC 品种汇总，未分配到 LONG/SHORT。信号归因："+String(t.signalAttribution||"未关联")+
+   "。最后同步："+(t.lastSyncAtMs?new Date(Number(t.lastSyncAtMs)).toLocaleString():"未知"):
+   "尚无 Binance 成交数据。需要服务器配置可读取成交历史的 API Key；同步只调用 GET 接口，不会下单。";
   $("ai-memory-note").textContent=(d.warning||"")+
    " · Worker："+(d.worker?.running?"运行中":"未运行")+
-   " · 已实现交易盈亏接入："+(d.realizedTradePnlIntegrated?"是":"否，当前只统计信号后价格表现");
+   " · 真实成交盈亏模块："+(t.realizedTradePnlIntegrated?"已接入，等待/已完成同步":"未接入");
  }catch(e){
   $("ai-memory-api").textContent="暂不可用";
   $("ai-memory-note").textContent="AI 记忆接口读取失败："+e.message;
