@@ -11,6 +11,7 @@ This service gives DeepSeek durable external memory. DeepSeek Chat Completions i
 - \`ai_trading_memory.py\`: sync, similarity retrieval, descriptive statistics, DeepSeek JSON analysis, and forward-price validation.
 - \`serve.py\`: starts a research-only worker in live-engine mode and exposes read-only \`GET /api/ai-memory\`.
 - \`live_dashboard.py\`: displays memory and shadow-analysis status.
+- The worker creates an integrity-checked SQLite online backup once per day for both memory databases under `/var/lib/zl-futures-bot/backups`, retaining the latest seven daily copies per database. Backups are local-only; they do not protect against instance/disk loss and are not off-site disaster recovery.
 
 ## Configuration
 
@@ -36,6 +37,7 @@ The memory worker syncs local signal observations even if no DeepSeek key is con
 - Channel statistics use sampled 15-minute forward directional price movement.
 - AI decisions are stored once per source signal and include the model, prompt version, complete input context, action, confidence, rationale, risk flags, and evidence IDs. Returned evidence IDs are restricted to cases actually retrieved.
 - AI decisions are sampled at 15 and 60 minutes using forward mark-price movement.
+- Missing required fill fields, malformed/non-finite numeric values, invalid timestamps, non-positive quantity/price, negative commission, or invalid trade/position-side data abort the entire sync transaction without advancing the cursor. Missing/non-USDC commission assets are treated as unconverted, not assumed to be USDC.
 - Binance USD-M `userTrades` currently exposes only the most recent three months of history (the API changelog changed this on 2026-08-26). The reconciler requests a maximum 90-day initial window, split into no-more-than-seven-day chunks, and recursively splits any saturated 1000-row response rather than silently accepting truncation.
 - `userTrades` supplies per-fill `realizedPnl`, `commission`, `commissionAsset`, `positionSide`, `orderId`, and trade IDs. The reconciler rebuilds each HEDGE LONG/SHORT position cycle and computes realized PnL less USDC commissions; adds and partial reductions remain within the same cycle.
 - `FUNDING_FEE` income is shown separately at BTCUSDC account/symbol level. Binance income rows do not provide a reliable LONG/SHORT position-side key, so funding is **not** falsely allocated to an individual cycle.
