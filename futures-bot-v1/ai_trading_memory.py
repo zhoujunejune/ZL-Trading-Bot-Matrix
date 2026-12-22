@@ -488,16 +488,30 @@ class TradingMemory:
                 ),
                 "similarHistoricalCases": similar,
                 "realizedTradePerformance": {
-                    "available": bool(actual_channel_performance),
+                    # Do not let the model learn from a partial reconstruction:
+                    # e.g. an open position whose entry predates Binance's 90-day window.
+                    "available": bool(actual_channel_performance) and reconciliation.get("cycleRebuildComplete") is True,
                     "strategyVersion": event["strategy_version"],
                     "entryChannel": channel,
-                    "closedCycleStatistics": actual_channel_performance,
+                    "closedCycleStatistics": (
+                        actual_channel_performance
+                        if reconciliation.get("cycleRebuildComplete") is True else None
+                    ),
                     "totalClosedCycles": reconciliation.get("closedCycles"),
                     "attributedClosedCycles": reconciliation.get("attributedClosedCycles"),
                     "unattributedClosedCycles": reconciliation.get("unattributedClosedCycles"),
+                    "cycleRebuildComplete": reconciliation.get("cycleRebuildComplete"),
+                    "anomalyCount": reconciliation.get("anomalyCount"),
+                    "coverageStartMs": reconciliation.get("coverageStartMs"),
+                    "lastSyncAtMs": reconciliation.get("lastSyncAtMs"),
+                    "cyclesWithUnconvertedCommission": reconciliation.get("cyclesWithUnconvertedCommission"),
                     "metricDefinition": "exchange userTrades realizedPnl minus USDC commissions for fully closed, exactly attributed position cycles; excludes funding",
                     "fundingAllocatedToCycle": False,
-                    "warning": "No channel edge is inferred when exact order-to-signal attribution is unavailable.",
+                    "warning": (
+                        "Reconciliation contains incomplete or anomalous fill cycles; do not use realized channel statistics."
+                        if reconciliation.get("cycleRebuildComplete") is not True
+                        else "No channel edge is inferred when exact order-to-signal attribution is unavailable."
+                    ),
                 },
                 "constraints": {
                     "researchOnly": True,
