@@ -218,7 +218,7 @@ class BinanceTradeReconciler:
             row["time_ms"] = int(row.get("time_ms", row.get("time", 0)) or 0)
             row["position_side"] = str(row.get("position_side", row.get("positionSide", ""))).upper()
             row["realized_pnl"] = row.get("realized_pnl", row.get("realizedPnl", 0))
-            row["commission_asset"] = row.get("commission_asset", row.get("commissionAsset", ASSET))
+            row["commission_asset"] = str(row.get("commission_asset", row.get("commissionAsset")) or "UNKNOWN").upper()
             row["order_id"] = str(row.get("order_id", row.get("orderId", "")) or "")
             if row["position_side"] not in ("LONG", "SHORT"):
                 anomalies.append({"tradeId": row["trade_id"], "reason": "UNKNOWN_POSITION_SIDE"})
@@ -256,7 +256,7 @@ class BinanceTradeReconciler:
                                    "orderId":fill.get("order_id")}
                     if signal_link not in cycle["entrySignals"]:
                         cycle["entrySignals"].append(signal_link)
-                if str(fill.get("commission_asset") or ASSET).upper() == ASSET:
+                if fill["commission_asset"] == ASSET:
                     cycle["commission"] += _f(fill["commission"])
                 else:
                     cycle["commissionUnconverted"] += _f(fill["commission"])
@@ -269,7 +269,7 @@ class BinanceTradeReconciler:
                     continue
                 cycle["remainingQty"] = max(0.0, cycle["remainingQty"] - qty)
                 cycle["realizedPnl"] += _f(fill["realized_pnl"])
-                if str(fill.get("commission_asset") or ASSET).upper() == ASSET:
+                if fill["commission_asset"] == ASSET:
                     cycle["commission"] += _f(fill["commission"])
                 else:
                     cycle["commissionUnconverted"] += _f(fill["commission"])
@@ -309,7 +309,11 @@ class BinanceTradeReconciler:
         realized = sum(x["realizedPnl"] for x in cycles)
         commissions = sum(x["commission"] for x in cycles)
         known_net_cycles = [x for x in cycles if x["netBeforeFunding"] is not None]
-        net_complete = len(known_net_cycles) == len(cycles)
+        # Orphan reductions / invalid fills mean the retained history does not
+        # reconstruct every position cycle. Never present a partial sum as a
+        # complete account net result.
+        cycle_rebuild_complete = not anomalies
+        net_complete = len(known_net_cycles) == len(cycles) and cycle_rebuild_complete
         net = sum(x["netBeforeFunding"] for x in known_net_cycles)
         funding_total = sum(_f(x["income"]) for x in fund
                             if str(x.get("asset") or ASSET).upper() == ASSET)
@@ -352,10 +356,13 @@ class BinanceTradeReconciler:
             "accountedClosedCycles":len(accounted_closed),
             "winRatePct": round(wins/len(accounted_closed)*100, 2) if accounted_closed else None,
             "realizedPnlUSDC": round(realized, 8),
+            "realizedPnlComplete": cycle_rebuild_complete,
             "commissionUSDC": round(commissions, 8),
             "netBeforeFundingUSDC": round(net, 8) if net_complete else None,
             "netAccountingComplete":net_complete,
             "cyclesWithUnconvertedCommission":len(cycles)-len(known_net_cycles),
+            "cycleRebuildComplete":cycle_rebuild_complete,
+            "anomalyCount":len(anomalies),
             "fundingUSDC": round(funding_total, 8),
             "netAfterFundingAccountLevelUSDC": round(net+funding_total, 8) if net_complete else None,
             "fundingAllocation": "UNALLOCATED_BY_POSITION_SIDE",
@@ -369,5 +376,6 @@ class BinanceTradeReconciler:
             "realizedTradePnlIntegrated": True,
             "signalAttribution": "EXACT_ORDER_ID_LINK_FOR_NEW_ENTRIES; historical fills before rollout remain unlinked; mixed-channel cycles excluded from channel stats",
             "warning": ("仓位周期净值已按成交核算；资金费率仅做账户/品种级汇总，未分摊到LONG/SHORT周期。"
-                        if net_complete else "存在非USDC手续费，未做汇率换算；净盈亏和相关胜率暂不显示，避免低估费用。")
+                        if net_complete else
+                        "成交历史存在未换算手续费或无法完整重建的仓位成交（如历史窗口前开仓、孤立减仓、异常成交）；净盈亏暂不显示，避免误报。")
         }
