@@ -36,7 +36,10 @@ The memory worker syncs local signal observations even if no DeepSeek key is con
 - Channel statistics use sampled 15-minute forward directional price movement.
 - AI decisions are stored once per source signal and include the model, prompt version, complete input context, action, confidence, rationale, risk flags, and evidence IDs. Returned evidence IDs are restricted to cases actually retrieved.
 - AI decisions are sampled at 15 and 60 minutes using forward mark-price movement.
-- These are signal/mark-price observations, **not realized trade PnL**. The dashboard explicitly states that realized trade PnL reconciliation is not integrated in this first slice.
+- Binance `userTrades` supplies per-fill `realizedPnl`, `commission`, `positionSide`, `orderId`, and trade IDs. The reconciler rebuilds each HEDGE LONG/SHORT position cycle and computes realized PnL less USDC commissions; adds and partial reductions remain within the same cycle.
+- `FUNDING_FEE` income is shown separately at BTCUSDC account/symbol level. Binance income rows do not provide a reliable LONG/SHORT position-side key, so funding is **not** falsely allocated to an individual cycle.
+- Historical trade cycles are not yet reliably joined to strategy signal IDs/channels because the durable closed-position ledger does not retain the complete entry-order-to-signal relationship. The dashboard explicitly labels signal attribution as not linked.
+- Signal-forward and AI mark-price observations remain distinct from realized trade PnL.
 - A sample count below 30 is labelled LOW; observed historical rates are not treated as a proven predictive edge.
 - The model is only called for fresh audited \`SIGNAL\` candidates, at most one new analysis per worker cycle. No periodic calls are made on every tick.
 
