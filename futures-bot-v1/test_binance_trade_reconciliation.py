@@ -40,14 +40,14 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         rows = [
             self.fill(1, 1000, "BUY", "LONG", 1, 100, fee=0.1),
             self.fill(2, 1100, "SELL", "SHORT", 2, 110, fee=0.2),
-            self.fill(3, 1200, "BUY", "LONG", 1, 102, pnl=2, fee=0.1),
+            self.fill(3, 1200, "SELL", "LONG", 1, 102, pnl=2, fee=0.1),
             self.fill(4, 1300, "BUY", "SHORT", 2, 105, pnl=10, fee=0.2),
         ]
         cycles, anomalies = self.recon.rebuild_cycles(rows)
         self.assertFalse(anomalies)
         self.assertEqual(len(cycles), 2)
         by_side = {x["positionSide"]: x for x in cycles}
-        self.assertAlmostEqual(by_side["LONG"]["averageEntryPrice"], 101)
+        self.assertAlmostEqual(by_side["LONG"]["averageEntryPrice"], 100)
         self.assertAlmostEqual(by_side["LONG"]["netBeforeFunding"], 1.8)
         self.assertAlmostEqual(by_side["SHORT"]["netBeforeFunding"], 9.6)
         self.assertTrue(all(x["closed"] for x in cycles))
