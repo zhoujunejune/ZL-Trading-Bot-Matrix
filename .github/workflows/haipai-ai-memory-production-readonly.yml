@@ -48,6 +48,8 @@ jobs:
               endpoint="swas.ap-southeast-1.aliyuncs.com", region_id=region))
 
           cmd = r"""set +e
+          echo '===POST_FIX_PRODUCTION_AI_MEMORY_READONLY_CHECK==='
+          echo 'DEPLOYED_AI_FIX_SHA=ff0f2c430cac0ffa70e53b04cfe935a656f49b4d'
           echo '===SERVICE==='
           systemctl show zl-futures-bot-paper.service -p ActiveState -p SubState -p MainPID -p WorkingDirectory --no-pager
           echo '===LOCAL_STATUS_AND_AI_MEMORY_TWO_SAMPLES==='
