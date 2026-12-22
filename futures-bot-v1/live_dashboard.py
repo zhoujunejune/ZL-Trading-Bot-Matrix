@@ -99,8 +99,7 @@ async function refreshAiMemory(){
   }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
   const t=d.tradeReconciliation||{};
   const hasFills=Number(t.fillCount||0)>0;
-  $("ai-realized-pnl").textContent=hasFills?
-   (t.netAccountingComplete===false?"费用币种未换算":fmt(Number(t.realizedPnlUSDC||0))):"等待成交同步";
+  $("ai-realized-pnl").textContent=hasFills?fmt(Number(t.realizedPnlUSDC||0)):"等待成交同步";
   $("ai-commission").textContent=hasFills?fmt(Number(t.commissionUSDC||0)):"—";
   $("ai-funding").textContent=Number(t.fundingRecordCount||0)>0?fmt(Number(t.fundingUSDC||0)):"—";
   $("ai-cycles").textContent=hasFills?String(t.closedCycles||0)+" 已完成 / "+String(t.openCycles||0)+" 未完成":"—";
