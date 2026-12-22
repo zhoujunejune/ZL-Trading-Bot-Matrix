@@ -24,6 +24,30 @@ def _f(value):
     except (TypeError, ValueError, OverflowError):
         return 0.0
 
+def _exchange_number(value, field, *, positive=False, nonnegative=False):
+    """Parse exchange accounting data strictly; never turn malformed values into zero."""
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise RuntimeError("BINANCE_FILL_NUMERIC_FIELD_INVALID:" + field) from None
+    if result != result or abs(result) == float("inf"):
+        raise RuntimeError("BINANCE_FILL_NUMERIC_FIELD_INVALID:" + field)
+    if positive and result <= 0:
+        raise RuntimeError("BINANCE_FILL_NUMERIC_FIELD_OUT_OF_RANGE:" + field)
+    if nonnegative and result < 0:
+        raise RuntimeError("BINANCE_FILL_NUMERIC_FIELD_OUT_OF_RANGE:" + field)
+    return result
+
+
+def _exchange_timestamp(value, field):
+    try:
+        result = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise RuntimeError("BINANCE_FILL_TIMESTAMP_INVALID:" + field) from None
+    if result <= 0:
+        raise RuntimeError("BINANCE_FILL_TIMESTAMP_INVALID:" + field)
+    return result
+
 
 class BinanceTradeReconciler:
     def __init__(self, db_path=None, clock=None):
@@ -160,6 +184,11 @@ class BinanceTradeReconciler:
                         int(trade_id)
                     except (TypeError,ValueError,OverflowError):
                         raise RuntimeError("BINANCE_FILL_TRADE_ID_INVALID")
+                    fill_time = _exchange_timestamp(row.get("time"), "time")
+                    qty = _exchange_number(row.get("qty"), "qty", positive=True)
+                    price = _exchange_number(row.get("price"), "price", positive=True)
+                    realized_pnl = _exchange_number(row.get("realizedPnl"), "realizedPnl")
+                    commission = _exchange_number(row.get("commission"), "commission", nonnegative=True)
                     pos_side = str(row.get("positionSide") or "").upper()
                     side = str(row.get("side") or "").upper()
                     if pos_side not in ("LONG", "SHORT") or side not in ("BUY", "SELL"):
@@ -178,9 +207,9 @@ class BinanceTradeReconciler:
                           entry_channel=COALESCE(excluded.entry_channel,fills.entry_channel),
                           entry_type=COALESCE(excluded.entry_type,fills.entry_type)
                     """, (symbol, str(trade_id), order_id,
-                          int(row.get("time") or 0), side, pos_side, _f(row.get("qty")),
-                          _f(row.get("price")), _f(row.get("realizedPnl")),
-                          _f(row.get("commission")), (row.get("commissionAsset") or "UNKNOWN"),
+                          fill_time, side, pos_side, qty,
+                          price, realized_pnl,
+                          commission, (row.get("commissionAsset") or "UNKNOWN"),
                           json.dumps(row, separators=(",", ":"), default=str),
                           link.get("source_event_id"),link.get("strategy_version"),
                           link.get("entry_channel"),link.get("entry_type")))
@@ -189,12 +218,16 @@ class BinanceTradeReconciler:
                         continue
                     tran_id = row.get("tranId")
                     if tran_id is None:
-                        continue
+                        raise RuntimeError("BINANCE_FUNDING_ROW_MISSING_TRAN_ID")
+                    funding_time = _exchange_timestamp(row.get("time"), "funding.time")
+                    funding_income = _exchange_number(row.get("income"), "funding.income")
+                    if not row.get("asset"):
+                        raise RuntimeError("BINANCE_FUNDING_ROW_MISSING_ASSET")
                     conn.execute("""
                         INSERT OR IGNORE INTO funding
                         (symbol,tran_id,time_ms,income,asset,raw_json) VALUES(?,?,?,?,?,?)
-                    """, (symbol, str(tran_id), int(row.get("time") or 0),
-                          _f(row.get("income")), row.get("asset"),
+                    """, (symbol, str(tran_id), funding_time,
+                          funding_income, row.get("asset"),
                           json.dumps(row, separators=(",", ":"), default=str)))
                 if initial:
                     conn.execute("""
