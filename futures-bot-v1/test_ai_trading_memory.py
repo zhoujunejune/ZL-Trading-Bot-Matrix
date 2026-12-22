@@ -28,7 +28,8 @@ class TradingMemoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def record_signal(self, now_ms, price, candle5, candle15, side="BUY"):
+    def record_signal(self, now_ms, price, candle5, candle15, side="BUY",
+                      strategy_version="V4.3_TEST"):
         diagnostic = {
             "status": "SIGNAL",
             "isCountertrend": True,
@@ -46,7 +47,7 @@ class TradingMemoryTests(unittest.TestCase):
         }
         return self.audit.record_scan(
             symbol="BTCUSDC",
-            strategy_version="V4.3_TEST",
+            strategy_version=strategy_version,
             now_ms=now_ms,
             candle_15m_open_ms=candle15,
             candle_5m_open_ms=candle5,
@@ -137,6 +138,24 @@ class TradingMemoryTests(unittest.TestCase):
             self.assertIn("similarHistoricalCases", context)
         finally:
             conn.close()
+
+    def test_retrieval_and_summary_do_not_mix_strategy_versions(self):
+        self.record_signal(self.now, 100.0, self.now, self.now,
+                           strategy_version="V4.2_OLD")
+        self.record_signal(self.now + 1_000, 101.0,
+                           self.now + 300_000, self.now,
+                           strategy_version="V4.3_TEST")
+        memory = self.make_memory()
+        memory.sync_signal_cases(self.now + 2_000)
+        cases = memory.retrieve_similar(
+            side="BUY",
+            strategy_version="V4.3_TEST",
+            entry_channel="COUNTERTREND_REVERSAL",
+        )
+        self.assertTrue(cases)
+        summary = memory.summary(strategy_version="V4.3_TEST")
+        self.assertEqual(summary["strategyVersion"], "V4.3_TEST")
+        self.assertEqual(summary["signalCases"], 2)
 
     def test_missing_api_key_never_attempts_remote_call(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
