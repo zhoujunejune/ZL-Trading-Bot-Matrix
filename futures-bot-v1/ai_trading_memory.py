@@ -570,6 +570,10 @@ class TradingMemory:
         if not self.api_key or not market_context.get("fresh") or mark is None:
             return {"sync": sync, "validated": validated, "analysis": "SKIPPED",
                     "reason": "API_KEY_MISSING_OR_MARKET_STALE"}
+        strategy_version = (
+            scan_context.get("strategyVersion")
+            if isinstance(scan_context, dict) else None
+        )
         conn = self._connect()
         try:
             event = conn.execute("""
@@ -577,8 +581,9 @@ class TradingMemory:
                 LEFT JOIN ai_decisions d ON d.source_event_id=c.source_event_id
                 WHERE c.status='SIGNAL' AND c.observed_at_ms>=?
                   AND d.source_event_id IS NULL
+                  AND (? IS NULL OR c.strategy_version=?)
                 ORDER BY c.observed_at_ms DESC LIMIT 1
-            """, (now_ms - 10 * 60_000,)).fetchone()
+            """, (now_ms - 10 * 60_000, strategy_version, strategy_version)).fetchone()
             if not event:
                 return {"sync": sync, "validated": validated, "analysis": "NO_NEW_SIGNAL"}
             result = self.analyze_signal(dict(event), market_context, scan_context, now_ms)
