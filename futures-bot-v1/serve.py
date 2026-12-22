@@ -51,7 +51,10 @@ def ai_memory_worker():
         while not QUOTE_STOP.is_set():
             try:
                 market=live_engine.market_stream_status()
-                scan=(live_engine.load().get("last_scan") or {})
+                scan={
+                    "strategyVersion":live_engine.STRATEGY_VERSION,
+                    "lastScan":(live_engine.load().get("last_scan") or {}),
+                }
                 result=memory.process_once(market_context=market,scan_context=scan)
                 AI_MEMORY_WORKER.update({
                     "lastCycleAt":dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -340,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(public_snapshot())
         elif path=="/api/ai-memory":
             try:
-                payload=TradingMemory().summary()
+                payload=TradingMemory().summary(strategy_version=live_engine.STRATEGY_VERSION)
                 payload["worker"]={**AI_MEMORY_WORKER}
                 self.send_json(payload)
             except Exception as exc:
