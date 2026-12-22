@@ -86,8 +86,8 @@ async function refreshAiMemory(){
    const buy=sides.BUY||{},sell=sides.SELL||{};
    const rate=v=>v.positiveRatePct===null||v.positiveRatePct===undefined?"样本不足":Number(v.positiveRatePct).toFixed(1)+"%";
    return '<div class="box" style="margin:8px 0"><strong>'+esc(name)+'</strong>'+
-    '<div class="row"><small>BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个15m样本）</small>'+
-    '<small>SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个15m样本）</small></div></div>';
+    '<div class="row"><small>15m方向正收益率 · BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个样本）</small>'+
+    '<small>15m方向正收益率 · SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个样本）</small></div></div>';
   }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
   $("ai-memory-note").textContent=(d.warning||"")+
    " · Worker："+(d.worker?.running?"运行中":"未运行")+
