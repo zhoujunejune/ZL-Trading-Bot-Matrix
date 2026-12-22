@@ -172,6 +172,45 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
             self.assertTrue(signed)
             self.assertLessEqual(params["endTime"]-params["startTime"]+1,7*86_400_000)
 
+    def test_reconciliation_database_survives_worker_restart(self):
+        base = 1_799_999_900_000
+        fills = [
+            self.fill(1,base,"BUY","LONG",1,100,fee=0.1),
+            self.fill(2,base+100,"SELL","LONG",1,102,pnl=2,fee=0.1),
+        ]
+        self.recon.record_signal_link(
+            symbol="BTCUSDC",order_id=101,position_side="LONG",
+            source_event_id="restart-event",strategy_version="V4.3",
+            entry_channel="CHANNEL_RESTART",entry_type="NEW")
+        self.recon.sync(FakeAPI(fills,[]))
+        reopened = BinanceTradeReconciler(self.db,clock=lambda:1_800_000_000_000)
+        summary = reopened.summary()
+        self.assertEqual(summary["fillCount"],2)
+        self.assertEqual(summary["attributedClosedCycles"],1)
+        self.assertIn("V4.3::CHANNEL_RESTART",summary["byEntryChannel"])
+
+    def test_schema_migrates_existing_fill_table_with_attribution_columns(self):
+        import sqlite3
+        conn=sqlite3.connect(self.db)
+        try:
+            conn.execute("""CREATE TABLE fills(
+                symbol TEXT NOT NULL,trade_id TEXT NOT NULL,order_id TEXT,
+                time_ms INTEGER NOT NULL,side TEXT NOT NULL,position_side TEXT NOT NULL,
+                qty REAL NOT NULL,price REAL NOT NULL,realized_pnl REAL NOT NULL,
+                commission REAL NOT NULL,commission_asset TEXT,raw_json TEXT NOT NULL,
+                PRIMARY KEY(symbol,trade_id))""")
+            conn.commit()
+        finally:
+            conn.close()
+        migrated=BinanceTradeReconciler(self.db)
+        conn=sqlite3.connect(self.db)
+        try:
+            columns={x[1] for x in conn.execute("PRAGMA table_info(fills)")}
+        finally:
+            conn.close()
+        self.assertTrue({"source_event_id","strategy_version","entry_channel","entry_type"}.issubset(columns))
+        self.assertTrue(migrated.summary()["ok"])
+
     def test_orphan_reduce_is_reported_not_silently_attributed(self):
         rows = [self.fill(9, 1000, "SELL", "LONG", 1, 90, pnl=-10)]
         cycles, anomalies = self.recon.rebuild_cycles(rows)
