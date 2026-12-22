@@ -449,18 +449,22 @@ class TradingMemory:
             "历史 signal audit 是信号后的价格表现，不是真实成交盈亏。"
             "若提供realizedTradePerformance，它仅代表完全闭合且精确归因的真实仓位周期净值（已实现盈亏减USDC手续费，不含资金费率）；不可与信号方向胜率混为一谈。"
             "样本不足或归因覆盖率不足时必须明确说明不确定性。不要建议修改杠杆、保证金、补仓、TP或SL。"
-            "只输出 JSON，字段为 action(BUY/SELL/WAIT)、confidence(0到1)、"
-            "rationale、risk_flags(字符串数组)、supporting_case_ids(字符串数组)、"
-            "invalidation_conditions(字符串数组)。"
+            "必须返回一个完整、可解析的 JSON 对象，不得使用 Markdown 代码围栏、前后缀说明或注释。"
+            "JSON 必须包含 action、confidence、rationale、risk_flags、supporting_case_ids、invalidation_conditions。"
+            "格式示例：{\"action\":\"WAIT\",\"confidence\":0.5,"
+            "\"rationale\":\"依据与不确定性\",\"risk_flags\":[],"
+            "\"supporting_case_ids\":[],\"invalidation_conditions\":[]}。"
+            "action 只能是 BUY、SELL、WAIT；confidence 必须是 0 到 1 的数字；"
+            "其余三个列表字段必须是 JSON 数组。证据不足时 action 必须为 WAIT。"
         )
         body = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": "请分析下面的当前候选信号，并结合历史经验。请严格输出 JSON。\n" + _json(context)},
+                {"role": "user", "content": "请分析下面的当前候选信号，并严格按系统消息中的 JSON 示例输出完整 JSON 对象。\n" + _json(context)},
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 1600,
+            "max_tokens": 2400,
         }
         request = urllib.request.Request(
             "https://api.deepseek.com/chat/completions",
@@ -479,13 +483,37 @@ class TradingMemory:
         except urllib.error.URLError:
             raise RuntimeError("DEEPSEEK_NETWORK_ERROR") from None
         choices = payload.get("choices") or []
-        content = ((choices[0].get("message") or {}).get("content") if choices else None)
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        finish_reason = str(choice.get("finish_reason") or "").lower()
+        message = choice.get("message") or {}
+        content = message.get("content") if isinstance(message, dict) else None
+        if finish_reason == "length":
+            raise RuntimeError("DEEPSEEK_OUTPUT_TRUNCATED")
+        if isinstance(content, list):
+            content = "".join(
+                part.get("text", "") for part in content
+                if isinstance(part, dict) and isinstance(part.get("text"), str)
+            )
         if not isinstance(content, str) or not content.strip():
             raise RuntimeError("DEEPSEEK_EMPTY_RESPONSE")
+        candidate_json = content.strip()
+        if candidate_json.startswith("\`\`\`"):
+            candidate_json = candidate_json.split("\n", 1)[-1]
+            if candidate_json.rstrip().endswith("\`\`\`"):
+                candidate_json = candidate_json.rstrip()[:-3].strip()
         try:
-            parsed = json.loads(content)
+            parsed = json.loads(candidate_json)
         except ValueError:
-            raise RuntimeError("DEEPSEEK_INVALID_JSON") from None
+            # Some compatible endpoints wrap an otherwise valid JSON object in text.
+            start, end = candidate_json.find("{"), candidate_json.rfind("}")
+            if start < 0 or end <= start:
+                raise RuntimeError("DEEPSEEK_INVALID_JSON") from None
+            try:
+                parsed = json.loads(candidate_json[start:end + 1])
+            except ValueError:
+                raise RuntimeError("DEEPSEEK_INVALID_JSON") from None
+        if not isinstance(parsed, dict):
+            raise RuntimeError("DEEPSEEK_INVALID_JSON_OBJECT")
         action = str(parsed.get("action") or "WAIT").upper()
         if action not in ("BUY", "SELL", "WAIT"):
             action = "WAIT"
