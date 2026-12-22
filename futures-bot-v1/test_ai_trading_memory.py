@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ai_trading_memory import TradingMemory
+from ai_trading_memory import TradingMemory, backup_sqlite_database
 from binance_trade_reconciliation import BinanceTradeReconciler
 from signal_audit import SignalAudit
 
@@ -275,6 +275,48 @@ class TradingMemoryTests(unittest.TestCase):
             self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         finally:
             conn.close()
+
+
+    def test_sqlite_online_backup_is_atomic_private_and_restorable(self):
+        source = Path(self.temp.name) / "source.sqlite3"
+        backup_dir = Path(self.temp.name) / "backups"
+        conn = sqlite3.connect(source)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE records(value TEXT NOT NULL)")
+            conn.execute("INSERT INTO records(value) VALUES('persisted-trade-memory')")
+            conn.commit()
+        finally:
+            conn.close()
+        result = backup_sqlite_database(
+            source, backup_dir=backup_dir, now=1_800_000_000, keep=7)
+        self.assertTrue(result["ok"])
+        backup = Path(result["path"])
+        self.assertTrue(backup.is_file())
+        self.assertEqual(backup.stat().st_mode & 0o077, 0)
+        self.assertFalse(list(backup_dir.glob("*.tmp")))
+        restored = Path(self.temp.name) / "restored.sqlite3"
+        with sqlite3.connect(backup) as src, sqlite3.connect(restored) as dst:
+            src.backup(dst)
+            self.assertEqual(dst.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(
+                dst.execute("SELECT value FROM records").fetchone()[0],
+                "persisted-trade-memory",
+            )
+
+    def test_sqlite_backup_retention_keeps_only_seven_daily_copies(self):
+        source = Path(self.temp.name) / "retention.sqlite3"
+        backup_dir = Path(self.temp.name) / "retention-backups"
+        with sqlite3.connect(source) as conn:
+            conn.execute("CREATE TABLE records(value INTEGER)")
+            conn.execute("INSERT INTO records(value) VALUES(1)")
+        for day in range(9):
+            result = backup_sqlite_database(
+                source, backup_dir=backup_dir,
+                now=1_800_000_000 + day * 86_400, keep=7)
+            self.assertTrue(result["ok"])
+        backups = list(backup_dir.glob("retention-*.sqlite3"))
+        self.assertEqual(len(backups), 7)
 
 
 if __name__ == "__main__":
