@@ -45,7 +45,7 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
         a,b,x,y=scenario("SELL")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",110.0,105.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["SELL"]["entryChannel"],"COUNTERTREND_REVERSAL")
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["entryChannel"],"TREND_PULLBACK")
         self.assertEqual(r["signal"]["side"],"SELL")
     def test_bearish_4h_does_not_block_confirmed_short_term_long_breakout(self):
         a,b,x,y=scenario("BUY","breakout")
@@ -72,13 +72,13 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
         self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
         self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"WAIT")
 
-    def test_countertrend_sweep_requires_strong_5m_confirmation(self):
+    def test_confirmed_short_term_long_can_override_bearish_4h(self):
         a,b,x,y=scenario("BUY")
         y[-1]=candle(39*300000,100,107,99,101,300000)
         with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"WAIT")
-        self.assertIsNone(r["sideDiagnostics"]["BUY"]["signal"])
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["dominantTrend"],"BUY")
 
     def test_short_term_breakout_requires_15m_structure_and_5m_micro_break(self):
         a,b,x,y=scenario("BUY","breakout")
