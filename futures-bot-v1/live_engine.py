@@ -1588,11 +1588,16 @@ def tick(api,state,hedge):
                 else:
                     decision_status = "NO_NEW_ENTRY_SIGNAL"
                     decision_reason = (side_diags.get(audit_side) or {}).get("reason") or "本轮没有有效新开仓候选"
+                queued_candidate = next(
+                    (item[0] for item in candidates if item[0].get("side") == audit_side),
+                    None,
+                )
                 audit_decisions[audit_side] = {
                     "status": decision_status,
                     "reason": str(decision_reason)[:500],
                     "liveSwitchEnabled": bool(active),
                     "hasOpenPosition": bool(audit_existing),
+                    "entryType": queued_candidate.get("entry_type") if queued_candidate else None,
                     "newEntryCandidateFresh": audit_side in new_by_side,
                     "addEntryCandidateFresh": bool((add_diagnostics.get(audit_side) or {}).get("signalFresh")),
                     "distanceGate": add_gates.get(audit_side),
