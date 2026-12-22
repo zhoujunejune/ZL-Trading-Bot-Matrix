@@ -68,6 +68,57 @@ class TradingMemoryTests(unittest.TestCase):
             trade_reconciler=self.reconciler,
         )
 
+    def test_signal_audit_promotes_wait_to_signal_with_fresh_price_baseline(self):
+        candle15 = self.now - 900_000
+        candle5 = self.now - 300_000
+        self.audit.record_scan(
+            symbol="BTCUSDC", strategy_version="V4.3_TEST",
+            now_ms=self.now, candle_15m_open_ms=candle15,
+            candle_5m_open_ms=candle5, price=100.0,
+            side_diagnostics={
+                "BUY": {"status":"WAIT","reason":"形态尚未确认"},
+                "SELL": {"status":"WAIT","reason":"无信号"},
+            },
+        )
+        candidate = {
+            "side":"BUY","price":101.25,"entryChannel":"COUNTERTREND_REVERSAL",
+            "dominantTrend":"SELL","isCountertrend":True,
+            "setup15":"15M_SWEEP_RECLAIM_REVERSAL",
+            "trigger5":"5M_MICRO_BREAKOUT",
+        }
+        self.audit.record_scan(
+            symbol="BTCUSDC", strategy_version="V4.3_TEST",
+            now_ms=self.now+5_000, candle_15m_open_ms=candle15,
+            candle_5m_open_ms=candle5, price=101.25,
+            side_diagnostics={
+                "BUY": {"status":"SIGNAL","signal":candidate,
+                        "entryChannel":"COUNTERTREND_REVERSAL",
+                        "dominantTrend":"SELL","isCountertrend":True,
+                        "setup15":"15M_SWEEP_RECLAIM_REVERSAL",
+                        "trigger5":"5M_MICRO_BREAKOUT"},
+                "SELL": {"status":"WAIT","reason":"无信号"},
+            },
+        )
+        conn = sqlite3.connect(self.audit_path)
+        try:
+            row = conn.execute("""
+                SELECT status,observed_at_ms,signal_price,observation_price,
+                       entry_channel,checkpoints_json
+                FROM signal_events
+                WHERE event_id=?
+            """, (SignalAudit._event_id(
+                "BTCUSDC","BUY","V4.3_TEST",candle15,candle5),)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row[0], "SIGNAL")
+        self.assertEqual(row[1], self.now+5_000)
+        self.assertAlmostEqual(row[2], 101.25)
+        self.assertAlmostEqual(row[3], 101.25)
+        self.assertEqual(row[4], "COUNTERTREND_REVERSAL")
+        self.assertEqual(json.loads(row[5]), {})
+
+
     def test_sync_retrieves_similar_cases_and_labels_price_only_metrics(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
         self.record_signal(self.now + 901_000, 102.0,
