@@ -192,7 +192,7 @@ class TradingMemoryTests(unittest.TestCase):
                             scan_context={"strategyVersion":"V4.3_TEST"},
                             now_ms=self.now+903_000)
         prompt=captured["body"]["messages"][1]["content"]
-        context=json.loads(prompt.split("\\n",1)[1])
+        context=json.loads(prompt.split("\n",1)[1])
         performance=context["realizedTradePerformance"]
         self.assertFalse(performance["available"])
         self.assertIsNone(performance["closedCycleStatistics"])
