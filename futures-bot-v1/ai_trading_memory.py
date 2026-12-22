@@ -233,7 +233,15 @@ class TradingMemory:
                             quality_score,signal_price,checkpoints_json,snapshot_json,synced_at_ms
                         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT(source_event_id) DO UPDATE SET
+                            observed_at_ms=excluded.observed_at_ms,
                             status=excluded.status,
+                            is_countertrend=excluded.is_countertrend,
+                            dominant_trend=excluded.dominant_trend,
+                            entry_channel=excluded.entry_channel,
+                            setup15=excluded.setup15,
+                            trigger5=excluded.trigger5,
+                            quality_score=excluded.quality_score,
+                            signal_price=excluded.signal_price,
                             checkpoints_json=excluded.checkpoints_json,
                             snapshot_json=excluded.snapshot_json,
                             synced_at_ms=excluded.synced_at_ms
