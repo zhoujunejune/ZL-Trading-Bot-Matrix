@@ -86,7 +86,7 @@ class TradingMemoryTests(unittest.TestCase):
         summary = memory.summary()
         self.assertIn("realizedTradePnlIntegrated", summary)
         self.assertFalse(summary["realizedTradePnlIntegrated"])
-        self.assertIn("not realized trade PnL", summary["warning"])
+        self.assertIn("不等于真实交易盈亏", summary["warning"])
 
     def test_process_once_uses_historical_cases_and_saves_ai_decision(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
