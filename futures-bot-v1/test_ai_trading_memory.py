@@ -443,5 +443,66 @@ class TradingMemoryTests(unittest.TestCase):
         self.assertEqual(len(backups), 7)
 
 
+
+    def test_api_error_retries_with_bounded_exponential_backoff(self):
+        self.record_signal(self.now, 100.0, self.now, self.now)
+        attempts = {"count": 0}
+
+        def flaky_opener(request, timeout=0):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("temporary network failure")
+            return FakeResponse({
+                "choices": [{
+                    "message": {
+                        "content": json.dumps({
+                            "action": "WAIT",
+                            "confidence": 0.4,
+                            "rationale": "recovered after transient API error",
+                            "risk_flags": [],
+                            "supporting_case_ids": [],
+                            "invalidation_conditions": [],
+                        })
+                    }
+                }]
+            })
+
+        memory = self.make_memory(api_key="test-key", opener=flaky_opener)
+        first = memory.process_once(
+            market_context={"fresh": True, "markPrice": 100.0},
+            scan_context={"strategyVersion": "V4.3_TEST"},
+            now_ms=self.now + 1_000,
+        )
+        self.assertEqual(first["analysis"]["status"], "API_ERROR")
+        self.assertEqual(first["analysis"]["retryAtMs"], self.now + 31_000)
+        self.assertEqual(attempts["count"], 1)
+
+        deferred = memory.process_once(
+            market_context={"fresh": True, "markPrice": 100.1},
+            scan_context={"strategyVersion": "V4.3_TEST"},
+            now_ms=self.now + 20_000,
+        )
+        self.assertEqual(deferred["analysis"], "NO_NEW_SIGNAL")
+        self.assertEqual(attempts["count"], 1)
+
+        recovered = memory.process_once(
+            market_context={"fresh": True, "markPrice": 100.2},
+            scan_context={"strategyVersion": "V4.3_TEST"},
+            now_ms=self.now + 31_001,
+        )
+        self.assertEqual(recovered["analysis"]["status"], "ANALYZED")
+        self.assertEqual(attempts["count"], 2)
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            row = conn.execute(
+                "SELECT status,retry_count,next_retry_at_ms FROM ai_decisions"
+            ).fetchone()
+            self.assertEqual(row[0], "ANALYZED")
+            self.assertEqual(row[1], 1)
+            self.assertIsNone(row[2])
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()
