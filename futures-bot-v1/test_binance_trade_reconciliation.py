@@ -229,5 +229,41 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertEqual(anomalies[0]["reason"], "ORPHAN_REDUCE_FILL")
 
 
+    def test_malformed_numeric_fill_values_abort_sync_instead_of_becoming_zero(self):
+        base = 1_799_999_900_000
+        cases = [
+            ("qty", "not-a-number", "BINANCE_FILL_NUMERIC_FIELD_INVALID:qty"),
+            ("price", "NaN", "BINANCE_FILL_NUMERIC_FIELD_INVALID:price"),
+            ("realizedPnl", "bad-pnl", "BINANCE_FILL_NUMERIC_FIELD_INVALID:realizedPnl"),
+            ("commission", "bad-fee", "BINANCE_FILL_NUMERIC_FIELD_INVALID:commission"),
+            ("commission", "-0.1", "BINANCE_FILL_NUMERIC_FIELD_OUT_OF_RANGE:commission"),
+        ]
+        for field, value, error in cases:
+            with self.subTest(field=field, value=value):
+                temp_db = Path(self.temp.name) / (field + str(len(value)) + ".sqlite3")
+                recon = BinanceTradeReconciler(temp_db, clock=lambda: base + 100)
+                malformed = self.fill(1, base, "BUY", "LONG", 1, 100)
+                malformed[field] = value
+                with self.assertRaisesRegex(RuntimeError, error):
+                    recon.sync(FakeAPI([malformed], []), now_ms=base + 100)
+                summary = recon.summary()
+                self.assertEqual(summary["fillCount"], 0)
+                self.assertIsNone(summary["lastSyncAtMs"])
+
+    def test_malformed_funding_amount_rolls_back_fill_sync_and_cursor(self):
+        base = 1_799_999_900_000
+        fill = self.fill(1, base, "BUY", "LONG", 1, 100)
+        bad_funding = {
+            "symbol": "BTCUSDC", "tranId": 77, "time": base,
+            "income": "invalid-income", "asset": "USDC", "incomeType": "FUNDING_FEE",
+        }
+        with self.assertRaisesRegex(RuntimeError, "BINANCE_FILL_NUMERIC_FIELD_INVALID:funding.income"):
+            self.recon.sync(FakeAPI([fill], [bad_funding]), now_ms=base + 100)
+        summary = self.recon.summary()
+        self.assertEqual(summary["fillCount"], 0)
+        self.assertEqual(summary["fundingRecordCount"], 0)
+        self.assertIsNone(summary["lastSyncAtMs"])
+
+
 if __name__ == "__main__":
     unittest.main()
