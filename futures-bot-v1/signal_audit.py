@@ -186,6 +186,42 @@ class SignalAudit:
                     ))
                     inserted += max(0, conn.execute("SELECT changes()").fetchone()[0])
 
+                    # A candle-pair event can first be observed as WAIT and
+                    # become a valid SIGNAL later in the same 5m candle. The
+                    # deterministic event key is intentionally stable, so
+                    # promote that existing row exactly once when the signal
+                    # first appears; reset the forward-price baseline to the
+                    # actual signal observation rather than the earlier WAIT.
+                    if status == "SIGNAL" and selected_candidate and signal_price is not None:
+                        existing = conn.execute(
+                            "SELECT status FROM signal_events WHERE event_id=?",
+                            (event_id,),
+                        ).fetchone()
+                        if existing and existing["status"] != "SIGNAL":
+                            conn.execute("""
+                                UPDATE signal_events SET
+                                    observed_at_ms=?, status='SIGNAL',
+                                    is_countertrend=?, dominant_trend=?, entry_channel=?,
+                                    setup15=?, trigger5=?, reason=?, quality_score=?,
+                                    signal_price=?, observation_price=?, high_since=?,
+                                    low_since=?, last_price=?, checkpoints_json='{}',
+                                    next_checkpoint_ms=?, snapshot_json=?
+                                WHERE event_id=?
+                            """, (
+                                now_ms,
+                                int(bool(diagnostic.get("isCountertrend",
+                                    (selected_candidate or {}).get("isCountertrend", False)))),
+                                diagnostic.get("dominantTrend") or (selected_candidate or {}).get("dominantTrend"),
+                                diagnostic.get("entryChannel") or (selected_candidate or {}).get("entryChannel"),
+                                diagnostic.get("setup15") or (selected_candidate or {}).get("setup15"),
+                                diagnostic.get("trigger5") or (selected_candidate or {}).get("trigger5"),
+                                str(diagnostic.get("reason") or "")[:1000],
+                                _number(diagnostic.get("entryQualityScore")),
+                                signal_price, current, current, current, current,
+                                now_ms + CHECKPOINTS[0][1], _json(snapshot), event_id,
+                            ))
+                            updated += max(0, conn.execute("SELECT changes()").fetchone()[0])
+
                 # Update the price path for active one-hour windows. Rows left
                 # overdue after a process outage are finalized as MISSED.
                 rows = conn.execute("""
