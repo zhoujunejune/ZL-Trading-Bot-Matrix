@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from ai_trading_memory import TradingMemory
+from binance_trade_reconciliation import BinanceTradeReconciler
 from signal_audit import SignalAudit
 
 
@@ -24,6 +25,8 @@ class TradingMemoryTests(unittest.TestCase):
         self.memory_path = root / "ai-memory.sqlite3"
         self.audit = SignalAudit(self.audit_path)
         self.now = 1_800_000_000_000
+        self.reconciler = BinanceTradeReconciler(
+            root / "trade-reconciliation.sqlite3", clock=lambda: self.now)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -62,6 +65,7 @@ class TradingMemoryTests(unittest.TestCase):
             api_key=api_key,
             clock=lambda: self.now,
             opener=opener,
+            trade_reconciler=self.reconciler,
         )
 
     def test_sync_retrieves_similar_cases_and_labels_price_only_metrics(self):
@@ -96,6 +100,24 @@ class TradingMemoryTests(unittest.TestCase):
         self.record_signal(self.now + 902_000, 101.5,
                            self.now + 600_000, self.now + 900_000)
 
+        self.reconciler.record_signal_link(
+            symbol="BTCUSDC",order_id=101,position_side="LONG",
+            source_event_id="entry-event-1",strategy_version="V4.3_TEST",
+            entry_channel="COUNTERTREND_REVERSAL",entry_type="NEW")
+        class ReconciliationAPI:
+            def call(self, method, path, params=None, signed=False):
+                rows = [
+                    {"id":1,"orderId":101,"time":self_outer.now+1,"symbol":"BTCUSDC",
+                     "side":"BUY","positionSide":"LONG","qty":"1","price":"100",
+                     "realizedPnl":"0","commission":"0.1","commissionAsset":"USDC"},
+                    {"id":2,"orderId":102,"time":self_outer.now+2,"symbol":"BTCUSDC",
+                     "side":"SELL","positionSide":"LONG","qty":"1","price":"105",
+                     "realizedPnl":"5","commission":"0.1","commissionAsset":"USDC"},
+                ] if path.endswith("userTrades") else []
+                return [x for x in rows if params["startTime"] <= x["time"] <= params["endTime"]]
+        self_outer = self
+        self.reconciler.sync(ReconciliationAPI(),now_ms=self.now+100)
+
         captured = {}
 
         def fake_opener(request, timeout=0):
@@ -125,6 +147,8 @@ class TradingMemoryTests(unittest.TestCase):
         user_prompt = captured["body"]["messages"][1]["content"]
         self.assertIn("similarHistoricalCases", user_prompt)
         self.assertIn("historicalStatistics", user_prompt)
+        self.assertIn("realizedTradePerformance", user_prompt)
+        self.assertIn("COUNTERTREND_REVERSAL", user_prompt)
         self.assertEqual(captured["body"]["response_format"]["type"], "json_object")
         summary = memory.summary()
         self.assertEqual(summary["aiDecisions"], 1)
