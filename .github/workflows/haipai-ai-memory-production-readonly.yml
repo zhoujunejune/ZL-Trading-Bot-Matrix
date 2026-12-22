@@ -1,0 +1,159 @@
+name: Haipai AI memory production read-only verification
+
+on:
+  push:
+    branches:
+      - hotfix/haipai-tp4130-production-20261212
+    paths:
+      - ".github/workflows/haipai-ai-memory-production-readonly.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haipai-ai-memory-production-readonly
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
+      - name: Read AI memory state from current Alibaba production (read-only)
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, re, sys, time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as m
+          from alibabacloud_tea_openapi import models as om
+
+          region = "ap-southeast-1"
+          instance = "bc690db99d43448ea0aed4b55547aafc"
+          key = os.environ.get("ALIBABA_CLOUD_ACCESS_KEY_ID", "")
+          secret = os.environ.get("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "")
+          if not key or not secret:
+              raise SystemExit("DIAGNOSTIC_ERROR: existing Alibaba GitHub secrets are unavailable")
+
+          client = Client(om.Config(access_key_id=key, access_key_secret=secret,
+              endpoint="swas.ap-southeast-1.aliyuncs.com", region_id=region))
+
+          cmd = r"""set +e
+          echo '===SERVICE==='
+          systemctl show zl-futures-bot-paper.service -p ActiveState -p SubState -p MainPID -p WorkingDirectory --no-pager
+          echo '===LOCAL_STATUS_AND_AI_MEMORY_TWO_SAMPLES==='
+          python3 - <<'PY2'
+          import json, time, urllib.request
+
+          def read_json(path):
+              req = urllib.request.Request('http://127.0.0.1:10000' + path,
+                  headers={'Accept':'application/json', 'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req, timeout=8) as response:
+                  return json.loads(response.read().decode('utf-8'))
+
+          def compact(payload, index):
+              worker = payload.get('worker') or {}
+              result = worker.get('lastResult') or {}
+              analysis = result.get('analysis')
+              if isinstance(analysis, dict):
+                  analysis = {k: analysis.get(k) for k in
+                      ('status','action','candidate_side','confidence','reason','eventId')
+                      if k in analysis}
+              decision = payload.get('latestDecision') or {}
+              latest = {k: decision.get(k) for k in
+                  ('created_at_ms','candidate_side','action','confidence','status','model')
+                  if k in decision}
+              status = read_json('/status')
+              market = status.get('marketStream') or {}
+              print('AI_MEMORY_SAMPLE_' + str(index) + '=' + json.dumps({
+                  'ok':payload.get('ok'),
+                  'memoryDbAvailable':payload.get('memoryDbAvailable'),
+                  'apiConfigured':payload.get('apiConfigured'),
+                  'model':payload.get('model'),
+                  'strategyVersion':payload.get('strategyVersion'),
+                  'signalCases':payload.get('signalCases'),
+                  'aiDecisions':payload.get('aiDecisions'),
+                  'pendingDecisions':payload.get('pendingDecisions'),
+                  'latestDecision':latest,
+                  'worker':{
+                      'running':worker.get('running'),
+                      'error':worker.get('error'),
+                      'lastCycleAt':worker.get('lastCycleAt'),
+                      'lastResult':{
+                          'sync':result.get('sync'),
+                          'validated':result.get('validated'),
+                          'analysis':analysis
+                      }
+                  },
+                  'service':{
+                      'mode':status.get('mode'),
+                      'workerRunning':status.get('workerRunning'),
+                      'workerError':status.get('workerError'),
+                      'liveTradingEnabled':status.get('liveTradingEnabled'),
+                      'marketConnected':market.get('connected'),
+                      'marketFresh':market.get('fresh')
+                  }
+              }, ensure_ascii=False, sort_keys=True))
+
+          try:
+              first = read_json('/api/ai-memory')
+              compact(first, 1)
+              time.sleep(32)
+              second = read_json('/api/ai-memory')
+              compact(second, 2)
+              w1, w2 = first.get('worker') or {}, second.get('worker') or {}
+              advanced = bool(w1.get('lastCycleAt') and w2.get('lastCycleAt')
+                  and w1.get('lastCycleAt') != w2.get('lastCycleAt'))
+              print('AI_MEMORY_CYCLE_ADVANCED_BETWEEN_SAMPLES=' + str(advanced).lower())
+              print('AI_MEMORY_READONLY_DIAGNOSTIC_COMPLETE=true')
+          except Exception as exc:
+              print('AI_MEMORY_READONLY_DIAGNOSTIC_ERROR=' + type(exc).__name__ + ':' + str(exc)[:180])
+              raise SystemExit(7)
+          PY2
+          echo '===RECENT_AI_WORKER_LOGS==='
+          journalctl -u zl-futures-bot-paper.service -n 180 --no-pager -o cat 2>/dev/null | grep -Ei 'ai_memory|deepseek|ai-trading-memory' | tail -n 30
+          """
+          request = m.RunCommandRequest(region_id=region, instance_id=instance,
+              name="haipai-ai-memory-readonly-verification", type="RunShellScript",
+              command_content=cmd, working_user="root", timeout=180)
+          response = client.run_command(request)
+          invoke_id = response.body.invoke_id
+          if not invoke_id:
+              raise SystemExit("DIAGNOSTIC_ERROR: Alibaba Cloud Assistant returned no invocation ID")
+          print("CLOUD_ASSISTANT_ACCEPTED=true")
+          for _ in range(60):
+              time.sleep(3)
+              result = client.describe_invocation_result(m.DescribeInvocationResultRequest(
+                  region_id=region, instance_id=instance, invoke_id=invoke_id))
+              invocation = result.body.invocation_result
+              if not invocation:
+                  continue
+              state = str(invocation.invocation_status)
+              if state in ("Success","Failed","Aborted","Invalid","ExecutionTimeout",
+                           "ClientNotRunning","InstanceNotRunning","CommandNotApplicable","ExitCodeNonzero"):
+                  raw = invocation.output or ""
+                  try:
+                      if re.fullmatch(r"[A-Za-z0-9+/=\\s]+", raw) and len(raw.strip()) % 4 == 0:
+                          raw = base64.b64decode(raw, validate=True).decode("utf-8","replace")
+                  except Exception:
+                      pass
+                  print("CLOUD_ASSISTANT_STATUS=" + state)
+                  print("CLOUD_ASSISTANT_EXIT_CODE=" + str(invocation.exit_code))
+                  print("PRODUCTION_READONLY_DIAGNOSTIC_OUTPUT_BEGIN")
+                  print(raw[-12000:])
+                  print("PRODUCTION_READONLY_DIAGNOSTIC_OUTPUT_END")
+                  if state != "Success" or int(invocation.exit_code) != 0:
+                      raise SystemExit(1)
+                  break
+          else:
+              raise SystemExit("DIAGNOSTIC_ERROR: timed out waiting for Cloud Assistant")
+          PY
