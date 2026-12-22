@@ -147,6 +147,72 @@ jobs:
               finally:
                   con.close()
           PY3
+          echo '===DEEPSEEK_SAME_CONTEXT_FORMAT_PROBE_NO_DB_WRITE==='
+          python3 - <<'PY4'
+          import json, pathlib, sqlite3, subprocess, urllib.error, urllib.request
+          pid=subprocess.check_output(['systemctl','show','zl-futures-bot-paper.service','-p','MainPID','--value'],text=True).strip()
+          env={}
+          for item in pathlib.Path('/proc/'+pid+'/environ').read_bytes().split(b'\0'):
+              if b'=' in item:
+                  k,v=item.split(b'=',1)
+                  env[k.decode('utf-8','replace')]=v.decode('utf-8','replace')
+          key=env.get('DEEPSEEK_API_KEY','')
+          print('SERVICE_PROCESS_DEEPSEEK_KEY_PRESENT='+str(bool(key)).lower())
+          db=pathlib.Path('/var/lib/zl-futures-bot/ai-trading-memory.sqlite3')
+          con=sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True,timeout=5)
+          con.row_factory=sqlite3.Row
+          try:
+              row=con.execute("SELECT context_json,model FROM ai_decisions WHERE status='API_ERROR' ORDER BY created_at_ms DESC LIMIT 1").fetchone()
+          finally:
+              con.close()
+          if not key or not row:
+              print('DEEPSEEK_PROBE_SKIPPED=' + ('NO_SERVICE_KEY' if not key else 'NO_API_ERROR_CONTEXT'))
+          else:
+              system=("你是 BTCUSDC 永续合约的交易研究助手，不是交易执行器。"
+                  "只能依据输入的当前数据和历史案例分析；不得编造历史数据、胜率或成交结果。"
+                  "历史 signal audit 是信号后的价格表现，不是真实成交盈亏。"
+                  "若提供realizedTradePerformance，它仅代表完全闭合且精确归因的真实仓位周期净值（已实现盈亏减USDC手续费，不含资金费率）；不可与信号方向胜率混为一谈。"
+                  "样本不足或归因覆盖率不足时必须明确说明不确定性。不要建议修改杠杆、保证金、补仓、TP或SL。"
+                  "只输出 JSON，字段为 action(BUY/SELL/WAIT)、confidence(0到1)、"
+                  "rationale、risk_flags(字符串数组)、supporting_case_ids(字符串数组)、"
+                  "invalidation_conditions(字符串数组)。")
+              body={"model":row['model'],"messages":[
+                  {"role":"system","content":system},
+                  {"role":"user","content":"请分析下面的当前候选信号，并结合历史经验。请严格输出 JSON。\n"+row['context_json']}
+                  ],"response_format":{"type":"json_object"},"max_tokens":1600}
+              req=urllib.request.Request("https://api.deepseek.com/chat/completions",
+                  data=json.dumps(body,ensure_ascii=False,separators=(',',':')).encode('utf-8'),
+                  headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},
+                  method="POST")
+              try:
+                  with urllib.request.urlopen(req,timeout=35) as response:
+                      payload=json.loads(response.read().decode('utf-8'))
+                  choices=payload.get('choices') or []
+                  choice=choices[0] if choices else {}
+                  msg=choice.get('message') or {}
+                  content=msg.get('content')
+                  result={"httpStatus":200,"model":payload.get('model'),
+                      "finishReason":choice.get('finish_reason'),
+                      "contentType":type(content).__name__,
+                      "contentLength":len(content) if isinstance(content,str) else None,
+                      "contentBlank":not bool(content.strip()) if isinstance(content,str) else None}
+                  if isinstance(content,str):
+                      try:
+                          parsed=json.loads(content)
+                          result["jsonParseOk"]=isinstance(parsed,dict)
+                          if isinstance(parsed,dict):
+                              result["action"]=parsed.get('action')
+                              result["confidence"]=parsed.get('confidence')
+                      except Exception as exc:
+                          result["jsonParseOk"]=False
+                          result["parseErrorType"]=type(exc).__name__
+                          result["contentStartsWithFence"]=content.lstrip().startswith(chr(96)*3)
+                  print('DEEPSEEK_SAME_CONTEXT_PROBE='+json.dumps(result,ensure_ascii=False,sort_keys=True))
+              except urllib.error.HTTPError as exc:
+                  print('DEEPSEEK_SAME_CONTEXT_PROBE_HTTP_ERROR='+str(exc.code))
+              except Exception as exc:
+                  print('DEEPSEEK_SAME_CONTEXT_PROBE_ERROR='+type(exc).__name__+':'+str(exc)[:160])
+          PY4
           echo '===RECENT_AI_WORKER_LOGS==='
           journalctl -u zl-futures-bot-paper.service -n 180 --no-pager -o cat 2>/dev/null | grep -Ei 'ai_memory|deepseek|ai-trading-memory' | tail -n 30
           """
