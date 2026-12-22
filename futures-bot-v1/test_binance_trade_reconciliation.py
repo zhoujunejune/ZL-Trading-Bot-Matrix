@@ -128,6 +128,18 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertAlmostEqual(
             summary["byEntryChannel"]["V4.3::CHANNEL_X"]["netBeforeFundingUSDC"], -2.2)
 
+    def test_unconverted_commission_prevents_false_net_pnl(self):
+        base = 1_799_999_900_000
+        entry = self.fill(1,base,"BUY","LONG",1,100,fee=0.01)
+        entry["commissionAsset"] = "BNB"
+        exit_fill = self.fill(2,base+100,"SELL","LONG",1,102,pnl=2,fee=0.1)
+        api = FakeAPI([entry,exit_fill],[])
+        self.recon.sync(api)
+        summary = self.recon.summary()
+        self.assertFalse(summary["netAccountingComplete"])
+        self.assertIsNone(summary["netBeforeFundingUSDC"])
+        self.assertEqual(summary["cyclesWithUnconvertedCommission"],1)
+
     def test_orphan_reduce_is_reported_not_silently_attributed(self):
         rows = [self.fill(9, 1000, "SELL", "LONG", 1, 90, pnl=-10)]
         cycles, anomalies = self.recon.rebuild_cycles(rows)
