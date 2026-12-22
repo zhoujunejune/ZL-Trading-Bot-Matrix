@@ -149,7 +149,7 @@ class TradingMemoryTests(unittest.TestCase):
         self.assertIn("historicalStatistics", user_prompt)
         self.assertIn("realizedTradePerformance", user_prompt)
         self.assertIn("COUNTERTREND_REVERSAL", user_prompt)
-        prompt_context = json.loads(user_prompt.split("\\n",1)[1])
+        prompt_context = json.loads(user_prompt.split("\n",1)[1])
         self.assertTrue(prompt_context["realizedTradePerformance"]["available"])
         self.assertAlmostEqual(
             prompt_context["realizedTradePerformance"]["closedCycleStatistics"]["netBeforeFundingUSDC"],
