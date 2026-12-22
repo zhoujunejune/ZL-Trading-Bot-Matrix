@@ -51,7 +51,7 @@ def ai_memory_worker():
     try:
         memory=TradingMemory()
         reconciler=BinanceTradeReconciler()
-        last_reconciliation=0.0
+        last_reconciliation=-300.0
         last_backup=0.0
         while not QUOTE_STOP.is_set():
             try:
@@ -75,6 +75,9 @@ def ai_memory_worker():
                             "scope":"LOCAL_ONLY_LAST_7_DAILY_COPIES",
                         }
                     last_backup=time.monotonic()
+                    if not (AI_MEMORY_WORKER.get("backup") or {}).get("ok"):
+                        # Retry a failed local backup after five minutes, not every poll.
+                        last_backup-=24*60*60-300
                 market=live_engine.market_stream_status()
                 scan={
                     "strategyVersion":live_engine.STRATEGY_VERSION,
