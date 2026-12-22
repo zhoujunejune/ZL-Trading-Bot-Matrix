@@ -24,6 +24,7 @@ HORIZONS = (("15m", 900_000), ("60m", 3_600_000))
 API_RETRY_BASE_MS = 30_000
 API_RETRY_MAX_MS = 240_000
 MAX_API_RETRIES = 4
+PENDING_STALE_MS = 60_000
 
 
 def backup_sqlite_database(source_path, backup_dir=None, now=None, keep=7):
@@ -548,27 +549,31 @@ class TradingMemory:
                 ))
                 if cursor.rowcount == 0:
                     previous = conn.execute("""
-                        SELECT status,retry_count,next_retry_at_ms
+                        SELECT status,retry_count,next_retry_at_ms,created_at_ms
                         FROM ai_decisions WHERE source_event_id=?
                     """, (event_id,)).fetchone()
-                    if not previous or previous["status"] != "API_ERROR":
+                    if not previous or previous["status"] not in ("API_ERROR", "PENDING"):
                         return {"status": "ALREADY_PROCESSED", "eventId": event_id}
                     retry_count = int(previous["retry_count"] or 0)
                     retry_at = previous["next_retry_at_ms"]
+                    previous_status = previous["status"]
                     if retry_count >= MAX_API_RETRIES:
                         return {"status": "RETRY_LIMIT_REACHED", "eventId": event_id,
                                 "retryCount": retry_count}
-                    if retry_at is not None and int(retry_at) > now_ms:
+                    if previous_status == "API_ERROR" and retry_at is not None and int(retry_at) > now_ms:
                         return {"status": "RETRY_DEFERRED", "eventId": event_id,
                                 "retryAtMs": int(retry_at), "retryCount": retry_count}
+                    if previous_status == "PENDING" and now_ms - int(previous["created_at_ms"] or now_ms) < PENDING_STALE_MS:
+                        return {"status": "PROCESSING", "eventId": event_id,
+                                "retryCount": retry_count}
                     conn.execute("""
                         UPDATE ai_decisions SET status='PENDING',created_at_ms=?,model=?,
                             prompt_version=?,observed_price=?,error_code=NULL,
                             next_retry_at_ms=NULL,retry_count=retry_count+1
-                        WHERE source_event_id=? AND status='API_ERROR'
+                        WHERE source_event_id=? AND status=?
                     """, (now_ms,self.model,PROMPT_VERSION,
                           _number(market_context.get("markPrice") if market_context else None)
-                          or _number(event["signal_price"]),event_id))
+                          or _number(event["signal_price"]),event_id,previous_status))
             context = {
                 "symbol": event["symbol"],
                 "strategyVersion": event["strategy_version"],
@@ -734,10 +739,13 @@ class TradingMemory:
                 WHERE c.status='SIGNAL' AND c.observed_at_ms>=?
                   AND (d.source_event_id IS NULL OR
                        (d.status='API_ERROR' AND d.retry_count<?
-                        AND COALESCE(d.next_retry_at_ms,0)<=?))
+                        AND COALESCE(d.next_retry_at_ms,0)<=?) OR
+                       (d.status='PENDING' AND d.retry_count<?
+                        AND d.created_at_ms<=?-?))
                   AND (? IS NULL OR c.strategy_version=?)
                 ORDER BY c.observed_at_ms DESC LIMIT 1
             """, (now_ms - 10 * 60_000, MAX_API_RETRIES, now_ms,
+                  MAX_API_RETRIES, now_ms, PENDING_STALE_MS,
                   strategy_version, strategy_version)).fetchone()
             if not event:
                 return {"sync": sync, "validated": validated, "analysis": "NO_NEW_SIGNAL"}
