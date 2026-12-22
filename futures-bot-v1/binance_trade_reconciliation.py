@@ -53,9 +53,16 @@ class BinanceTradeReconciler:
                     time_ms INTEGER NOT NULL, side TEXT NOT NULL, position_side TEXT NOT NULL,
                     qty REAL NOT NULL, price REAL NOT NULL, realized_pnl REAL NOT NULL,
                     commission REAL NOT NULL, commission_asset TEXT, raw_json TEXT NOT NULL,
+                    source_event_id TEXT, strategy_version TEXT, entry_channel TEXT, entry_type TEXT,
                     PRIMARY KEY(symbol, trade_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_fills_time ON fills(symbol,time_ms);
+                CREATE TABLE IF NOT EXISTS trade_signal_links(
+                    symbol TEXT NOT NULL, order_id TEXT NOT NULL, position_side TEXT NOT NULL,
+                    source_event_id TEXT NOT NULL, strategy_version TEXT, entry_channel TEXT,
+                    entry_type TEXT, created_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY(symbol,order_id)
+                );
                 CREATE TABLE IF NOT EXISTS funding(
                     symbol TEXT NOT NULL, tran_id TEXT NOT NULL, time_ms INTEGER NOT NULL,
                     income REAL NOT NULL, asset TEXT, raw_json TEXT NOT NULL,
@@ -64,7 +71,36 @@ class BinanceTradeReconciler:
                 CREATE INDEX IF NOT EXISTS idx_funding_time ON funding(symbol,time_ms);
                 CREATE TABLE IF NOT EXISTS recon_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             """)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(fills)")}
+            for name, sql_type in (("source_event_id","TEXT"),("strategy_version","TEXT"),
+                                   ("entry_channel","TEXT"),("entry_type","TEXT")):
+                if name not in columns:
+                    conn.execute("ALTER TABLE fills ADD COLUMN "+name+" "+sql_type)
             conn.commit()
+        finally:
+            conn.close()
+
+    def record_signal_link(self, *, symbol, order_id, position_side, source_event_id,
+                           strategy_version, entry_channel, entry_type, created_at_ms=None):
+        """Persist exact order-to-signal linkage immediately after a confirmed fill."""
+        if not order_id or not source_event_id or position_side not in ("LONG","SHORT"):
+            return False
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute("""
+                    INSERT INTO trade_signal_links
+                    (symbol,order_id,position_side,source_event_id,strategy_version,
+                     entry_channel,entry_type,created_at_ms)
+                    VALUES(?,?,?,?,?,?,?,?)
+                    ON CONFLICT(symbol,order_id) DO UPDATE SET
+                      source_event_id=excluded.source_event_id,
+                      strategy_version=excluded.strategy_version,
+                      entry_channel=excluded.entry_channel,
+                      entry_type=excluded.entry_type
+                """, (symbol,str(order_id),position_side,source_event_id,strategy_version,
+                      entry_channel,entry_type,int(self.clock() if created_at_ms is None else created_at_ms)))
+            return True
         finally:
             conn.close()
 
@@ -109,6 +145,8 @@ class BinanceTradeReconciler:
             cursor = end + 1
         conn = self._connect()
         try:
+            link_rows = conn.execute("SELECT * FROM trade_signal_links WHERE symbol=?", (symbol,)).fetchall()
+            links = {str(x["order_id"]): dict(x) for x in link_rows}
             with conn:
                 for row in fills:
                     if row.get("symbol", symbol) != symbol:
@@ -118,16 +156,26 @@ class BinanceTradeReconciler:
                     side = str(row.get("side") or "").upper()
                     if trade_id is None or pos_side not in ("LONG", "SHORT") or side not in ("BUY", "SELL"):
                         continue
+                    order_id = str(row.get("orderId") or "")
+                    link = links.get(order_id) or {}
                     conn.execute("""
-                        INSERT OR IGNORE INTO fills
+                        INSERT INTO fills
                         (symbol,trade_id,order_id,time_ms,side,position_side,qty,price,
-                         realized_pnl,commission,commission_asset,raw_json)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, (symbol, str(trade_id), str(row.get("orderId") or ""),
+                         realized_pnl,commission,commission_asset,raw_json,source_event_id,
+                         strategy_version,entry_channel,entry_type)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(symbol,trade_id) DO UPDATE SET
+                          source_event_id=COALESCE(excluded.source_event_id,fills.source_event_id),
+                          strategy_version=COALESCE(excluded.strategy_version,fills.strategy_version),
+                          entry_channel=COALESCE(excluded.entry_channel,fills.entry_channel),
+                          entry_type=COALESCE(excluded.entry_type,fills.entry_type)
+                    """, (symbol, str(trade_id), order_id,
                           int(row.get("time") or 0), side, pos_side, _f(row.get("qty")),
                           _f(row.get("price")), _f(row.get("realizedPnl")),
                           _f(row.get("commission")), row.get("commissionAsset"),
-                          json.dumps(row, separators=(",", ":"), default=str)))
+                          json.dumps(row, separators=(",", ":"), default=str),
+                          link.get("source_event_id"),link.get("strategy_version"),
+                          link.get("entry_channel"),link.get("entry_type")))
                 for row in funding:
                     if row.get("symbol", symbol) != symbol:
                         continue
@@ -190,12 +238,21 @@ class BinanceTradeReconciler:
                              "openedAtMs": int(fill["time_ms"]), "closedAtMs": None,
                              "entryQty": 0.0, "remainingQty": 0.0, "entryQuote": 0.0,
                              "realizedPnl": 0.0, "commission": 0.0,
-                             "commissionUnconverted": 0.0, "entryTradeIds": [], "exitTradeIds": []}
+                             "commissionUnconverted": 0.0, "entryTradeIds": [], "exitTradeIds": [],
+                             "entrySignals": []}
                     active[key] = cycle
                 cycle["entryQty"] += qty
                 cycle["remainingQty"] += qty
                 cycle["entryQuote"] += qty * price
                 cycle["entryTradeIds"].append(str(fill["trade_id"]))
+                if fill.get("source_event_id"):
+                    signal_link = {"sourceEventId":fill["source_event_id"],
+                                   "strategyVersion":fill.get("strategy_version"),
+                                   "entryChannel":fill.get("entry_channel"),
+                                   "entryType":fill.get("entry_type"),
+                                   "orderId":fill.get("order_id")}
+                    if signal_link not in cycle["entrySignals"]:
+                        cycle["entrySignals"].append(signal_link)
                 if str(fill.get("commission_asset") or ASSET).upper() == ASSET:
                     cycle["commission"] += _f(fill["commission"])
                 else:
@@ -250,6 +307,27 @@ class BinanceTradeReconciler:
         funding_total = sum(_f(x["income"]) for x in fund
                             if str(x.get("asset") or ASSET).upper() == ASSET)
         wins = sum(x["netBeforeFunding"] > 0 for x in closed)
+        by_channel = {}
+        attributed = []
+        for cycle in closed:
+            signals = cycle.get("entrySignals") or []
+            channels = {x.get("entryChannel") for x in signals if x.get("entryChannel")}
+            versions = {x.get("strategyVersion") for x in signals if x.get("strategyVersion")}
+            if signals and len(channels)==1 and len(versions)==1:
+                channel = next(iter(channels)); version = next(iter(versions))
+                item = by_channel.setdefault(channel, {"strategyVersion":version,"closedCycles":0,
+                    "wins":0,"realizedPnlUSDC":0.0,"commissionUSDC":0.0,"netBeforeFundingUSDC":0.0})
+                item["closedCycles"] += 1
+                item["wins"] += int(cycle["netBeforeFunding"] > 0)
+                item["realizedPnlUSDC"] += cycle["realizedPnl"]
+                item["commissionUSDC"] += cycle["commission"]
+                item["netBeforeFundingUSDC"] += cycle["netBeforeFunding"]
+                attributed.append(cycle["cycleId"])
+        for item in by_channel.values():
+            item["losses"] = item["closedCycles"] - item["wins"]
+            item["winRatePct"] = round(item["wins"]/item["closedCycles"]*100,2)
+            for field in ("realizedPnlUSDC","commissionUSDC","netBeforeFundingUSDC"):
+                item[field] = round(item[field],8)
         return {
             "ok": True, "symbol": symbol, "source": "Binance USD-M userTrades + FUNDING_FEE income",
             "positionCycles": len(cycles), "closedCycles": len(closed),
@@ -264,9 +342,12 @@ class BinanceTradeReconciler:
             "fundingAllocation": "UNALLOCATED_BY_POSITION_SIDE",
             "cycles": cycles[-100:], "anomalies": anomalies[-100:],
             "fillCount": len(fills), "fundingRecordCount": len(fund),
+            "attributedClosedCycles":len(attributed),
+            "unattributedClosedCycles":len(closed)-len(attributed),
+            "byEntryChannel":by_channel,
             "coverageStartMs": int(meta.get(symbol+":coverage_start_ms", 0)) if meta else None,
             "lastSyncAtMs": int(meta.get(symbol+":last_sync_at", 0)) if meta else None,
             "realizedTradePnlIntegrated": True,
-            "signalAttribution": "NOT_LINKED: historical entry order IDs are not durably joined to signal event IDs",
+            "signalAttribution": "EXACT_ORDER_ID_LINK_FOR_NEW_ENTRIES; historical fills before rollout remain unlinked; mixed-channel cycles excluded from channel stats",
             "warning": "仓位周期净值已按成交核算；资金费率仅做账户/品种级汇总，未分摊到LONG/SHORT周期。"
         }
