@@ -1,7 +1,7 @@
 """BTCUSDC V4: independent long/short scalp channels on closed 15m/5m candles."""
 import time
 
-STRATEGY_VERSION = "BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR"
+STRATEGY_VERSION = "BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR"
 TP_STRUCTURE_LOOKBACK_1H = 12
 RECENT_PULLBACK_LOOKBACK_1H = 4
 PULLBACK_TOUCH_ATR = 0.75
@@ -184,10 +184,15 @@ def _side_evaluation(side, trend4h, bias1h, c1h, c15, c5, c1m, price,
     aligned_votes=int(trend4h==side)+int(bias1h==side_bias)
     opposing_votes=int(trend4h==opposite_side)+int(bias1h==opposite_bias)
 
-    # Trend priority: 4h is primary; use 1h directional bias only when 4h is unclear.
-    dominant_trend=(trend4h if trend4h in ("BUY","SELL") else
-                    "BUY" if bias1h=="BULLISH" else
-                    "SELL" if bias1h=="BEARISH" else None)
+    # Short-term execution trend takes priority when BOTH closed 15m structure
+    # and closed 5m confirmation agree. 4h/1h remain background context and
+    # cannot veto a confirmed scalp-direction change.
+    local_trend=("BUY" if side=="BUY" and local_alignment and confirm5 else
+                 "SELL" if side=="SELL" and local_alignment and confirm5 else None)
+    higher_trend=(trend4h if trend4h in ("BUY","SELL") else
+                  "BUY" if bias1h=="BULLISH" else
+                  "SELL" if bias1h=="BEARISH" else None)
+    dominant_trend=local_trend or higher_trend
     countertrend=dominant_trend is not None and side!=dominant_trend
     context_aligned=not countertrend and (aligned_votes>0 or local_alignment)
     channels={"趋势延续":"未触发","顺势回踩":"未触发","逆势反转":"未触发",
@@ -271,9 +276,9 @@ def _side_evaluation(side, trend4h, bias1h, c1h, c15, c5, c1m, price,
     trend_label="偏多" if trend4h=="BUY" else ("偏空" if trend4h=="SELL" else "不明确")
     hour_label={"BULLISH":"偏多","BEARISH":"偏空"}.get(bias1h,"中性")
     dominant_label={"BUY":"偏多","SELL":"偏空"}.get(dominant_trend,"未形成明确主方向")
-    checks={"4小时主趋势":"方向优先级最高；当前"+trend_label,
+    checks={"4小时趋势背景":"仅作背景参考；当前"+trend_label,
         "1小时趋势背景":"仅在4小时方向不明确时作为趋势备选；当前"+hour_label,
-        "趋势方向约束":("主方向"+dominant_label+"；本方向逆势，只允许15分钟扫流动性反转+5分钟强确认"
+        "短线趋势优先级":("15分钟结构+5分钟确认形成短线主方向"+dominant_label+"；本方向逆势，只允许15分钟扫流动性反转+5分钟强确认"
             if countertrend else "主方向"+dominant_label+"；本方向顺势/当前无明确主方向，可按对应形态判断"),
         "价格位置":"当前"+location.get("label","区间位置不可用")+"；"+("对本方向有利" if favorable else "仅作参考，不作为硬性过滤"),
         "15分钟入场形态":"通过："+str(setup15) if setup15 else "未满足：等待15分钟反转、回踩、延续或局部突破",
@@ -282,7 +287,7 @@ def _side_evaluation(side, trend4h, bias1h, c1h, c15, c5, c1m, price,
         "开仓条件":"通过："+names[channel] if channel else "未满足：当前方向缺少15分钟形态+5分钟确认",
         "1小时结构止盈":"成交后优先使用结构位："+str(target) if target is not None else
             "无有效结构位；成交后按0.7%名义价值净利润底线兜底"}
-    reason="候选通过："+names[channel] if candidate else "等待"+("做多" if side=="BUY" else "做空")+"形态；4小时方向优先，4小时不明确时参考1小时；逆势仅允许15分钟扫流动性反转+5分钟强确认"
+    reason="候选通过："+names[channel] if candidate else "等待"+("做多" if side=="BUY" else "做空")+"形态；短线方向以15分钟结构+5分钟确认为主，4小时/1小时仅作背景；逆势仅允许15分钟扫流动性反转+5分钟强确认"
     return {"status":"SIGNAL" if candidate else "WAIT","side":side,"reason":reason,
         "dominantTrend":dominant_trend,"isCountertrend":bool(countertrend),
         "checks":checks,"channels":channels,"signal":candidate,"entryChannel":channel,
