@@ -206,9 +206,12 @@ class TradingMemory:
         except (TypeError, ValueError):
             return None
 
-    def _stats(self, conn, side=None, channel=None):
+    def _stats(self, conn, side=None, channel=None, strategy_version=None):
         clauses = ["status='SIGNAL'"]
         args = []
+        if strategy_version:
+            clauses.append("strategy_version=?")
+            args.append(strategy_version)
         if side:
             clauses.append("side=?")
             args.append(side)
@@ -236,28 +239,48 @@ class TradingMemory:
             "metricDefinition": "15m forward directional price change; not realized trade PnL",
         }
 
-    def summary(self):
+    def summary(self, strategy_version=None):
         conn = self._connect()
         try:
-            total_cases = conn.execute("SELECT COUNT(*) FROM signal_cases").fetchone()[0]
-            total_decisions = conn.execute("SELECT COUNT(*) FROM ai_decisions").fetchone()[0]
+            if not strategy_version:
+                latest_version = conn.execute("""
+                    SELECT strategy_version FROM signal_cases
+                    ORDER BY observed_at_ms DESC LIMIT 1
+                """).fetchone()
+                strategy_version = latest_version["strategy_version"] if latest_version else None
+            version_clause = " WHERE strategy_version=?" if strategy_version else ""
+            version_args = (strategy_version,) if strategy_version else ()
+            total_cases = conn.execute(
+                "SELECT COUNT(*) FROM signal_cases" + version_clause, version_args
+            ).fetchone()[0]
+            decision_clause = " WHERE source_event_id IN (SELECT source_event_id FROM signal_cases WHERE strategy_version=?)" if strategy_version else ""
+            total_decisions = conn.execute(
+                "SELECT COUNT(*) FROM ai_decisions" + decision_clause, version_args
+            ).fetchone()[0]
             pending = conn.execute(
-                "SELECT COUNT(*) FROM ai_decisions WHERE status='PENDING'"
+                "SELECT COUNT(*) FROM ai_decisions" + decision_clause +
+                (" AND status='PENDING'" if decision_clause else " WHERE status='PENDING'"),
+                version_args,
             ).fetchone()[0]
             latest = conn.execute("""
-                SELECT created_at_ms,candidate_side,action,confidence,status,model
-                FROM ai_decisions ORDER BY created_at_ms DESC LIMIT 1
-            """).fetchone()
+                SELECT d.created_at_ms,d.candidate_side,d.action,d.confidence,d.status,d.model
+                FROM ai_decisions d
+                JOIN signal_cases c ON c.source_event_id=d.source_event_id
+                WHERE (? IS NULL OR c.strategy_version=?)
+                ORDER BY d.created_at_ms DESC LIMIT 1
+            """, (strategy_version, strategy_version)).fetchone()
             channels = conn.execute("""
                 SELECT DISTINCT entry_channel FROM signal_cases
                 WHERE status='SIGNAL' AND entry_channel IS NOT NULL
+                  AND (? IS NULL OR strategy_version=?)
                 ORDER BY entry_channel
-            """).fetchall()
+            """, (strategy_version, strategy_version)).fetchall()
             by_channel = {}
             for row in channels:
                 channel = row["entry_channel"]
                 by_channel[channel] = {
-                    side: self._stats(conn, side=side, channel=channel)
+                    side: self._stats(conn, side=side, channel=channel,
+                                      strategy_version=strategy_version)
                     for side in ("BUY", "SELL")
                 }
             return {
@@ -265,6 +288,7 @@ class TradingMemory:
                 "memoryDbAvailable": True,
                 "apiConfigured": bool(self.api_key),
                 "model": self.model,
+                "strategyVersion": strategy_version,
                 "signalCases": total_cases,
                 "aiDecisions": total_decisions,
                 "pendingDecisions": pending,
@@ -278,14 +302,15 @@ class TradingMemory:
 
     def retrieve_similar(self, *, side, entry_channel=None, dominant_trend=None,
                          setup15=None, trigger5=None, is_countertrend=None,
-                         exclude_event_id=None, limit=5):
+                         strategy_version=None, exclude_event_id=None, limit=5):
         conn = self._connect()
         try:
             rows = conn.execute("""
                 SELECT * FROM signal_cases
                 WHERE status='SIGNAL' AND side=?
+                  AND (? IS NULL OR strategy_version=?)
                 ORDER BY observed_at_ms DESC LIMIT 2000
-            """, (side,)).fetchall()
+            """, (side, strategy_version, strategy_version)).fetchall()
             ranked = []
             for row in rows:
                 if exclude_event_id and row["source_event_id"] == exclude_event_id:
@@ -408,6 +433,7 @@ class TradingMemory:
             setup15=event["setup15"],
             trigger5=event["trigger5"],
             is_countertrend=bool(event["is_countertrend"]),
+            strategy_version=event["strategy_version"],
             exclude_event_id=event_id,
         )
         conn = self._connect()
@@ -444,7 +470,10 @@ class TradingMemory:
                 },
                 "currentMarket": market_context or {},
                 "currentStrategyScan": scan_context or {},
-                "historicalStatistics": self._stats(conn, side=side, channel=channel),
+                "historicalStatistics": self._stats(
+                    conn, side=side, channel=channel,
+                    strategy_version=event["strategy_version"],
+                ),
                 "similarHistoricalCases": similar,
                 "constraints": {
                     "researchOnly": True,
