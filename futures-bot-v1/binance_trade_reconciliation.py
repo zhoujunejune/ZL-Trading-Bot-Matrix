@@ -1,0 +1,254 @@
+"""Read-only Binance USD-M fill and funding reconciliation for BTCUSDC.
+
+No order endpoints are called. Exchange fills are the source of realized PnL and
+commissions; funding is reported separately because Binance income rows do not
+reliably identify LONG/SHORT positionSide for safe per-cycle allocation.
+"""
+import json
+import os
+import pathlib
+import sqlite3
+import time
+
+DEFAULT_DB = "/var/lib/zl-futures-bot/binance-trade-reconciliation.sqlite3"
+DAY_MS = 86_400_000
+MAX_WINDOW_MS = 7 * DAY_MS
+MAX_ROWS = 1000
+ASSET = "USDC"
+
+
+def _f(value):
+    try:
+        result = float(value or 0)
+        return result if result == result and abs(result) != float("inf") else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+class BinanceTradeReconciler:
+    def __init__(self, db_path=None, clock=None):
+        self.db_path = pathlib.Path(db_path or os.getenv("BINANCE_RECON_DB_PATH") or DEFAULT_DB)
+        self.clock = clock or (lambda: int(time.time() * 1000))
+        self._schema()
+
+    def _connect(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=8)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=8000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+        return conn
+
+    def _schema(self):
+        conn = self._connect()
+        try:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS fills(
+                    symbol TEXT NOT NULL, trade_id TEXT NOT NULL, order_id TEXT,
+                    time_ms INTEGER NOT NULL, side TEXT NOT NULL, position_side TEXT NOT NULL,
+                    qty REAL NOT NULL, price REAL NOT NULL, realized_pnl REAL NOT NULL,
+                    commission REAL NOT NULL, commission_asset TEXT, raw_json TEXT NOT NULL,
+                    PRIMARY KEY(symbol, trade_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_fills_time ON fills(symbol,time_ms);
+                CREATE TABLE IF NOT EXISTS funding(
+                    symbol TEXT NOT NULL, tran_id TEXT NOT NULL, time_ms INTEGER NOT NULL,
+                    income REAL NOT NULL, asset TEXT, raw_json TEXT NOT NULL,
+                    PRIMARY KEY(symbol,tran_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_funding_time ON funding(symbol,time_ms);
+                CREATE TABLE IF NOT EXISTS recon_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _windows(self, api, path, params, start_ms, end_ms, *, funding=False, depth=0):
+        """Split saturated windows so a 1000-row response is never silently truncated."""
+        if depth > 18:
+            raise RuntimeError("BINANCE_HISTORY_WINDOW_SATURATED")
+        query = dict(params, startTime=int(start_ms), endTime=int(end_ms), limit=MAX_ROWS)
+        rows = api.call("GET", path, query, signed=True)
+        if not isinstance(rows, list):
+            raise RuntimeError("BINANCE_HISTORY_RESPONSE_INVALID")
+        if len(rows) < MAX_ROWS:
+            return rows
+        if end_ms - start_ms <= 1000:
+            raise RuntimeError("BINANCE_HISTORY_WINDOW_SATURATED")
+        mid = (start_ms + end_ms) // 2
+        left = self._windows(api, path, params, start_ms, mid, funding=funding, depth=depth+1)
+        right = self._windows(api, path, params, mid+1, end_ms, funding=funding, depth=depth+1)
+        return left + right
+
+    def sync(self, api, symbol="BTCUSDC", now_ms=None, lookback_days=90):
+        """Incremental read-only sync. The first pass is bounded by Binance's 3-month history."""
+        now_ms = int(self.clock() if now_ms is None else now_ms)
+        symbol = str(symbol).upper()
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT value FROM recon_meta WHERE key=?", (symbol+":last_sync_ms",)).fetchone()
+            initial = row is None
+            start_ms = max(now_ms - min(int(lookback_days), 90) * DAY_MS,
+                           int(row["value"]) - 2 * 60 * 60 * 1000 if row else 0)
+        finally:
+            conn.close()
+        fills, funding = [], []
+        cursor = start_ms
+        while cursor <= now_ms:
+            end = min(now_ms, cursor + MAX_WINDOW_MS - 1)
+            fills.extend(self._windows(api, "/fapi/v1/userTrades", {"symbol": symbol},
+                                       cursor, end))
+            funding.extend(self._windows(api, "/fapi/v1/income",
+                                         {"symbol": symbol, "incomeType": "FUNDING_FEE"},
+                                         cursor, end, funding=True))
+            cursor = end + 1
+        conn = self._connect()
+        try:
+            with conn:
+                for row in fills:
+                    if row.get("symbol", symbol) != symbol:
+                        continue
+                    trade_id = row.get("id")
+                    pos_side = str(row.get("positionSide") or "").upper()
+                    side = str(row.get("side") or "").upper()
+                    if trade_id is None or pos_side not in ("LONG", "SHORT") or side not in ("BUY", "SELL"):
+                        continue
+                    conn.execute("""
+                        INSERT OR IGNORE INTO fills
+                        (symbol,trade_id,order_id,time_ms,side,position_side,qty,price,
+                         realized_pnl,commission,commission_asset,raw_json)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, (symbol, str(trade_id), str(row.get("orderId") or ""),
+                          int(row.get("time") or 0), side, pos_side, _f(row.get("qty")),
+                          _f(row.get("price")), _f(row.get("realizedPnl")),
+                          _f(row.get("commission")), row.get("commissionAsset"),
+                          json.dumps(row, separators=(",", ":"), default=str)))
+                for row in funding:
+                    if row.get("symbol", symbol) != symbol:
+                        continue
+                    tran_id = row.get("tranId")
+                    if tran_id is None:
+                        continue
+                    conn.execute("""
+                        INSERT OR IGNORE INTO funding
+                        (symbol,tran_id,time_ms,income,asset,raw_json) VALUES(?,?,?,?,?,?)
+                    """, (symbol, str(tran_id), int(row.get("time") or 0),
+                          _f(row.get("income")), row.get("asset"),
+                          json.dumps(row, separators=(",", ":"), default=str)))
+                conn.execute("""
+                    INSERT INTO recon_meta(key,value) VALUES(?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """, (symbol+":last_sync_ms", str(now_ms)))
+                conn.execute("""
+                    INSERT INTO recon_meta(key,value) VALUES(?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """, (symbol+":last_sync_at", str(now_ms)))
+            return {"ok": True, "symbol": symbol, "fillsFetched": len(fills),
+                    "fundingFetched": len(funding), "initialBackfill": initial,
+                    "coverageStartMs": start_ms, "coverageEndMs": now_ms}
+        finally:
+            conn.close()
+
+    @staticmethod
+    def rebuild_cycles(fills):
+        """Rebuild HEDGE LONG/SHORT cycles from ordered fills; preserve partial closes/adds."""
+        cycles, active, anomalies = [], {}, []
+        for fill in sorted(fills, key=lambda x: (int(x["time_ms"]), int(x["trade_id"]))):
+            key = (fill["symbol"], fill["position_side"])
+            opening_side = "BUY" if fill["position_side"] == "LONG" else "SELL"
+            qty, price = _f(fill["qty"]), _f(fill["price"])
+            if qty <= 0 or price <= 0:
+                anomalies.append({"tradeId": fill["trade_id"], "reason": "INVALID_FILL"})
+                continue
+            cycle = active.get(key)
+            if fill["side"] == opening_side:
+                if cycle is None:
+                    cycle = {"cycleId": fill["symbol"]+":"+fill["position_side"]+":"+str(fill["trade_id"]),
+                             "symbol": fill["symbol"], "positionSide": fill["position_side"],
+                             "openedAtMs": int(fill["time_ms"]), "closedAtMs": None,
+                             "entryQty": 0.0, "remainingQty": 0.0, "entryQuote": 0.0,
+                             "realizedPnl": 0.0, "commission": 0.0,
+                             "commissionUnconverted": 0.0, "entryTradeIds": [], "exitTradeIds": []}
+                    active[key] = cycle
+                cycle["entryQty"] += qty
+                cycle["remainingQty"] += qty
+                cycle["entryQuote"] += qty * price
+                cycle["entryTradeIds"].append(str(fill["trade_id"]))
+                if str(fill.get("commission_asset") or ASSET).upper() == ASSET:
+                    cycle["commission"] += _f(fill["commission"])
+                else:
+                    cycle["commissionUnconverted"] += _f(fill["commission"])
+            else:
+                if cycle is None or cycle["remainingQty"] <= 1e-12:
+                    anomalies.append({"tradeId": fill["trade_id"], "reason": "ORPHAN_REDUCE_FILL"})
+                    continue
+                if qty > cycle["remainingQty"] + 1e-9:
+                    anomalies.append({"tradeId": fill["trade_id"], "reason": "REDUCE_EXCEEDS_OPEN_QTY"})
+                    continue
+                cycle["remainingQty"] = max(0.0, cycle["remainingQty"] - qty)
+                cycle["realizedPnl"] += _f(fill["realized_pnl"])
+                if str(fill.get("commission_asset") or ASSET).upper() == ASSET:
+                    cycle["commission"] += _f(fill["commission"])
+                else:
+                    cycle["commissionUnconverted"] += _f(fill["commission"])
+                cycle["exitTradeIds"].append(str(fill["trade_id"]))
+                if cycle["remainingQty"] <= 1e-9:
+                    cycle["remainingQty"] = 0.0
+                    cycle["closedAtMs"] = int(fill["time_ms"])
+                    cycles.append(cycle)
+                    active.pop(key, None)
+        for cycle in active.values():
+            cycles.append(cycle)
+        for cycle in cycles:
+            cycle["averageEntryPrice"] = (cycle["entryQuote"] / cycle["entryQty"]
+                                          if cycle["entryQty"] else None)
+            cycle["closed"] = cycle["remainingQty"] <= 1e-9
+            cycle["netBeforeFunding"] = cycle["realizedPnl"] - cycle["commission"]
+        return cycles, anomalies
+
+    def summary(self, symbol="BTCUSDC"):
+        conn = self._connect()
+        try:
+            fills = [dict(x) for x in conn.execute(
+                "SELECT * FROM fills WHERE symbol=? ORDER BY time_ms,CAST(trade_id AS INTEGER)",
+                (symbol,)).fetchall()]
+            fund = [dict(x) for x in conn.execute(
+                "SELECT * FROM funding WHERE symbol=? ORDER BY time_ms", (symbol,)).fetchall()]
+            meta = {x["key"]: x["value"] for x in conn.execute(
+                "SELECT key,value FROM recon_meta WHERE key LIKE ?", (symbol+":%",)).fetchall()}
+        finally:
+            conn.close()
+        cycles, anomalies = self.rebuild_cycles(fills)
+        closed = [x for x in cycles if x["closed"]]
+        realized = sum(x["realizedPnl"] for x in closed)
+        commissions = sum(x["commission"] for x in closed)
+        net = realized - commissions
+        funding_total = sum(_f(x["income"]) for x in fund
+                            if str(x.get("asset") or ASSET).upper() == ASSET)
+        wins = sum(x["netBeforeFunding"] > 0 for x in closed)
+        return {
+            "ok": True, "symbol": symbol, "source": "Binance USD-M userTrades + FUNDING_FEE income",
+            "positionCycles": len(cycles), "closedCycles": len(closed),
+            "openCycles": len(cycles)-len(closed), "wins": wins,
+            "losses": len(closed)-wins,
+            "winRatePct": round(wins/len(closed)*100, 2) if closed else None,
+            "realizedPnlUSDC": round(realized, 8),
+            "commissionUSDC": round(commissions, 8),
+            "netBeforeFundingUSDC": round(net, 8),
+            "fundingUSDC": round(funding_total, 8),
+            "netAfterFundingAccountLevelUSDC": round(net+funding_total, 8),
+            "fundingAllocation": "UNALLOCATED_BY_POSITION_SIDE",
+            "cycles": cycles[-100:], "anomalies": anomalies[-100:],
+            "fillCount": len(fills), "fundingRecordCount": len(fund),
+            "coverageStartMs": int(meta.get(symbol+":last_sync_ms", 0)) - 90*DAY_MS
+                if meta else None,
+            "lastSyncAtMs": int(meta.get(symbol+":last_sync_at", 0)) if meta else None,
+            "realizedTradePnlIntegrated": True,
+            "signalAttribution": "NOT_LINKED: historical entry order IDs are not durably joined to signal event IDs",
+            "warning": "仓位周期净值已按成交核算；资金费率仅做账户/品种级汇总，未分摊到LONG/SHORT周期。"
+        }
