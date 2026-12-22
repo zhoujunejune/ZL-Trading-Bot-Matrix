@@ -54,10 +54,50 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <small>仅显示机器人已记录并核对的持仓。显示价格和浮动盈亏为估算，订单成交以币安记录为准。</small></section>
 <section class="card"><h2>近期实盘平仓记录</h2><div id="trades">加载中…</div>
 <small>历史模拟交易不计入实盘盈亏。遇到订单结果不明、未归属真实持仓或交易所 API 异常时暂停新开仓，防止重复下单。</small></section>
+<section class="card" id="ai-memory-card"><h2>AI 交易记忆 · 影子研究</h2>
+<div class="grid">
+<div class="box"><small>已归档信号案例</small><b id="ai-memory-cases">读取中</b></div>
+<div class="box"><small>DeepSeek 分析次数</small><b id="ai-memory-decisions">读取中</b></div>
+<div class="box"><small>模型 API 状态</small><b id="ai-memory-api">读取中</b></div>
+<div class="box"><small>最近 AI 判断</small><b id="ai-memory-latest">—</b></div>
+</div>
+<div id="ai-memory-channels" class="muted" style="margin-top:12px">正在读取五条入场通道的历史表现…</div>
+<div id="ai-memory-note" class="muted" style="margin-top:12px;font-size:13px">AI 仅做研究和影子判断，不参与下单。</div>
+</section>
 </main><script>
 const $=id=>document.getElementById(id);let busy=false,paramsDirty=false,paramsAvailable=false,liveActive=false;
 const esc=v=>String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=v=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(4):"—";
+
+async function refreshAiMemory(){
+ try{
+  const r=await fetch("/api/ai-memory",{cache:"no-store"});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const d=await r.json();
+  $("ai-memory-cases").textContent=String(d.signalCases??0);
+  $("ai-memory-decisions").textContent=String(d.aiDecisions??0);
+  $("ai-memory-api").textContent=d.apiConfigured?"DeepSeek API 已配置":"未配置 API Key";
+  $("ai-memory-api").className=d.apiConfigured?"good":"warn";
+  const latest=d.latestDecision;
+  $("ai-memory-latest").textContent=latest?(String(latest.action||"待处理")+" · "+String(latest.candidate_side||"")):"暂无判断";
+  const channels=d.byChannel||{};
+  const entries=Object.entries(channels);
+  $("ai-memory-channels").innerHTML=entries.length?entries.map(([name,sides])=>{
+   const buy=sides.BUY||{},sell=sides.SELL||{};
+   const rate=v=>v.positiveRatePct===null||v.positiveRatePct===undefined?"样本不足":Number(v.positiveRatePct).toFixed(1)+"%";
+   return '<div class="box" style="margin:8px 0"><strong>'+esc(name)+'</strong>'+
+    '<div class="row"><small>BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个15m样本）</small>'+
+    '<small>SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个15m样本）</small></div></div>';
+  }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
+  $("ai-memory-note").textContent=(d.warning||"")+
+   " · Worker："+(d.worker?.running?"运行中":"未运行")+
+   " · 已实现交易盈亏接入："+(d.realizedTradePnlIntegrated?"是":"否，当前只统计信号后价格表现");
+ }catch(e){
+  $("ai-memory-api").textContent="暂不可用";
+  $("ai-memory-note").textContent="AI 记忆接口读取失败："+e.message;
+ }
+}
+
 async function refresh(){
  try{
   const r=await fetch("/status",{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);
@@ -156,5 +196,5 @@ async function toggle(enabled){
  }catch(e){$("message").textContent="操作失败："+e.message}
  finally{busy=false;await refresh()}
 }
-refresh();setInterval(refresh,5000);
+refresh();setInterval(refresh,5000);refreshAiMemory();setInterval(refreshAiMemory,15000);
 </script></body></html>"""
