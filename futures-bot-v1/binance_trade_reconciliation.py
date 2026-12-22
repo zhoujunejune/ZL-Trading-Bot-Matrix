@@ -122,7 +122,7 @@ class BinanceTradeReconciler:
         return left + right
 
     def sync(self, api, symbol="BTCUSDC", now_ms=None, lookback_days=90):
-        """Incremental read-only sync. The first pass is bounded by Binance's 3-month history."""
+        """Incremental read-only sync; align backfill to the 3-month income-history limit."""
         now_ms = int(self.clock() if now_ms is None else now_ms)
         symbol = str(symbol).upper()
         conn = self._connect()
