@@ -140,6 +140,11 @@ class BinanceTradeReconciler:
                     """, (symbol, str(tran_id), int(row.get("time") or 0),
                           _f(row.get("income")), row.get("asset"),
                           json.dumps(row, separators=(",", ":"), default=str)))
+                if initial:
+                    conn.execute("""
+                        INSERT INTO recon_meta(key,value) VALUES(?,?)
+                        ON CONFLICT(key) DO NOTHING
+                    """, (symbol+":coverage_start_ms", str(start_ms)))
                 conn.execute("""
                     INSERT INTO recon_meta(key,value) VALUES(?,?)
                     ON CONFLICT(key) DO UPDATE SET value=excluded.value
@@ -225,8 +230,10 @@ class BinanceTradeReconciler:
             conn.close()
         cycles, anomalies = self.rebuild_cycles(fills)
         closed = [x for x in cycles if x["closed"]]
-        realized = sum(x["realizedPnl"] for x in closed)
-        commissions = sum(x["commission"] for x in closed)
+        # Include realized partial reductions and entry/exit commissions even
+        # when the direction-level position cycle is still open.
+        realized = sum(x["realizedPnl"] for x in cycles)
+        commissions = sum(x["commission"] for x in cycles)
         net = realized - commissions
         funding_total = sum(_f(x["income"]) for x in fund
                             if str(x.get("asset") or ASSET).upper() == ASSET)
@@ -245,8 +252,7 @@ class BinanceTradeReconciler:
             "fundingAllocation": "UNALLOCATED_BY_POSITION_SIDE",
             "cycles": cycles[-100:], "anomalies": anomalies[-100:],
             "fillCount": len(fills), "fundingRecordCount": len(fund),
-            "coverageStartMs": int(meta.get(symbol+":last_sync_ms", 0)) - 90*DAY_MS
-                if meta else None,
+            "coverageStartMs": int(meta.get(symbol+":coverage_start_ms", 0)) if meta else None,
             "lastSyncAtMs": int(meta.get(symbol+":last_sync_at", 0)) if meta else None,
             "realizedTradePnlIntegrated": True,
             "signalAttribution": "NOT_LINKED: historical entry order IDs are not durably joined to signal event IDs",
