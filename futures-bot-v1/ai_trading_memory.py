@@ -1,0 +1,533 @@
+"""Persistent retrieval memory and shadow analysis for BTCUSDC futures.
+
+This module is research-only. It never imports the order engine and never submits,
+modifies, or cancels Binance orders. Signal-audit outcomes are forward price
+observations, not realized trade PnL.
+"""
+import json
+import math
+import os
+import pathlib
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+DEFAULT_MEMORY_DB = "/var/lib/zl-futures-bot/ai-trading-memory.sqlite3"
+DEFAULT_AUDIT_DB = "/var/lib/zl-futures-bot/signal-audit.sqlite3"
+DEFAULT_MODEL = "deepseek-flash"
+PROMPT_VERSION = "haipai-memory-v1"
+HORIZONS = (("15m", 900_000), ("60m", 3_600_000))
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _number(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+class TradingMemory:
+    """Durable external memory; DeepSeek receives retrieved evidence per request."""
+
+    def __init__(self, db_path=None, audit_db_path=None, api_key=None,
+                 model=None, clock=None, opener=None):
+        self.db_path = pathlib.Path(db_path or os.getenv("AI_MEMORY_DB_PATH")
+                                    or DEFAULT_MEMORY_DB)
+        self.audit_db_path = pathlib.Path(
+            audit_db_path or os.getenv("SIGNAL_AUDIT_DB_PATH") or DEFAULT_AUDIT_DB)
+        self.api_key = api_key if api_key is not None else os.getenv("DEEPSEEK_API_KEY", "")
+        self.model = model or os.getenv("DEEPSEEK_MODEL", DEFAULT_MODEL)
+        self.clock = clock or (lambda: int(time.time() * 1000))
+        self.opener = opener or urllib.request.urlopen
+        self._ensure_schema()
+
+    def _connect(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=FULL")
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+        return conn
+
+    def _ensure_schema(self):
+        conn = self._connect()
+        try:
+            with conn:
+                conn.executescript("""
+                    CREATE TABLE IF NOT EXISTS signal_cases (
+                        source_event_id TEXT PRIMARY KEY,
+                        symbol TEXT NOT NULL,
+                        side TEXT NOT NULL,
+                        strategy_version TEXT NOT NULL,
+                        observed_at_ms INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        is_countertrend INTEGER NOT NULL,
+                        dominant_trend TEXT,
+                        entry_channel TEXT,
+                        setup15 TEXT,
+                        trigger5 TEXT,
+                        quality_score REAL,
+                        signal_price REAL,
+                        checkpoints_json TEXT NOT NULL DEFAULT '{}',
+                        snapshot_json TEXT NOT NULL DEFAULT '{}',
+                        synced_at_ms INTEGER NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ai_cases_lookup
+                    ON signal_cases(side, entry_channel, observed_at_ms DESC);
+                    CREATE TABLE IF NOT EXISTS ai_decisions (
+                        decision_id TEXT PRIMARY KEY,
+                        source_event_id TEXT NOT NULL UNIQUE,
+                        created_at_ms INTEGER NOT NULL,
+                        model TEXT NOT NULL,
+                        prompt_version TEXT NOT NULL,
+                        candidate_side TEXT NOT NULL,
+                        observed_price REAL,
+                        action TEXT,
+                        confidence REAL,
+                        rationale TEXT,
+                        risk_flags_json TEXT NOT NULL DEFAULT '[]',
+                        evidence_json TEXT NOT NULL DEFAULT '[]',
+                        response_json TEXT NOT NULL DEFAULT '{}',
+                        status TEXT NOT NULL,
+                        error_code TEXT,
+                        validation_15m_json TEXT,
+                        validation_60m_json TEXT,
+                        FOREIGN KEY(source_event_id) REFERENCES signal_cases(source_event_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ai_decisions_validation
+                    ON ai_decisions(status, created_at_ms);
+                    CREATE TABLE IF NOT EXISTS memory_meta (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                """)
+        finally:
+            conn.close()
+
+    def sync_signal_cases(self, now_ms=None):
+        """Copy research observations from the audit DB; never alter its source rows."""
+        now_ms = int(self.clock() if now_ms is None else now_ms)
+        if not self.audit_db_path.is_file():
+            return {"synced": 0, "sourceAvailable": False}
+        uri = "file:" + str(self.audit_db_path) + "?mode=ro"
+        source = sqlite3.connect(uri, uri=True, timeout=5.0)
+        source.row_factory = sqlite3.Row
+        target = self._connect()
+        synced = 0
+        try:
+            # Backfill the recent 30 days on first run. Thereafter refresh recent
+            # two-hour outcomes plus newly appended rows. No full-table scan per loop.
+            with target:
+                meta = target.execute(
+                    "SELECT value FROM memory_meta WHERE key='initial_backfill_done'"
+                ).fetchone()
+                if not meta:
+                    rows = source.execute("""
+                        SELECT event_id,symbol,side,strategy_version,observed_at_ms,status,
+                               is_countertrend,dominant_trend,entry_channel,setup15,trigger5,
+                               quality_score,signal_price,checkpoints_json,snapshot_json
+                        FROM signal_events
+                        WHERE observed_at_ms >= ?
+                        ORDER BY observed_at_ms DESC LIMIT 50000
+                    """, (now_ms - 30 * 86_400_000,)).fetchall()
+                else:
+                    rows = source.execute("""
+                        SELECT event_id,symbol,side,strategy_version,observed_at_ms,status,
+                               is_countertrend,dominant_trend,entry_channel,setup15,trigger5,
+                               quality_score,signal_price,checkpoints_json,snapshot_json
+                        FROM signal_events
+                        WHERE observed_at_ms >= ?
+                        ORDER BY observed_at_ms DESC LIMIT 10000
+                    """, (now_ms - 2 * 3_600_000,)).fetchall()
+                for row in rows:
+                    target.execute("""
+                        INSERT INTO signal_cases (
+                            source_event_id,symbol,side,strategy_version,observed_at_ms,status,
+                            is_countertrend,dominant_trend,entry_channel,setup15,trigger5,
+                            quality_score,signal_price,checkpoints_json,snapshot_json,synced_at_ms
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(source_event_id) DO UPDATE SET
+                            status=excluded.status,
+                            checkpoints_json=excluded.checkpoints_json,
+                            snapshot_json=excluded.snapshot_json,
+                            synced_at_ms=excluded.synced_at_ms
+                    """, (
+                        row["event_id"], row["symbol"], row["side"], row["strategy_version"],
+                        row["observed_at_ms"], row["status"], row["is_countertrend"],
+                        row["dominant_trend"], row["entry_channel"], row["setup15"],
+                        row["trigger5"], row["quality_score"], row["signal_price"],
+                        row["checkpoints_json"] or "{}", row["snapshot_json"] or "{}",
+                        now_ms,
+                    ))
+                    synced += 1
+                target.execute("""
+                    INSERT INTO memory_meta(key,value) VALUES('initial_backfill_done','1')
+                    ON CONFLICT(key) DO UPDATE SET value='1'
+                """)
+            return {"synced": synced, "sourceAvailable": True}
+        finally:
+            source.close()
+            target.close()
+
+    @staticmethod
+    def _case_outcome(row, horizon="15m"):
+        try:
+            checkpoints = json.loads(row["checkpoints_json"] or "{}")
+            point = checkpoints.get(horizon) or {}
+            if point.get("status") != "SAMPLED":
+                return None
+            return {
+                "status": "SAMPLED",
+                "directionalChangePct": _number(point.get("directionalChangePct")),
+                "maxFavorableExcursionPct": _number(point.get("maxFavorableExcursionPct")),
+                "maxAdverseExcursionPct": _number(point.get("maxAdverseExcursionPct")),
+                "sampleLagMs": point.get("sampleLagMs"),
+            }
+        except (TypeError, ValueError):
+            return None
+
+    def _stats(self, conn, side=None, channel=None):
+        clauses = ["status='SIGNAL'"]
+        args = []
+        if side:
+            clauses.append("side=?")
+            args.append(side)
+        if channel:
+            clauses.append("entry_channel=?")
+            args.append(channel)
+        rows = conn.execute(
+            "SELECT * FROM signal_cases WHERE " + " AND ".join(clauses), args
+        ).fetchall()
+        sampled = []
+        for row in rows:
+            outcome = self._case_outcome(row, "15m")
+            if outcome and outcome["directionalChangePct"] is not None:
+                sampled.append(outcome["directionalChangePct"])
+        count = len(sampled)
+        wins = sum(1 for value in sampled if value > 0)
+        return {
+            "signalCount": len(rows),
+            "sampled15mCount": count,
+            "positive15mCount": wins,
+            "negativeOrFlat15mCount": count - wins,
+            "positiveRatePct": round(wins / count * 100, 2) if count else None,
+            "averageDirectionalChangePct": round(sum(sampled) / count, 5) if count else None,
+            "sampleQuality": "LOW" if count < 30 else "OBSERVATIONAL",
+            "metricDefinition": "15m forward directional price change; not realized trade PnL",
+        }
+
+    def summary(self):
+        conn = self._connect()
+        try:
+            total_cases = conn.execute("SELECT COUNT(*) FROM signal_cases").fetchone()[0]
+            total_decisions = conn.execute("SELECT COUNT(*) FROM ai_decisions").fetchone()[0]
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM ai_decisions WHERE status='PENDING'"
+            ).fetchone()[0]
+            latest = conn.execute("""
+                SELECT created_at_ms,candidate_side,action,confidence,status,model
+                FROM ai_decisions ORDER BY created_at_ms DESC LIMIT 1
+            """).fetchone()
+            channels = conn.execute("""
+                SELECT DISTINCT entry_channel FROM signal_cases
+                WHERE status='SIGNAL' AND entry_channel IS NOT NULL
+                ORDER BY entry_channel
+            """).fetchall()
+            by_channel = {}
+            for row in channels:
+                channel = row["entry_channel"]
+                by_channel[channel] = {
+                    side: self._stats(conn, side=side, channel=channel)
+                    for side in ("BUY", "SELL")
+                }
+            return {
+                "ok": True,
+                "memoryDbAvailable": True,
+                "apiConfigured": bool(self.api_key),
+                "model": self.model,
+                "signalCases": total_cases,
+                "aiDecisions": total_decisions,
+                "pendingDecisions": pending,
+                "byChannel": by_channel,
+                "latestDecision": dict(latest) if latest else None,
+                "realizedTradePnlIntegrated": False,
+                "warning": "信号后价格表现不等于真实交易盈亏；当前版本不把它标记为实盘盈利经验。",
+            }
+        finally:
+            conn.close()
+
+    def retrieve_similar(self, *, side, entry_channel=None, dominant_trend=None,
+                         setup15=None, trigger5=None, is_countertrend=None, limit=5):
+        conn = self._connect()
+        try:
+            rows = conn.execute("""
+                SELECT * FROM signal_cases
+                WHERE status='SIGNAL' AND side=?
+                ORDER BY observed_at_ms DESC LIMIT 2000
+            """, (side,)).fetchall()
+            ranked = []
+            for row in rows:
+                outcome = self._case_outcome(row, "15m")
+                score = 0
+                if entry_channel and row["entry_channel"] == entry_channel:
+                    score += 5
+                if dominant_trend and row["dominant_trend"] == dominant_trend:
+                    score += 2
+                if setup15 and row["setup15"] == setup15:
+                    score += 3
+                if trigger5 and row["trigger5"] == trigger5:
+                    score += 2
+                if is_countertrend is not None and bool(row["is_countertrend"]) == bool(is_countertrend):
+                    score += 1
+                if outcome:
+                    score += 1
+                if score <= 0:
+                    continue
+                ranked.append((score, row, outcome))
+            ranked.sort(key=lambda item: (item[0], item[1]["observed_at_ms"]), reverse=True)
+            result = []
+            for score, row, outcome in ranked[:max(1, min(int(limit), 10))]:
+                result.append({
+                    "eventId": row["source_event_id"],
+                    "observedAtMs": row["observed_at_ms"],
+                    "side": row["side"],
+                    "entryChannel": row["entry_channel"],
+                    "dominantTrend": row["dominant_trend"],
+                    "setup15": row["setup15"],
+                    "trigger5": row["trigger5"],
+                    "isCountertrend": bool(row["is_countertrend"]),
+                    "qualityScore": row["quality_score"],
+                    "forward15mOutcome": outcome,
+                    "similarityScore": score,
+                })
+            return result
+        finally:
+            conn.close()
+
+    def _call_deepseek(self, context):
+        if not self.api_key:
+            raise RuntimeError("DEEPSEEK_API_KEY_NOT_CONFIGURED")
+        system = (
+            "你是 BTCUSDC 永续合约的交易研究助手，不是交易执行器。"
+            "只能依据输入的当前数据和历史案例分析；不得编造历史数据、胜率或成交结果。"
+            "历史 signal audit 是信号后的价格表现，不是真实成交盈亏。"
+            "样本不足时必须明确说明不确定性。不要建议修改杠杆、保证金、补仓、TP或SL。"
+            "只输出 JSON，字段为 action(BUY/SELL/WAIT)、confidence(0到1)、"
+            "rationale、risk_flags(字符串数组)、supporting_case_ids(字符串数组)、"
+            "invalidation_conditions(字符串数组)。"
+        )
+        body = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": "请分析下面的当前候选信号，并结合历史经验。请严格输出 JSON。\\n" + _json(context)},
+            ],
+            "response_format": {"type": "json_object"},
+            "max_tokens": 1600,
+        }
+        request = urllib.request.Request(
+            "https://api.deepseek.com/chat/completions",
+            data=_json(body).encode("utf-8"),
+            headers={
+                "Authorization": "Bearer " + self.api_key,
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            response = self.opener(request, timeout=25)
+            payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError("DEEPSEEK_HTTP_" + str(exc.code)) from None
+        except urllib.error.URLError:
+            raise RuntimeError("DEEPSEEK_NETWORK_ERROR") from None
+        choices = payload.get("choices") or []
+        content = ((choices[0].get("message") or {}).get("content") if choices else None)
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("DEEPSEEK_EMPTY_RESPONSE")
+        try:
+            parsed = json.loads(content)
+        except ValueError:
+            raise RuntimeError("DEEPSEEK_INVALID_JSON") from None
+        action = str(parsed.get("action") or "WAIT").upper()
+        if action not in ("BUY", "SELL", "WAIT"):
+            action = "WAIT"
+        confidence = _number(parsed.get("confidence"))
+        if confidence is not None:
+            confidence = max(0.0, min(1.0, confidence))
+        parsed["action"] = action
+        parsed["confidence"] = confidence
+        parsed["rationale"] = str(parsed.get("rationale") or "")[:2000]
+        parsed["risk_flags"] = [str(x)[:300] for x in (parsed.get("risk_flags") or [])[:10]]
+        parsed["supporting_case_ids"] = [
+            str(x)[:100] for x in (parsed.get("supporting_case_ids") or [])[:10]
+        ]
+        parsed["invalidation_conditions"] = [
+            str(x)[:300] for x in (parsed.get("invalidation_conditions") or [])[:10]
+        ]
+        return parsed
+
+    def analyze_signal(self, event, market_context=None, scan_context=None, now_ms=None):
+        now_ms = int(self.clock() if now_ms is None else now_ms)
+        event_id = event["source_event_id"]
+        snapshot = json.loads(event["snapshot_json"] or "{}")
+        diagnostic = snapshot.get("sideDiagnostic") or {}
+        candidate = diagnostic.get("signal") or snapshot.get("rawCandidate") or {}
+        side = event["side"]
+        channel = event["entry_channel"]
+        similar = self.retrieve_similar(
+            side=side,
+            entry_channel=channel,
+            dominant_trend=event["dominant_trend"],
+            setup15=event["setup15"],
+            trigger5=event["trigger5"],
+            is_countertrend=bool(event["is_countertrend"]),
+        )
+        conn = self._connect()
+        decision_id = uuid.uuid4().hex
+        try:
+            with conn:
+                cursor = conn.execute("""
+                    INSERT OR IGNORE INTO ai_decisions (
+                        decision_id,source_event_id,created_at_ms,model,prompt_version,
+                        candidate_side,observed_price,status
+                    ) VALUES (?,?,?,?,?,?,?,'PENDING')
+                """, (
+                    decision_id, event_id, now_ms, self.model, PROMPT_VERSION,
+                    side, _number(market_context.get("markPrice") if market_context else None)
+                    or _number(event["signal_price"]),
+                ))
+                if cursor.rowcount == 0:
+                    return {"status": "ALREADY_PROCESSED", "eventId": event_id}
+            context = {
+                "symbol": event["symbol"],
+                "strategyVersion": event["strategy_version"],
+                "candidate": {
+                    "side": side,
+                    "entryChannel": channel,
+                    "dominantTrend": event["dominant_trend"],
+                    "setup15": event["setup15"],
+                    "trigger5": event["trigger5"],
+                    "isCountertrend": bool(event["is_countertrend"]),
+                    "qualityScore": event["quality_score"],
+                    "signalPrice": event["signal_price"],
+                    "observedAtMs": event["observed_at_ms"],
+                    "diagnostic": diagnostic,
+                    "rawCandidate": candidate,
+                },
+                "currentMarket": market_context or {},
+                "currentStrategyScan": scan_context or {},
+                "historicalStatistics": self._stats(conn, side=side, channel=channel),
+                "similarHistoricalCases": similar,
+                "constraints": {
+                    "researchOnly": True,
+                    "mayExecuteOrders": False,
+                    "signalOutcomeIsNotRealizedPnl": True,
+                    "doNotChangeTradingRules": True,
+                },
+            }
+            try:
+                result = self._call_deepseek(context)
+            except Exception as exc:
+                with conn:
+                    conn.execute("""
+                        UPDATE ai_decisions SET status='API_ERROR',error_code=?
+                        WHERE source_event_id=?
+                    """, (str(exc)[:100], event_id))
+                return {"status": "API_ERROR", "eventId": event_id, "error": str(exc)[:100]}
+            with conn:
+                conn.execute("""
+                    UPDATE ai_decisions SET status='ANALYZED',action=?,confidence=?,
+                        rationale=?,risk_flags_json=?,evidence_json=?,response_json=?,error_code=NULL
+                    WHERE source_event_id=?
+                """, (
+                    result["action"], result["confidence"], result["rationale"],
+                    _json(result["risk_flags"]), _json(result["supporting_case_ids"]),
+                    _json(result), event_id,
+                ))
+            return {"status": "ANALYZED", "eventId": event_id, "action": result["action"]}
+        finally:
+            conn.close()
+
+    def validate_decisions(self, mark_price, now_ms=None):
+        now_ms = int(self.clock() if now_ms is None else now_ms)
+        price = _number(mark_price)
+        if price is None or price <= 0:
+            return 0
+        conn = self._connect()
+        updated = 0
+        try:
+            rows = conn.execute("""
+                SELECT * FROM ai_decisions WHERE status='ANALYZED'
+                ORDER BY created_at_ms DESC LIMIT 500
+            """).fetchall()
+            with conn:
+                for row in rows:
+                    if row["observed_price"] is None or row["observed_price"] <= 0:
+                        continue
+                    elapsed = now_ms - int(row["created_at_ms"])
+                    for label, horizon_ms in HORIZONS:
+                        column = "validation_" + label + "_json"
+                        if row[column] or elapsed < horizon_ms:
+                            continue
+                        raw = (price / float(row["observed_price"]) - 1.0) * 100.0
+                        candidate_direction = 1.0 if row["candidate_side"] == "BUY" else -1.0
+                        action = row["action"]
+                        action_direction = (1.0 if action == "BUY" else -1.0 if action == "SELL" else 0.0)
+                        validation = {
+                            "status": "SAMPLED",
+                            "sampledAtMs": now_ms,
+                            "elapsedMs": elapsed,
+                            "rawPriceChangePct": round(raw, 6),
+                            "candidateDirectionalChangePct": round(raw * candidate_direction, 6),
+                            "aiActionDirectionalChangePct": round(raw * action_direction, 6)
+                                if action_direction else None,
+                            "aiAction": action,
+                            "candidateSide": row["candidate_side"],
+                            "metricDefinition": "forward mark-price movement only; not trade PnL",
+                        }
+                        conn.execute(
+                            "UPDATE ai_decisions SET " + column + "=? WHERE decision_id=?",
+                            (_json(validation), row["decision_id"]),
+                        )
+                        updated += 1
+            return updated
+        finally:
+            conn.close()
+
+    def process_once(self, market_context=None, scan_context=None, now_ms=None):
+        now_ms = int(self.clock() if now_ms is None else now_ms)
+        sync = self.sync_signal_cases(now_ms)
+        market_context = market_context or {}
+        mark = _number(market_context.get("markPrice"))
+        validated = self.validate_decisions(mark, now_ms) if market_context.get("fresh") else 0
+        if not self.api_key or not market_context.get("fresh") or mark is None:
+            return {"sync": sync, "validated": validated, "analysis": "SKIPPED",
+                    "reason": "API_KEY_MISSING_OR_MARKET_STALE"}
+        conn = self._connect()
+        try:
+            event = conn.execute("""
+                SELECT c.* FROM signal_cases c
+                LEFT JOIN ai_decisions d ON d.source_event_id=c.source_event_id
+                WHERE c.status='SIGNAL' AND c.observed_at_ms>=?
+                  AND d.source_event_id IS NULL
+                ORDER BY c.observed_at_ms DESC LIMIT 1
+            """, (now_ms - 10 * 60_000,)).fetchone()
+            if not event:
+                return {"sync": sync, "validated": validated, "analysis": "NO_NEW_SIGNAL"}
+            result = self.analyze_signal(dict(event), market_context, scan_context, now_ms)
+            return {"sync": sync, "validated": validated, "analysis": result}
+        finally:
+            conn.close()
