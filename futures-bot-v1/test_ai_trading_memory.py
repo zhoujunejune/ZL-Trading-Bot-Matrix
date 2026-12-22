@@ -138,6 +138,60 @@ class TradingMemoryTests(unittest.TestCase):
         self.assertEqual(remembered[3], "COUNTERTREND_REVERSAL")
 
 
+    def test_eligible_add_signal_is_a_distinct_memory_case(self):
+        candle15 = self.now - 900_000
+        candle5 = self.now - 300_000
+        add_candidate = {
+            "side":"BUY","price":95.0,"setup":"INDEPENDENT_ADD_SIGNAL_V2",
+            "entry_type":"ADD","setup15":"15M_PULLBACK_RECLAIM",
+            "trigger5":"5M_MICRO_BREAKOUT",
+        }
+        self.audit.record_scan(
+            symbol="BTCUSDC", strategy_version="V4.3_TEST",
+            now_ms=self.now, candle_15m_open_ms=candle15,
+            candle_5m_open_ms=candle5, price=95.0,
+            side_diagnostics={
+                "BUY":{"status":"WAIT","reason":"主开仓信号等待"},
+                "SELL":{"status":"WAIT","reason":"无信号"},
+            },
+            execution_decisions={
+                "BUY":{"status":"ENTRY_ELIGIBLE","entryType":"ADD"},
+            },
+            add_diagnostics={
+                "BUY":{"status":"SIGNAL","signalFresh":True,
+                       "signal":add_candidate,
+                       "reason":"补仓距离和独立信号均通过"},
+            },
+        )
+        add_event_id = SignalAudit._event_id(
+            "BTCUSDC","BUY","V4.3_TEST",candle15,candle5,entry_type="ADD")
+        conn = sqlite3.connect(self.audit_path)
+        try:
+            row = conn.execute("""
+                SELECT status,entry_channel,snapshot_json
+                FROM signal_events WHERE event_id=?
+            """, (add_event_id,)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row[0], "SIGNAL")
+        self.assertEqual(row[1], "INDEPENDENT_ADD_SIGNAL_V2")
+        self.assertEqual(json.loads(row[2])["entryType"], "ADD")
+        memory = self.make_memory()
+        memory.sync_signal_cases(self.now+1_000)
+        conn = sqlite3.connect(self.memory_path)
+        try:
+            remembered = conn.execute("""
+                SELECT status,entry_channel,signal_price
+                FROM signal_cases WHERE source_event_id=?
+            """, (add_event_id,)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(remembered[0], "SIGNAL")
+        self.assertEqual(remembered[1], "INDEPENDENT_ADD_SIGNAL_V2")
+        self.assertAlmostEqual(remembered[2], 95.0)
+
+
     def test_sync_retrieves_similar_cases_and_labels_price_only_metrics(self):
         self.record_signal(self.now, 100.0, self.now, self.now)
         self.record_signal(self.now + 901_000, 102.0,
