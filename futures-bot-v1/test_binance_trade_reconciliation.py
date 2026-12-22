@@ -100,6 +100,33 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertTrue(all(call[0] == "GET" and call[3] for call in api.calls))
         self.assertFalse(any("/order" in call[1] for call in api.calls))
 
+    def test_realized_channel_statistics_never_mix_strategy_versions(self):
+        fills = [
+            self.fill(1, 1000, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(2, 1100, "SELL", "LONG", 1, 102, pnl=2, fee=0.1),
+            self.fill(3, 1200, "BUY", "LONG", 1, 100, fee=0.1),
+            self.fill(4, 1300, "SELL", "LONG", 1, 98, pnl=-2, fee=0.1),
+        ]
+        links = [
+            {"symbol":"BTCUSDC","order_id":101,"position_side":"LONG",
+             "source_event_id":"old-event","strategy_version":"V4.2",
+             "entry_channel":"CHANNEL_X","entry_type":"NEW"},
+            {"symbol":"BTCUSDC","order_id":103,"position_side":"LONG",
+             "source_event_id":"new-event","strategy_version":"V4.3",
+             "entry_channel":"CHANNEL_X","entry_type":"NEW"},
+        ]
+        for link in links:
+            self.recon.record_signal_link(**link)
+        api = FakeAPI(fills, [])
+        self.recon.sync(api)
+        summary = self.recon.summary()
+        self.assertIn("V4.2::CHANNEL_X", summary["byEntryChannel"])
+        self.assertIn("V4.3::CHANNEL_X", summary["byEntryChannel"])
+        self.assertAlmostEqual(
+            summary["byEntryChannel"]["V4.2::CHANNEL_X"]["netBeforeFundingUSDC"], 1.8)
+        self.assertAlmostEqual(
+            summary["byEntryChannel"]["V4.3::CHANNEL_X"]["netBeforeFundingUSDC"], -2.2)
+
     def test_orphan_reduce_is_reported_not_silently_attributed(self):
         rows = [self.fill(9, 1000, "SELL", "LONG", 1, 90, pnl=-10)]
         cycles, anomalies = self.recon.rebuild_cycles(rows)
