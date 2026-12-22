@@ -23,7 +23,7 @@ def scenario(side,kind="sweep"):
 
 class DualSideScalpV4_2Tests(unittest.TestCase):
     def test_strategy_version_matches_live_engine(self):
-        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR")
+        self.assertEqual(STRATEGY_VERSION,"BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR")
         self.assertEqual(LIVE_ENGINE_STRATEGY_VERSION,STRATEGY_VERSION)
     def test_closed_candles_and_insufficient_data(self):
         row=candle(61000,100,103,99,102,60000);d=diagnose([row],[row],[row],now_ms=60000)
@@ -39,7 +39,7 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
         a,b,x,y=scenario("BUY")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"COUNTERTREND_REVERSAL")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"TREND_PULLBACK")
         self.assertEqual(r["signal"]["side"],"BUY")
     def test_bullish_4h_does_not_block_short_reversal(self):
         a,b,x,y=scenario("SELL")
@@ -47,21 +47,21 @@ class DualSideScalpV4_2Tests(unittest.TestCase):
             r=mtf_strategy._evaluate(a,b,x,y)
         self.assertEqual(r["sideDiagnostics"]["SELL"]["entryChannel"],"COUNTERTREND_REVERSAL")
         self.assertEqual(r["signal"]["side"],"SELL")
-    def test_bearish_primary_trend_blocks_routine_long_breakout(self):
+    def test_bearish_4h_does_not_block_confirmed_short_term_long_breakout(self):
         a,b,x,y=scenario("BUY","breakout")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("SELL",105.0,110.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"WAIT")
-        self.assertIsNone(r["sideDiagnostics"]["BUY"]["signal"])
-        self.assertTrue(r["sideDiagnostics"]["BUY"]["isCountertrend"])
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["status"],"SIGNAL")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["dominantTrend"],"BUY")
+        self.assertEqual(r["sideDiagnostics"]["BUY"]["entryChannel"],"SHORT_TERM_BREAKOUT")
 
-    def test_bullish_primary_trend_blocks_routine_short_breakout(self):
+    def test_bullish_4h_does_not_block_confirmed_short_term_short_breakout(self):
         a,b,x,y=scenario("SELL","breakout")
         with patch.object(mtf_strategy,"_trend_direction",return_value=("BUY",110.0,105.0)):
             r=mtf_strategy._evaluate(a,b,x,y)
-        self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"WAIT")
-        self.assertIsNone(r["sideDiagnostics"]["SELL"]["signal"])
-        self.assertTrue(r["sideDiagnostics"]["SELL"]["isCountertrend"])
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["status"],"SIGNAL")
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["dominantTrend"],"SELL")
+        self.assertEqual(r["sideDiagnostics"]["SELL"]["entryChannel"],"SHORT_TERM_BREAKOUT")
 
     def test_4h_primary_trend_takes_priority_over_conflicting_1h_context(self):
         a,b,x,y=scenario("BUY","breakout")
