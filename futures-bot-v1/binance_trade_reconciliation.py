@@ -318,7 +318,9 @@ class BinanceTradeReconciler:
             versions = {x.get("strategyVersion") for x in signals if x.get("strategyVersion")}
             all_entry_orders_linked = (bool(cycle.get("entryOrderIds"))
                 and len({x.get("orderId") for x in signals if x.get("orderId")}) == len(cycle["entryOrderIds"]))
-            if all_entry_orders_linked and len(channels)==1 and len(versions)==1:
+            all_signal_metadata_complete = bool(signals) and all(
+                x.get("entryChannel") and x.get("strategyVersion") for x in signals)
+            if all_entry_orders_linked and all_signal_metadata_complete and len(channels)==1 and len(versions)==1:
                 channel = next(iter(channels)); version = next(iter(versions))
                 channel_key = version+"::"+channel
                 item = by_channel.setdefault(channel_key, {"strategyVersion":version,
