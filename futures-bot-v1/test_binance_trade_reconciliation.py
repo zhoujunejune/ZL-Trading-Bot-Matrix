@@ -80,6 +80,10 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         }]
         api = FakeAPI(fills, funding)
         first = self.recon.sync(api)
+        self.assertTrue(self.recon.record_signal_link(
+            symbol="BTCUSDC",order_id=101,position_side="LONG",
+            source_event_id="event-long-1",strategy_version="V4.3_TEST",
+            entry_channel="CHANNEL_A",entry_type="NEW"))
         second = self.recon.sync(api)
         summary = self.recon.summary()
         self.assertTrue(first["ok"] and second["ok"])
@@ -90,6 +94,9 @@ class BinanceTradeReconciliationTests(unittest.TestCase):
         self.assertAlmostEqual(summary["fundingUSDC"], -0.02)
         self.assertEqual(summary["fundingAllocation"], "UNALLOCATED_BY_POSITION_SIDE")
         self.assertTrue(summary["realizedTradePnlIntegrated"])
+        self.assertEqual(summary["attributedClosedCycles"],1)
+        self.assertEqual(summary["byEntryChannel"]["CHANNEL_A"]["closedCycles"],1)
+        self.assertAlmostEqual(summary["byEntryChannel"]["CHANNEL_A"]["netBeforeFundingUSDC"],9.8)
         self.assertTrue(all(call[0] == "GET" and call[3] for call in api.calls))
         self.assertFalse(any("/order" in call[1] for call in api.calls))
 
