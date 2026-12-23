@@ -81,8 +81,12 @@ print("MOBILE_FUTURES_PROXY_PRESENT=true")
 print("MOBILE_FUTURES_PROXY_CHANGED="+str(changed).lower())
 PY
 if grep -Fq 'handle_path /futures/*' "$CADDY" && grep -A2 -F 'handle_path /futures/*' "$CADDY" | grep -Fq 'reverse_proxy 127.0.0.1:10000'; then
-  caddy validate --config "$CADDY"
-  if grep -Fq 'MOBILE_FUTURES_PROXY_CHANGED=true' /dev/null; then :; fi
+  if ! caddy validate --config "$CADDY"; then
+    BACKUP_CADDY="$CADDY.pre-futures-proxy-repair"
+    if [ -f "$BACKUP_CADDY" ]; then cp -a "$BACKUP_CADDY" "$CADDY"; fi
+    exit 37
+  fi
+  systemctl reload caddy
   echo MOBILE_FUTURES_PROXY_TARGET=127.0.0.1:10000
 else
   echo MOBILE_FUTURES_PROXY_VERIFY_FAILED
