@@ -17,14 +17,14 @@ function fixture(t,{now=1_800_000_000_000,fetcher}={}){
   let clock=now;
   const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
     EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
-  return {env,clock:()=>clock,setNow:v=>clock=v,fetcher:fetcher||async(url,options)=>{
+  return {env,clock:()=>clock,setNow:v=>clock=v,fetcher:fetcher||(async(url,options)=>{
     const body=JSON.parse(options.body);
     assert.equal(body.model,"deepseek-v4-pro");
     assert.match(body.messages[0].content,/独立判断UP、DOWN或WAIT/);
     return new Response(JSON.stringify({choices:[{finish_reason:"stop",
       message:{content:JSON.stringify(answer)}}],usage:{completion_tokens:400}}),
       {status:200,headers:{"content-type":"application/json"}});
-  }};
+  })};
 }
 test("AI independently emits a direction with no rule signal and locks one forecast per 10m window",async t=>{
   const x=fixture(t),brain=createEvent10AIBrain(x);
