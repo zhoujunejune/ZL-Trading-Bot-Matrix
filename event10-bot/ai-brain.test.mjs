@@ -363,7 +363,7 @@ test("context timeframes are evaluated separately and short-term votes cannot re
  assert.equal(v.momentumDivergenceBps,-7);
 });
 
-test("legacy feature records retain regime fallback while prompt receives calibration buckets and evidence hierarchy",async t=>{
+test("context regime remains backward-compatible while prompt receives calibration buckets and evidence hierarchy",async t=>{
  const x=fixture(t),brain=createEvent10AIBrain(x);
  const snapshot={ruleEvidence:{trendScore:.1,spotPriceAction:{oneMinuteBps:1,threeMinuteBps:2,fiveMinuteBps:3},
   timeframes:{"1m":{available:true,trend:"UP"},"2m":{available:true,trend:"UP"},
