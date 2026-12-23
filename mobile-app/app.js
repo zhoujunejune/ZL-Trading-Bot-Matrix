@@ -332,6 +332,13 @@ function event(e,ledger){
  put("eAiBrainDirection",aiDirection==="UP"?"看涨 UP":aiDirection==="DOWN"?"看跌 DOWN":"观望 WAIT");
  $("eAiBrainDirection").className="v small "+(aiDirection==="UP"?"uptext":aiDirection==="DOWN"?"downtext":"warning");
  put("eAiBrainConfidence",Number.isFinite(aiLatest?.confidence)?(aiLatest.confidence*100).toFixed(1)+"%":"—");
+ // AI lock reference price is immutable for this prediction; never substitute the live quote.
+ const aiLockPrice=aiLatest?.referencePrice;
+ const aiLockTime=aiLatest?.lockedAt??aiLatest?.createdAt;
+ put("eAiBrainLockPrice",eventIndexPrice(aiLockPrice));
+ put("eAiBrainLockTime",Number.isFinite(Number(aiLockTime))?stamp(Number(aiLockTime)):"—");
+ put("eAiBrainLockSource",aiLatest?.referenceSource==="BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY"?
+  "BTCUSDT公开指数参考价 · 非事件合约成交价":"价格来源待核验");
  put("eAiBrainAccuracy",typeof aiStats.accuracyPct==="number"?aiStats.accuracyPct.toFixed(1)+"%":"样本不足");
  put("eAiBrainSamples",(aiStats.decided??0)+" / "+(aiStats.coveragePct==null?"—":aiStats.coveragePct.toFixed(1)+"%"));
  put("eAiRuleAccuracy",typeof aiStats.ruleAccuracyPct==="number"?aiStats.ruleAccuracyPct.toFixed(1)+"%":"样本不足");
