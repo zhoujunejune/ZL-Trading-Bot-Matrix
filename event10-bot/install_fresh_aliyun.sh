@@ -38,6 +38,13 @@ echo EVENT10_CADDY_INSTALLED=true
 if ! id zl-event10 >/dev/null 2>&1; then useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin zl-event10; fi
 install -d -o root -g zl-event10 -m 0750 /opt/zl-event10
 install -d -o zl-event10 -g zl-event10 -m 0750 /var/lib/zl-event10 /var/lib/zl-event10-stream
+# The AI journal may predate this service user. Preserve its contents while
+# ensuring the unprivileged EVENT10 process can read and append its own memory.
+AI_JOURNAL=/var/lib/zl-event10/ai-brain-v1.ndjson
+if [ -e "$AI_JOURNAL" ]; then
+  chown zl-event10:zl-event10 "$AI_JOURNAL"
+  chmod 0600 "$AI_JOURNAL"
+fi
 
 FILES="server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs v7-reversal-review.mjs panel.html readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs v23-reversal-quality.test.mjs v7-reversal-review.test.mjs alert-watch.test.mjs microstructure-signals.test.mjs ai-brain.test.mjs"
 for f in $FILES; do
