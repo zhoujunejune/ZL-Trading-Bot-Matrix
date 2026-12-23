@@ -233,8 +233,10 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         similarity(x.p.featureVector,lesson.featureVector,x.p.regime||"UNKNOWN",lesson.regime||"UNKNOWN")>=60).length;
       return {id:lesson.id,errorType:lesson.errorType,failedDirection:lesson.failedDirection,
         regime:lesson.regime,similarityContext:lesson.applicabilityTags,rootCause:lesson.rootCause,
+        marketContext:lesson.marketContext,missedEvidence:lesson.missedEvidence,
         correctiveLesson:lesson.correctiveLesson,nextTimeChecklist:lesson.nextTimeChecklist,
-        confidence:lesson.confidence,createdAt:lesson.createdAt,applicableExposures:applicable.length,
+        fallbackFields:lesson.fallbackFields||[],confidence:lesson.confidence,createdAt:lesson.createdAt,
+        applicableExposures:applicable.length,
         appliedExposures:applied.length,settledAfterUse:settledApplied.length,
         correctAfterUse,repeatFailureCount:repeatFailures,
         accuracyAfterUse:settledApplied.length?round(correctAfterUse*100/settledApplied.length,2):null,
