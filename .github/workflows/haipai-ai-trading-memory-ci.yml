@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/haipai-ai-trading-memory-20261222
+      - feature/haipai-ai-evaluation-20261223
       - hotfix/haipai-tp4130-production-20261212
     paths:
       - "futures-bot-v1/ai_trading_memory.py"
