@@ -129,18 +129,6 @@ function profile(cases){
   return {samples:decided.length,hits,accuracyPct:decided.length?round(hits*100/decided.length,2):null,
     coveragePct:cases.length?round(decided.length*100/cases.length,2):null,byDirection,byRegime,featureDirectionalAgreement};
 }
-function parseAnswer(raw){
-  let v;
-  try{v=JSON.parse(raw);}catch{throw Error("AI_INVALID_JSON");}
-  if(!validDirection(v?.direction))throw Error("AI_DIRECTION_INVALID");
-  if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_CONFIDENCE_INVALID");
-  for(const k of ["reason","upCase","downCase","decisiveEvidence","risk","invalidation"])
-    if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FIELD_INVALID_"+k);
-  return {direction:v.direction,confidence:round(v.confidence,3),reason:clamp(v.reason),
-    upCase:clamp(v.upCase),downCase:clamp(v.downCase),
-    decisiveEvidence:clamp(v.decisiveEvidence),risk:clamp(v.risk),
-    invalidation:clamp(v.invalidation)};
-}
 export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fetch}={}){
   const file=String(env.EVENT10_AI_JOURNAL_FILE||"/var/lib/zl-event10/ai-brain-v1.ndjson");
   let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null,lastWriteAt=rows.reduce((max,row)=>{const at=[row.recordedAt,row.lockedAt,row.at,row.createdAt].find(finite);return at?Math.max(max,at):max;},0)||null;
