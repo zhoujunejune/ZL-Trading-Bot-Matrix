@@ -1,4 +1,5 @@
 name: EVENT10 AI Brain CI (no deployment)
+# This branch is included only for isolated tests; this workflow never deploys production.
 
 on:
   push:
