@@ -185,3 +185,43 @@ test("AI retries after a failed attempt cooldown instead of locking out the full
   assert.equal(retry.prediction.direction,"UP");
   assert.equal(calls,2);
 });
+
+test("learning review detects weak accuracy, directional skew and WAIT opportunity cost and feeds the next prompt",async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const now=1_800_000_000_000,rows=[];
+ for(let i=0;i<18;i++){
+  const side=i<3?"UP":"DOWN",correct=[0,3,4,5,6,7,8].includes(i);
+  const id="learn-"+i,createdAt=now-(30-i)*600_000;
+  rows.push({kind:"PREDICTION",id,createdAt,expiresAt:createdAt+600_000,direction:side,
+   confidence:.56,regime:i<9?"MIXED":"BEAR_TREND",reason:"历史预测理由用于诊断失败模式。",
+   decisiveEvidence:"历史决定性证据样本。",featureVector:{upFrames:1,downFrames:4}});
+  rows.push({kind:"OUTCOME",predictionId:id,observedAt:createdAt+600100,recordedAt:createdAt+600200,
+   actual:correct?side:(side==="UP"?"DOWN":"UP"),correct,changePct:correct?.12:-.11,
+   source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY"});
+ }
+ for(let i=0;i<12;i++){
+  const id="wait-"+i,createdAt=now-(12-i)*600_000;
+  rows.push({kind:"PREDICTION",id,createdAt,expiresAt:createdAt+600_000,direction:"WAIT",confidence:0});
+  rows.push({kind:"OUTCOME",predictionId:id,observedAt:createdAt+600100,recordedAt:createdAt+600200,
+   actual:i%2?"UP":"DOWN",correct:null,changePct:i%2?.12:-.10,
+   source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY"});
+ }
+ const file=path.join(dir,"memory.ndjson");fs.writeFileSync(file,rows.map(x=>JSON.stringify(x)).join("\n")+"\n");
+ let sent="";
+ const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",EVENT10_AI_JOURNAL_FILE:file};
+ const fetcher=async(url,options)=>{sent=JSON.parse(options.body).messages[1].content;
+  return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200});};
+ const brain=createEvent10AIBrain({env,clock:()=>now,fetcher});
+ const review=brain.status().stats.learningReview;
+ const codes=review.recommendations.map(x=>x.code);
+ assert.ok(codes.includes("LOW_DIRECTION_ACCURACY"));
+ assert.ok(codes.includes("DIRECTION_SAMPLE_IMBALANCE"));
+ assert.ok(codes.includes("WAIT_OPPORTUNITY_COST"));
+ assert.equal(review.status,"DEGRADED");
+ const nextAt=now+600_001;
+ await brain.predict({snapshot:{price:90000},price:90000,observedAt:nextAt,ruleDirection:null});
+ assert.match(sent,/生产表现与退化诊断/);
+ assert.match(sent,/LOW_DIRECTION_ACCURACY/);
+ assert.match(sent,/最近失败案例/);
+ assert.equal(brain.status().memory.automaticModelOrPromptChanges,false);
+});

@@ -140,18 +140,48 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const agree=comparable.filter(x=>x.r.aiDirection===x.r.ruleDirection);
     const conflict=comparable.filter(x=>x.r.aiDirection!==x.r.ruleDirection);
     const recommendations=[];
-    if(settled.length<30)recommendations.push({code:"COLLECT_MORE_SAMPLES",priority:"HIGH",message:"已结算样本少于30轮，暂不建议调整提示词或决策参数。"});
-    if(byDirection.UP.samples>=10&&byDirection.DOWN.samples>=10&&Math.abs(byDirection.UP.accuracyPct-byDirection.DOWN.accuracyPct)>=15)
-      recommendations.push({code:"DIRECTION_ASYMMETRY",priority:"MEDIUM",message:"多空表现差异较大，建议按市场环境复核弱势方向错误案例。"});
+    const hits=decided.filter(x=>x.o.correct===true).length;
+    const accuracyPct=decided.length?round(hits*100/decided.length,2):null;
+    const sideSamples=[byDirection.UP.samples,byDirection.DOWN.samples].filter(n=>n>0);
+    const sideSkew=sideSamples.length===2?Math.max(...sideSamples)/Math.min(...sideSamples):null;
+    const waitSettled=settled.filter(x=>x.p.direction==="WAIT"&&finite(x.o.changePct));
+    const waitAbs=waitSettled.map(x=>Math.abs(x.o.changePct));
+    const waitMeanAbsChangePct=waitAbs.length?round(waitAbs.reduce((a,b)=>a+b,0)/waitAbs.length,5):null;
+    const waitMaterialMoves=waitSettled.filter(x=>Math.abs(x.o.changePct)>=0.05).length;
+    const directionMetric=a=>{const wins=a.filter(x=>x.o.correct===true).length;return {
+      samples:a.length,wins,losses:a.length-wins,accuracyPct:a.length?round(wins*100/a.length,2):null};};
+    const prior10=directionMetric(decided.slice(-20,-10)),recent10=directionMetric(decided.slice(-10));
+    const rolling10=prior10.samples>=5&&recent10.samples>=5?
+      {previous:prior10,recent:recent10,deltaAccuracyPct:round(recent10.accuracyPct-prior10.accuracyPct,2)}:null;
+    const avgConfidence=decided.filter(x=>finite(x.p.confidence));
+    const averageConfidencePct=avgConfidence.length?round(avgConfidence.reduce((n,x)=>n+x.p.confidence,0)*100/avgConfidence.length,2):null;
+    if(settled.length<30)recommendations.push({code:"COLLECT_MORE_SAMPLES",priority:"HIGH",message:"已结算样本不足30轮；所有策略改动必须先影子验证，不得凭小样本直接调参。"});
+    if(decided.length>=12&&accuracyPct<45)recommendations.push({code:"LOW_DIRECTION_ACCURACY",priority:"CRITICAL",message:"累计方向准确率低于45%；逐条复核错误案例，先识别行情环境和证据冲突，不得机械反向。"});
+    if(sideSkew!==null&&Math.min(...sideSamples)>=3&&sideSkew>=3)
+      recommendations.push({code:"DIRECTION_SAMPLE_IMBALANCE",priority:"HIGH",message:"多空预测样本比例达到3:1以上；检查是否把近期方向频率误当成方向证据，不能为了平衡而强行反向。"});
+    if(waitSettled.length>=8&&waitMeanAbsChangePct>=0.08&&waitMaterialMoves/waitSettled.length>=0.5)
+      recommendations.push({code:"WAIT_OPPORTUNITY_COST",priority:"HIGH",message:"WAIT结算样本中有较多轮次出现明显价格变化；复核观望触发条件，区分无优势观望与冲突行情中的可交易机会。"});
     const high=confidenceBuckets.filter(x=>x.label==="80-90"||x.label==="90-100");
     const highN=high.reduce((n,x)=>n+x.samples,0),highHits=high.reduce((n,x)=>n+x.hits,0);
-    if(highN>=10&&highHits/highN<.6)recommendations.push({code:"HIGH_CONFIDENCE_MIS_CALIBRATION",priority:"HIGH",message:"高置信度样本准确率低于60%，建议复核置信度校准；不自动修改模型参数。"});
-    if(recentVsPrevious20&&Math.abs(recentVsPrevious20.deltaAccuracyPct)>=20) recommendations.push({code:"ROLLING_ACCURACY_DRIFT",priority:"HIGH",message:"最近20轮与此前20轮准确率变化达到20个百分点，建议按市场环境和多空方向复核近期错误。"});
-     if(settled.length>=30&&!recommendations.length)recommendations.push({code:"NO_ACTIONABLE_DRIFT",priority:"LOW",message:"当前未发现达到阈值的明显偏差，继续观察滚动样本。"});
-    const hits=decided.filter(x=>x.o.correct===true).length;
+    if(highN>=8&&highHits/highN<.6)recommendations.push({code:"HIGH_CONFIDENCE_MIS_CALIBRATION",priority:"HIGH",message:"高置信度样本准确率低于60%，降低过度自信并检查错误证据。"});
+    if(averageConfidencePct!==null&&decided.length>=12&&averageConfidencePct-accuracyPct>=10)
+      recommendations.push({code:"CONFIDENCE_OVERSTATEMENT",priority:"HIGH",message:"平均置信度比实际准确率高至少10个百分点；置信度必须反映历史校准，不得把表达确定性当成预测优势。"});
+    if(rolling10&&rolling10.deltaAccuracyPct<=-25)
+      recommendations.push({code:"RECENT_PERFORMANCE_DEGRADATION",priority:"CRITICAL",message:"最近方向预测表现较此前10轮明显下降；优先检查近期失败案例和市场环境变化。"});
+    if(recentVsPrevious20&&recentVsPrevious20.deltaAccuracyPct<=-20)
+      recommendations.push({code:"ROLLING_ACCURACY_DRIFT",priority:"HIGH",message:"最近20个方向样本准确率较此前20个明显下降，触发错误归因和影子对照。"});
+    if(settled.length>=30&&!recommendations.length)recommendations.push({code:"NO_ACTIONABLE_DRIFT",priority:"LOW",message:"当前未触发预设退化阈值，仍需持续观察，不代表模型已经有效。"});
+    const diagnostic={directionSamples:decided.length,accuracyPct,averageConfidencePct,
+      byDirection,sideSampleRatio:sideSkew===null?null:round(sideSkew,2),
+      waitSettledSamples:waitSettled.length,waitMeanAbsChangePct,waitMovesAtLeast0_05Pct:waitMaterialMoves,
+      rolling10,failedCases:decided.filter(x=>x.o.correct===false).slice(-8).map(x=>({
+        direction:x.p.direction,actual:x.o.actual,confidence:x.p.confidence,regime:x.p.regime||"UNKNOWN",
+        changePct:x.o.changePct,reason:clamp(x.p.reason,240),decisiveEvidence:clamp(x.p.decisiveEvidence,180)}))};
     return {predictions:preds.length,settled:settled.length,decided:decided.length,wait:preds.filter(x=>x.direction==="WAIT").length,
-      accuracyPct:decided.length?round(hits*100/decided.length,2):null,
-      coveragePct:settled.length?round(decided.length*100/settled.length,2):null,byDirection,rolling,confidenceBuckets,byRegime,
+      accuracyPct,coveragePct:settled.length?round(decided.length*100/settled.length,2):null,
+      byDirection,rolling,rolling10,confidenceBuckets,byRegime,waitOpportunityCost:{
+        settledSamples:waitSettled.length,meanAbsoluteChangePct:waitMeanAbsChangePct,
+        movesAtLeast0_05Pct:waitMaterialMoves},diagnostic,
        calibration:{samples:brierValues.length,brierScore,expectedCalibrationErrorPct:expectedCalibrationError},recentVsPrevious20,featureDirectionalAgreement,
       up:byDirection.UP,down:byDirection.DOWN,ruleComparisons:ruleRows.length,ruleSettled:ruleDecided.length,
       ruleAccuracyPct:ruleDecided.length?round(ruleHits*100/ruleDecided.length,2):null,
@@ -159,8 +189,9 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       conflictSamples:ruleRows.filter(x=>x.aiDirection&&x.aiDirection!==x.ruleDirection).length,
       agreementAccuracyPct:agree.length?round(agree.filter(x=>x.r.aiDirection===x.o.actual).length*100/agree.length,2):null,
       conflictAiAccuracyPct:conflict.length?round(conflict.filter(x=>x.r.aiDirection===x.o.actual).length*100/conflict.length,2):null,
-      learningReview:{evaluatedAt:clock(),sampleCount:settled.length,automaticChanges:false,
-        status:settled.length<30?"INSUFFICIENT_SAMPLE":"REVIEWED",recommendations},
+      learningReview:{evaluatedAt:clock(),sampleCount:settled.length,directionSampleCount:decided.length,
+        automaticChanges:false,status:recommendations.some(x=>x.priority==="CRITICAL")?"DEGRADED":
+          settled.length<30?"INSUFFICIENT_SAMPLE":"REVIEWED",diagnostic,recommendations},
       officialEventContractResultsAvailable:false,
       metric:"BTCUSDT public index proxy movement at +600s; not official event-contract settlement or PnL"};
   };
@@ -195,13 +226,21 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     if(busy)return {status:"BUSY"};
     busy=true;lastCallAt=clock();
     try{
-      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。优先分析相似行情案例，区分相似案例与近期案例；样本少降低信心。WAIT有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation。每个文本字段用简洁中文，控制在30至80字，不要输出Markdown或额外解释。";
+      const performance=stats();
+      const learningContext={review:performance.learningReview,rolling:performance.rolling,
+        byDirection:performance.byDirection,waitOpportunityCost:performance.waitOpportunityCost,
+        calibration:performance.calibration};
+      const failedCases=performance.diagnostic.failedCases;
+      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。必须读取历史表现诊断和失败案例，针对反复出现的错误检查证据来源、市场环境和多周期冲突；不能只复述经验。若历史存在方向偏差，禁止把方向频率当成当前行情证据，也不得为了平衡而机械反向。WAIT必须说明缺少哪项确认，并评估观望机会成本；不能为了提高开单频率而强行输出方向。置信度须与历史校准一致，样本不足时降低信心。新经验只作为待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation。每个文本字段用简洁中文，控制在30至80字，不要输出Markdown或额外解释。";
       const body={model,messages:[{role:"system",content:system},{role:"user",content:
         "决策时间："+new Date(observedAt).toISOString()+"\n独立行情快照："+JSON.stringify(snapshot)+
         "\n规则方向（只作对照，可为空）："+String(ruleDirection||"NO_RULE_SIGNAL")+
         "\n严格早于本次决策且已结算的近期记忆："+JSON.stringify(prior)+
         "\n按行情特征检索的相似案例："+JSON.stringify(similar)+
-        "\n历史统计："+JSON.stringify(learning)+"\n请给出未来600秒方向判断。"}],
+        "\n历史统计："+JSON.stringify(learning)+
+        "\n生产表现与退化诊断（必须逐项考虑，但不得机械反向）："+JSON.stringify(learningContext)+
+        "\n最近失败案例："+JSON.stringify(failedCases)+
+        "\n请结合当前证据给出未来600秒方向判断；如历史诊断与当前行情冲突，以当前可验证行情证据为准，并解释冲突。"}],
         response_format:{type:"json_object"},thinking:{type:"disabled"},max_tokens:2048,temperature:0.2};
       const response=await fetcher("https://api.deepseek.com/chat/completions",{method:"POST",
         headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
