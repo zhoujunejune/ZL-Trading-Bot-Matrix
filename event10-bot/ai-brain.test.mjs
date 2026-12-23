@@ -101,7 +101,7 @@ test("memory retrieval excludes outcomes observed at or after the current decisi
     return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200});};
   const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
   await brain.predict({snapshot:{},price:90000,observedAt:current,ruleDirection:null});
-  assert.match(sent,/严格早于本次决策且已结算的记忆：\[\]/);
+  assert.match(sent,/严格早于本次决策且已结算的近期记忆：\[\]/);
 });
 
 

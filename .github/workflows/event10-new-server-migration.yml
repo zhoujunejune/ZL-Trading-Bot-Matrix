@@ -1,19 +1,18 @@
-name: Move Haipai EVENT10 to new Alibaba server
+name: Deploy Haipai EVENT10 AI backend only
 
 on:
   push:
     branches: [deploy/event10-new-aliyun-20261206]
     paths:
-      - "event10-bot/**"
-      - "mobile-app/**"
-      - "android-app/app/src/main/java/**"
+      - "event10-bot/ai-brain.mjs"
+      - "event10-bot/ai-brain.test.mjs"
       - ".github/workflows/event10-new-server-migration.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: haipai-new-aliyun-shared
+  group: haipai-event10-backend-only
   cancel-in-progress: false
 
 jobs:
@@ -25,37 +24,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Verify pure-rule EVENT10 code and regression tests
+      - name: Check AI module and regression tests
         run: |
-          for f in server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
-            node --check "event10-bot/$f"
-          done
-          node --test event10-bot/v23-reversal-quality.test.mjs event10-bot/alert-watch.test.mjs event10-bot/microstructure-signals.test.mjs event10-bot/ai-brain.test.mjs
-      - name: Verify independent AI brain, installer and no order-execution path
+          node --check event10-bot/ai-brain.mjs
+          node --test event10-bot/ai-brain.test.mjs
+      - name: Assert EVENT10-only deployment boundary
         run: |
-          bash -n event10-bot/install_fresh_aliyun.sh
           python3 - <<'PY'
           from pathlib import Path
-          s=Path('event10-bot/manual-engine.mjs').read_text()
-          assert 'import {createEvent10AIBrain}' in s
-          assert 'aiBrain.predict(' in s
-          assert 'aiBrain.settleExpired()' in s
-          assert 'aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M"' in s
-          assert 'aiPrimaryDecision:true' in s
-          installer=Path("event10-bot/install_fresh_aliyun.sh").read_text()
-          assert 'chown zl-event10:zl-event10 "$AI_JOURNAL"' in installer
-          assert 'chmod 0600 "$AI_JOURNAL"' in installer
-          assert 'autoTradingEnabled:false' in s
-          assert 'executionAvailable:false' in s
+          import re
           brain=Path('event10-bot/ai-brain.mjs').read_text()
-          assert 'DEEPSEEK_API_KEY' in brain and 'DEEPSEEK_MODEL' in brain
-          assert 'WAIT_AI_ERROR' in brain and 'WAIT_NO_KEY' in brain
-          server=Path('event10-bot/server.mjs').read_text()
-          assert 'NO_EVENT_CONTRACT_ORDER_API' in server
-          assert 'pathname==="/api/ai"' in server
-          for forbidden in ('/fapi/v1/order','/papi/v1/order','/api/v3/order','BINANCE_API_SECRET','place-order-bundle'):
-              assert forbidden not in server
-          print('EVENT10_INDEPENDENT_AI_NO_ORDER_GUARDS_PASS=true')
+          test=Path('event10-bot/ai-brain.test.mjs').read_text()
+          assert 'EVENT10_AI_BRAIN_V2' in brain
+          assert 'similarCases' in brain
+          assert 'confidenceBuckets' in brain
+          assert 'learningReview' in brain
+          assert 'automaticModelOrPromptChanges:false' in brain
+          assert 'AI status exposes timestamped history' in test
+          wf=Path('.github/workflows/event10-new-server-migration.yml').read_text()
+          for forbidden in ('/opt/zl-mobile-app','/etc/caddy/Caddyfile','zl-futures-bot',
+                            '/opt/zl-futures-bot','systemctl restart caddy','/futures/'):
+              assert forbidden not in wf, forbidden
+          assert 'systemctl restart zl-event10-signal.service' in wf
+          assert 'systemctl restart zl-event10-trade-stream.service' not in wf
+          print('EVENT10_ONLY_DEPLOYMENT_BOUNDARY_OK=true')
           PY
 
   deploy:
@@ -66,16 +58,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install Alibaba SWAS SDK and bcrypt
-        run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0 bcrypt
-      - name: Deploy to the new Singapore light server using RAM API
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Deploy only EVENT10 AI module and test to the verified server
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
-          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
         run: |
           python - <<'PY'
-          import base64,os,re,sys,time,bcrypt
+          import base64,os,re,sys,time
           from alibabacloud_swas_open20200601.client import Client
           from alibabacloud_swas_open20200601 import models as sw
           from alibabacloud_tea_openapi import models as api
@@ -87,34 +78,87 @@ jobs:
           assert re.fullmatch(r'[0-9a-f]{40}',sha)
           ak=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_ID','')
           sk=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_SECRET','')
-          password=os.environ.get('ZL_PANEL_PASSWORD','')
           assert ak and sk,'ALIYUN_RAM_SECRETS_MISSING'
-          assert len(password)>=10,'ZL_PANEL_PASSWORD_SECRET_MISSING_OR_TOO_SHORT'
           client=Client(api.Config(access_key_id=ak,access_key_secret=sk,
               region_id=REGION,endpoint='swas.ap-southeast-1.aliyuncs.com'))
-          body=client.list_instances(sw.ListInstancesRequest(page_number=1,page_size=50)).body
-          data=body.to_map()
+          data=client.list_instances(sw.ListInstancesRequest(page_number=1,page_size=50)).body.to_map()
           instances=data.get('Instances') or []
           target=next((x for x in instances if x.get('InstanceId')==INSTANCE and
                        x.get('PublicIpAddress')==IP and x.get('Status')=='Running'),None)
-          assert target,'NEW_ALIYUN_TARGET_INSTANCE_NOT_RUNNING_OR_MISMATCHED'
-          panel_hash=bcrypt.hashpw(password.encode(),bcrypt.gensalt(rounds=12)).decode()
-          remote=f"""#!/bin/bash
+          assert target,'EVENT10_TARGET_INSTANCE_NOT_RUNNING_OR_MISMATCHED'
+          remote=f"""#!/usr/bin/env bash
           set -Eeuo pipefail
-          stage=$(mktemp -d /tmp/event10-new-server.XXXXXXXX)
-          curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/pikpakzl/{sha}/event10-bot/install_fresh_aliyun.sh" -o "$stage/install.sh"
-          export APP_SHA="{sha}"
-          export PANEL_HASH='{panel_hash}'
-          bash "$stage/install.sh"
-          rm -rf "$stage"
+          APP_SHA="{sha}"
+          APP_DIR=/opt/zl-event10
+          SERVICE=zl-event10-signal.service
+          test -d "$APP_DIR"
+          test -f "$APP_DIR/server.mjs"
+          test -f "/etc/systemd/system/$SERVICE"
+          test "$(systemctl show -p User --value "$SERVICE")" = "zl-event10"
+          systemctl show -p ExecStart --value "$SERVICE" | grep -F "/opt/zl-event10/server.mjs"
+          STAGE="$(mktemp -d /tmp/event10-ai-v2.XXXXXXXX)"
+          BACKUP="$(mktemp -d /tmp/event10-ai-v2-backup.XXXXXXXX)"
+          cleanup() {{ rm -rf "$STAGE" "$BACKUP"; }}
+          rollback() {{
+            code="$1"; trap - ERR
+            for f in ai-brain.mjs ai-brain.test.mjs; do
+              if [ -f "$BACKUP/$f" ]; then
+                cp -a "$BACKUP/$f" "$APP_DIR/.$f.restore"
+                mv -f "$APP_DIR/.$f.restore" "$APP_DIR/$f"
+              fi
+            done
+            systemctl restart "$SERVICE" || true
+            cleanup
+            echo EVENT10_AI_V2_ROLLBACK=true
+            exit "$code"
+          }}
+          trap 'code=$?; rollback "$code"' ERR
+          for f in ai-brain.mjs ai-brain.test.mjs; do
+            curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/ZL-Trading-Bot-Matrix/$APP_SHA/event10-bot/$f" -o "$STAGE/$f"
+          done
+          node --check "$STAGE/ai-brain.mjs"
+          node --test "$STAGE/ai-brain.test.mjs"
+          for f in ai-brain.mjs ai-brain.test.mjs; do
+            cp -a "$APP_DIR/$f" "$BACKUP/$f"
+          done
+          install -o root -g zl-event10 -m 0640 "$STAGE/ai-brain.mjs" "$APP_DIR/.ai-brain.mjs.new"
+          install -o root -g zl-event10 -m 0640 "$STAGE/ai-brain.test.mjs" "$APP_DIR/.ai-brain.test.mjs.new"
+          mv -f "$APP_DIR/.ai-brain.mjs.new" "$APP_DIR/ai-brain.mjs"
+          mv -f "$APP_DIR/.ai-brain.test.mjs.new" "$APP_DIR/ai-brain.test.mjs"
+          node --check "$APP_DIR/ai-brain.mjs"
+          node --test "$APP_DIR/ai-brain.test.mjs"
+          systemctl restart "$SERVICE"
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:13020/api/ai -o "$STAGE/status.json"; then break; fi
+            sleep 2
+          done
+          node - "$STAGE/status.json" "$APP_SHA" <<'NODE'
+          const fs=require('node:fs');
+          const s=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          if(s.ok!==true||s.enabled!==true||!s.memory||!Array.isArray(s.history)||!s.stats?.rolling)
+            throw Error('EVENT10_AI_V2_STATUS_SCHEMA_INVALID');
+          if(s.realOrderPlaced!==false||s.officialEventContractResultsAvailable!==false)
+            throw Error('EVENT10_AI_V2_SAFETY_FLAGS_INVALID');
+          console.log('EVENT10_AI_V2_STATUS_OK=true');
+          console.log('EVENT10_AI_V2_HISTORY_COUNT='+s.history.length);
+          console.log('EVENT10_AI_V2_MEMORY_RECORDS='+s.memory.journalRecords);
+          console.log('EVENT10_AI_V2_MEMORY_BYTES='+s.memory.journalBytes);
+          console.log('EVENT10_AI_V2_LAST_WRITE_AT='+s.memory.lastWriteAt);
+          console.log('EVENT10_AI_V2_AI_CONFIGURED='+s.configured);
+          NODE
+          trap - ERR
+          cleanup
+          echo EVENT10_AI_V2_DEPLOYED=true
+          echo EVENT10_AI_ONLY_BACKEND_FILES_UPDATED=true
+          echo EVENT10_AI_JOURNAL_PRESERVED=true
+          echo EVENT10_FUTURES_BOT_NOT_TOUCHED=true
           """
           response=client.run_command(sw.RunCommandRequest(region_id=REGION,
-              instance_id=INSTANCE,name='haipai-event10-fresh-install',
-              type='RunShellScript',working_user='root',command_content=remote,timeout=600))
+              instance_id=INSTANCE,name='event10-ai-v2-backend-only',type='RunShellScript',
+              working_user='root',command_content=remote,timeout=600))
           invoke=response.body.invoke_id
-          assert invoke,'EVENT10_DEPLOY_INVOKE_ID_MISSING'
-          print('EVENT10_REMOTE_COMMAND_SUBMITTED=true')
-          print('EVENT10_TARGET=Ubuntu-ljfm/47.237.135.203')
+          assert invoke,'EVENT10_AI_V2_INVOKE_ID_MISSING'
+          print('EVENT10_AI_V2_REMOTE_COMMAND_SUBMITTED=true')
           for _ in range(210):
               time.sleep(3)
               result=client.describe_invocation_result(sw.DescribeInvocationResultRequest(
@@ -126,68 +170,34 @@ jobs:
               raw=base64.b64decode(result.output or '').decode('utf-8','replace')
               for line in raw.splitlines():
                   if line.startswith('EVENT10_'):print(line,flush=True)
-              if status!='Success' or int(result.exit_code or 0)!=0 or 'EVENT10_FRESH_INSTALL_COMPLETE=true' not in raw:
-                  print('EVENT10_REMOTE_OUTPUT_TAIL_BEGIN')
+              if status!='Success' or int(result.exit_code or 0)!=0 or 'EVENT10_AI_V2_DEPLOYED=true' not in raw:
+                  print('EVENT10_AI_V2_REMOTE_OUTPUT_TAIL_BEGIN')
                   print(raw[-10000:])
-                  print('EVENT10_REMOTE_OUTPUT_TAIL_END')
-                  raise RuntimeError('EVENT10_REMOTE_INSTALL_FAILED_'+status+'_EXIT_'+str(result.exit_code))
+                  print('EVENT10_AI_V2_REMOTE_OUTPUT_TAIL_END')
+                  raise RuntimeError('EVENT10_AI_V2_DEPLOY_FAILED_'+status+'_EXIT_'+str(result.exit_code))
               break
-          else:raise RuntimeError('EVENT10_REMOTE_INSTALL_RESULT_UNCONFIRMED')
+          else:raise RuntimeError('EVENT10_AI_V2_REMOTE_RESULT_UNCONFIRMED')
           PY
-      - name: Verify public HTTPS API, pure-rule version and safety state
+      - name: Verify public EVENT10 AI API after deployment
         env:
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
-          EXPECTED_APP_SHA: ${{ github.sha }}
         run: |
           python - <<'PY'
-          import base64,json,os,time,urllib.request
+          import base64,json,os,urllib.request
           base='https://prediction.47-237-135-203.sslip.io'
-          pw=os.environ['ZL_PANEL_PASSWORD']
-          token=base64.b64encode(('zl:'+pw).encode()).decode()
-          def get(path):
-              req=urllib.request.Request(base+path,headers={
-                  'Authorization':'Basic '+token,'Cache-Control':'no-store'})
-              with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
-          last=None
-          for _ in range(30):
-              try:
-                  s=get('/event10/api/status')
-                  if s.get('ok') is True:break
-              except Exception as e:last=e;time.sleep(5)
-          else:raise RuntimeError('EVENT10_PUBLIC_HTTPS_API_NOT_READY: '+str(last))
-          assert s.get('decisionReviewVersion')=='EVENT10_MIDRANGE_REBOUND_CALIBRATION_V40_20261115'
-          assert s.get('providerModel')=='DEEPSEEK_INDEPENDENT_AI_BRAIN'
-          assert s.get('aiDecisionMode')=='INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
-          assert s.get('aiBrain',{}).get('enabled') is True
-          assert s.get('autoSignalEnabled') is True
-          assert s.get('autoTradingEnabled') is False and s.get('executionAvailable') is False
-          assert s.get('aiPrimaryDecision') is True
-          signals=get('/event10/api/signals?limit=5&offset=0')
-          assert signals.get('ok') is True and signals.get('autoTradingEnabled') is False
-          page=urllib.request.urlopen(urllib.request.Request(base+'/event10/',headers={'Authorization':'Basic '+token}),timeout=20).read().decode()
-          assert '海派事件合约' in page
-          def get_text(path):
-              req=urllib.request.Request(base+path,headers={
-                  'Authorization':'Basic '+token,'Cache-Control':'no-store'})
-              with urllib.request.urlopen(req,timeout=20) as r:return r.read().decode('utf-8')
-          app=get_text('/app/')
-          appjs=get_text('/app/app.js')
-          version=json.loads(get_text('/app/version.json'))
-          assert 'id="panel-event10"' in app and 'id="panel-stats"' in app
-          assert 'id="panel-perpetual"' in app and 'data-go="perpetual"' in app
-          assert 'id="perpetualFrame"' not in app and 'src="/perpetual/"' not in app
-          for marker in ['id="pUsdtWallet"','id="pUsdcWallet"','id="pWalletTotal"','id="pPaperBalance"','id="pPositions"','id="pTrades"','id="pPause"','id="pResume"','id="eAiBrainDirection"','id="eAiBrainAccuracy"']:
-            assert marker in app,marker
-          assert '/app/app.js' in app and 'refreshEvent10Only' in appjs and '/event10/api/status' in appjs
-          assert 'refreshPerpetualPanel' in appjs and 'fetch("/perpetual/status"' in appjs
-          assert version.get('commit')==os.environ['EXPECTED_APP_SHA']
-          assert '__ZL_APP_RELEASE_SHA__' not in appjs
-          print('EVENT10_MOBILE_APP_STATIC_ROUTE_OK=true')
-          print('EVENT10_MOBILE_APP_REVISION='+version['commit'])
-          print('EVENT10_PUBLIC_HTTPS_OK=true')
-          print('EVENT10_STRATEGY_VERSION='+s['decisionReviewVersion'])
-          print('EVENT10_AI_MODE='+s['aiDecisionMode'])
-          print('EVENT10_SIGNAL_API_OK=true')
-          print('EVENT10_AUTO_TRADING_DISABLED=true')
-          print('EVENT10_PANEL_HTML_OK=true')
+          token=base64.b64encode(('zl:'+os.environ['ZL_PANEL_PASSWORD']).encode()).decode()
+          req=urllib.request.Request(base+'/event10/api/ai',headers={
+              'Authorization':'Basic '+token,'Cache-Control':'no-store'})
+          with urllib.request.urlopen(req,timeout=20) as r:
+              data=json.load(r)
+          assert data.get('ok') is True and data.get('enabled') is True
+          assert isinstance(data.get('history'),list)
+          assert data.get('memory',{}).get('retrieval')=='RECENT_SETTLED_24_PLUS_FEATURE_SIMILARITY_TOP8'
+          assert data.get('stats',{}).get('learningReview',{}).get('automaticChanges') is False
+          print('EVENT10_PUBLIC_AI_API_OK=true')
+          print('EVENT10_PUBLIC_AI_HISTORY='+str(len(data['history'])))
+          print('EVENT10_PUBLIC_AI_MEMORY_RECORDS='+str(data['memory']['journalRecords']))
+          print('EVENT10_PUBLIC_AI_SETTLED_CASES='+str(data['memory']['settledCases']))
+          print('EVENT10_PUBLIC_AI_ACCURACY='+str(data['stats']['accuracyPct']))
+          print('EVENT10_PUBLIC_AI_ROLLING_20='+json.dumps(data['stats']['rolling']['20']))
           PY
