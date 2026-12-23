@@ -31,14 +31,14 @@ jobs:
             region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
           rows=[x for x in (c.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []) if x.get('PublicIpAddress')=='47.237.135.203']
           assert len(rows)==1 and rows[0].get('Status')=='Running'
+          remote=r"""#!/usr/bin/env bash
+          set -Eeuo pipefail
           echo OLD_ALGO_API_IMPLEMENTATION_BEGIN
           grep -R -n -A12 -B8 -E 'def algo_open|openAlgoOrders|algoOpenOrders|algoOrder|futures_live_entry_tp_only' /opt/zl-futures-bot/src.previous/futures-bot-v1 2>/dev/null | head -240 || true
           echo OLD_ALGO_API_IMPLEMENTATION_END
           echo OLD_LIVE_ENGINE_STARTUP_BEGIN
           sed -n '1,260p' /opt/zl-futures-bot/src.previous/futures-bot-v1/live_engine.py 2>/dev/null | head -260
           echo OLD_LIVE_ENGINE_STARTUP_END
-          remote=r"""#!/usr/bin/env bash
-          set -Eeuo pipefail
           python3 - <<'PY2'
           import os,time,hmac,hashlib,urllib.parse,urllib.request,json
           env={}
