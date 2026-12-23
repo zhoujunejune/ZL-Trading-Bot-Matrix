@@ -86,6 +86,15 @@ jobs:
           echo LOCAL_HEALTH_BEGIN
           curl -sS --max-time 5 http://127.0.0.1:13022/status | python3 -c 'import sys,json;d=json.load(sys.stdin); print({k:d.get(k) for k in ("mode","liveTradingEnabled","configuredSymbols","workerRunning","strategyVersion","strategy","leverageConfigured","marginMode")})' || true
           echo LOCAL_HEALTH_END
+          echo PRIOR_PID_METADATA_BEGIN
+          journalctl _PID=229251 --no-pager -o verbose 2>/dev/null | grep -E '^    (_PID=|_UID=|_GID=|_EXE=|_CMDLINE=|_SYSTEMD_CGROUP=|_SYSTEMD_UNIT=|UNIT=)' | sort -u | head -40
+          echo PRIOR_PID_METADATA_END
+          echo PRIOR_PID_START_LINES_BEGIN
+          journalctl _PID=229251 --no-pager -o short-iso 2>/dev/null | grep -E 'started|mode|http_ready|BTCUSDC_SCALP|worker' | head -25
+          echo PRIOR_PID_START_LINES_END
+          echo OLD_UNIT_LOG_STARTS_BEGIN
+          journalctl -u zl-futures-bot-paper.service --no-pager -o short-iso --since '2026-12-23 00:00:00' 2>/dev/null | grep -E 'Started|Starting|Stopping|Stopped|python\[229251\]' | head -60
+          echo OLD_UNIT_LOG_STARTS_END
           echo OLD_PROCESS_METADATA_BEGIN
           journalctl _PID=229251 --no-pager -o verbose 2>/dev/null | grep -E '^    (_PID=|_UID=|_GID=|_EXE=|_CMDLINE=|_SYSTEMD_CGROUP=|_SYSTEMD_UNIT=|UNIT=)' | sort -u | head -50
           echo OLD_PROCESS_METADATA_END
