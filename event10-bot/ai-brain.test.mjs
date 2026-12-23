@@ -20,7 +20,7 @@ function fixture(t,{now=1_800_000_000_000,fetcher}={}){
   return {env,clock:()=>clock,setNow:v=>clock=v,fetcher:fetcher||(async(url,options)=>{
     const body=JSON.parse(options.body);
     assert.equal(body.model,"deepseek-v4-pro");
-    assert.match(body.messages[0].content,/独立判断UP、DOWN或WAIT/);
+    assert.match(body.messages[0].content,/每轮必须在UP和DOWN中二选一/);
     assert.deepEqual(body.thinking,{type:"disabled"});
     assert.equal(body.max_tokens,2048);
     return new Response(JSON.stringify({choices:[{finish_reason:"stop",
@@ -47,22 +47,25 @@ test("AI independently emits a direction with no rule signal and locks one forec
   assert.equal(next.status,"LOCKED");
   assert.equal(brain.status().stats.predictions,2);
 });
-test("missing API credentials safely records WAIT instead of copying rule direction",async t=>{
+test("missing API credentials still records a forced direction",async t=>{
   const x=fixture(t);delete x.env.DEEPSEEK_API_KEY;
   const brain=createEvent10AIBrain(x);
   const result=await brain.predict({snapshot:{price:90000},price:90000,
     observedAt:x.clock(),ruleDirection:"UP"});
-  assert.equal(result.prediction.direction,"WAIT");
-  assert.equal(result.prediction.status,"WAIT_NO_KEY");
+  assert.ok(["UP","DOWN"].includes(result.prediction.direction));
+  assert.equal(result.prediction.status,"FORCED_DIRECTION_NO_KEY");
+  assert.equal(result.prediction.forcedDirection,true);
+  assert.ok(result.prediction.confidence<=0.35);
 });
-test("incomplete AI response records WAIT",async t=>{
+test("incomplete AI response still records a forced direction",async t=>{
   const x=fixture(t,{fetcher:async()=>new Response(JSON.stringify({choices:[{
     finish_reason:"length",message:{content:"{}"}}]}),{status:200})});
   const brain=createEvent10AIBrain(x);
   const result=await brain.predict({snapshot:{price:90000},price:90000,
     observedAt:x.clock(),ruleDirection:"DOWN"});
-  assert.equal(result.prediction.direction,"WAIT");
-  assert.equal(result.prediction.status,"WAIT_AI_ERROR");
+  assert.ok(["UP","DOWN"].includes(result.prediction.direction));
+  assert.equal(result.prediction.status,"FORCED_DIRECTION_AI_ERROR");
+  assert.equal(result.prediction.forcedDirection,true);
 });
 test("settlement is frozen at +600s and metrics compare AI and rule on the same proxy outcome",async t=>{
   let current=1_800_000_000_000;
@@ -175,7 +178,7 @@ test("AI retries after a failed attempt cooldown instead of locking out the full
   }});
   const brain=createEvent10AIBrain(x);
   const first=await brain.predict({snapshot:{price:90000},price:90000,observedAt:x.clock(),ruleDirection:null});
-  assert.equal(first.status,"WAIT_AI_ERROR");
+  assert.equal(first.status,"FORCED_DIRECTION_AI_ERROR");
   x.setNow(x.clock()+30_000);
   const backoff=await brain.predict({snapshot:{price:90000},price:90000,observedAt:x.clock(),ruleDirection:null});
   assert.equal(backoff.status,"RETRY_BACKOFF");
@@ -372,4 +375,15 @@ test("context regime remains backward-compatible while prompt receives calibrati
  assert.equal(result.prediction.regime,"BULL_TREND");
  const journal=fs.readFileSync(x.env.EVENT10_AI_JOURNAL_FILE,"utf8");
  assert.match(journal,/EVENT10_AI_BRAIN_V4_CONTEXT_AND_CALIBRATION/);
+});
+
+test("model WAIT response is rejected and converted to a transparent forced direction",async t=>{
+ const x=fixture(t,{fetcher:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",
+  message:{content:JSON.stringify({...answer,direction:"WAIT"})}}]}),{status:200})});
+ const brain=createEvent10AIBrain(x);
+ const r=await brain.predict({snapshot:{ruleEvidence:{trendScore:-.4,
+  spotPriceAction:{oneMinuteBps:-3,threeMinuteBps:-7,fiveMinuteBps:-10}}},price:90000,observedAt:x.clock(),ruleDirection:null});
+ assert.ok(["UP","DOWN"].includes(r.prediction.direction));
+ assert.equal(r.prediction.status,"FORCED_DIRECTION_AI_ERROR");
+ assert.equal(r.prediction.forcedDirection,true);
 });
