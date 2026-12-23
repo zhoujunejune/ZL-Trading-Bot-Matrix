@@ -164,7 +164,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       }
       return count;
     }catch(e){lastError=clamp(e?.message,160);return 0;}
-    }finally{settling=false;}
+    finally{settling=false;}
   }
   function recordRuleComparison(predictionId,ruleDirection){
     const p=rows.find(x=>x.kind==="PREDICTION"&&x.id===predictionId);
