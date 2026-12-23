@@ -82,7 +82,7 @@ function parseAnswer(raw){
 }
 export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fetch}={}){
   const file=String(env.EVENT10_AI_JOURNAL_FILE||"/var/lib/zl-event10/ai-brain-v1.ndjson");
-  let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null,lastWriteAt=null;
+  let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null,lastWriteAt=rows.reduce((max,row)=>{const at=[row.recordedAt,row.lockedAt,row.at,row.createdAt].find(finite);return at?Math.max(max,at):max;},0)||null;
   const append=row=>{appendJournal(file,row);rows.push(row);lastWriteAt=clock();};
   const stats=()=>{
     const preds=rows.filter(x=>x.kind==="PREDICTION").sort((a,b)=>a.createdAt-b.createdAt);

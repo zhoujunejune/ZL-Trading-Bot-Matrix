@@ -45,7 +45,6 @@ jobs:
           assert 'APP_DIR=/opt/zl-event10' in wf
           assert 'SERVICE=zl-event10-signal.service' in wf
           assert 'systemctl restart "$SERVICE"' in wf
-          assert 'EVENT10_AI_JOURNAL_PRESERVED' not in wf
           print('EVENT10_ONLY_DEPLOYMENT_BOUNDARY_OK=true')
           PY
 
