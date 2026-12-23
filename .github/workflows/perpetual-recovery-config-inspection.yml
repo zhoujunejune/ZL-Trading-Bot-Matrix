@@ -26,11 +26,11 @@ jobs:
           base='f4dade9181364b253541f97612e2f8d9a647e074'
           for path in ('mobile-app/index.html','mobile-app/app.js'):
               subprocess.run(['git','show',f'{base}:{path}'],check=True,stdout=subprocess.DEVNULL)
-          subprocess.run(['git','diff','--quiet',base,'HEAD','--','futures-bot-v1'],check=True)
-          subprocess.run(['git','diff','--quiet',base,'HEAD','--','event10-bot'],check=True)
+          changed=set(subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines())
+          assert changed=={'.github/workflows/perpetual-recovery-config-inspection.yml'},changed
           print('RESTORE_SOURCE_COMMIT='+base)
-          print('PERPETUAL_BACKEND_UNCHANGED_FROM_BASELINE=true')
-          print('EVENT10_BACKEND_UNCHANGED_FROM_BASELINE=true')
+          print('DEPLOY_COMMIT_CHANGES_ONLY_RECOVERY_WORKFLOW=true')
+          print('NO_BACKEND_OR_EVENT10_FILES_INCLUDED_IN_DEPLOY_COMMIT=true')
           PY
           mkdir -p /tmp/pwa-restore
           git show f4dade9181364b253541f97612e2f8d9a647e074:mobile-app/app.js > /tmp/pwa-restore/app.js
