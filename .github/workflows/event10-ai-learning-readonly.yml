@@ -33,7 +33,8 @@ jobs:
           memory=data.get('memory') or {}
           review=stats.get('learningReview') or {}
           diagnostic=review.get('diagnostic') or {}
-          latest=data.get('latest') or {}
+          history=data.get('history') or []
+          latest=history[0] if history else (data.get('latest') or {})
           report={
             'enabled':data.get('enabled'),
             'latestPrediction':{
@@ -77,7 +78,8 @@ jobs:
           assert memory.get('failureLearningMode')=='POSTMORTEM_LESSON_MEMORY_AND_SIMILAR_CASE_RECALL'
           assert isinstance(failure.get('lessonsStored'),int)
           assert isinstance(failure.get('failedPredictionsPendingReview'),int)
-          latest=data.get('latest') or {}
+          history=data.get('history') or []
+          latest=history[0] if history else (data.get('latest') or {})
           print('EVENT10_AI_LATEST_PROMPT_VERSION='+str(latest.get('promptVersion')))
           print('EVENT10_AI_LATEST_LESSON_COUNT='+str(latest.get('failureLessonCount')))
           print('EVENT10_AI_FAILURE_LESSONS_STORED='+str(failure.get('lessonsStored')))
