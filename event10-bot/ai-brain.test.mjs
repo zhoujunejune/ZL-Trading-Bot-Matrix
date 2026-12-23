@@ -37,6 +37,8 @@ test("AI independently emits a direction with no rule signal and locks one forec
     observedAt:x.clock()+1000,ruleDirection:"DOWN"});
   assert.equal(second.status,"ALREADY_LOCKED");
   assert.equal(brain.status().stats.predictions,1);
+  assert.equal(brain.recordRuleDirection(x.clock()+2000,"DOWN"),true);
+  assert.equal(brain.status().stats.ruleComparisons,1);
   const next=await brain.predict({snapshot:{price:90200},price:90200,
     observedAt:x.clock()+600001,ruleDirection:"DOWN"});
   assert.equal(next.status,"LOCKED");
