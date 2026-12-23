@@ -37,6 +37,10 @@ test("AI independently emits a direction with no rule signal and locks one forec
     observedAt:x.clock()+1000,ruleDirection:"DOWN"});
   assert.equal(second.status,"ALREADY_LOCKED");
   assert.equal(brain.status().stats.predictions,1);
+  const next=await brain.predict({snapshot:{price:90200},price:90200,
+    observedAt:x.clock()+600001,ruleDirection:"DOWN"});
+  assert.equal(next.status,"LOCKED");
+  assert.equal(brain.status().stats.predictions,2);
 });
 test("missing API credentials safely records WAIT instead of copying rule direction",async t=>{
   const x=fixture(t);delete x.env.DEEPSEEK_API_KEY;
