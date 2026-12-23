@@ -31,7 +31,7 @@ jobs:
           node --check mobile-app/sw.js
           python -m py_compile mobile-app/aliyun_deploy.py
           python - <<'PY'
-          import ast,json,subprocess,os
+          import ast,json,subprocess,os,re
           from pathlib import Path
           baseline='797cdb6de8790a159b6eb42dc41154920b5b19f9'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
