@@ -47,7 +47,7 @@ jobs:
           assert 'aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M"' in engine
           assert 'aiPrimaryDecision:true' in engine
           assert 'DEEPSEEK_API_KEY' in brain and 'DEEPSEEK_MODEL' in brain
-          assert 'WAIT_NO_KEY' in brain and 'WAIT_AI_ERROR' in brain
+          assert 'FORCED_DIRECTION_NO_KEY' in brain and 'FORCED_DIRECTION_AI_ERROR' in brain
           assert 'officialEventContractResult:false' in brain
           assert 'pathname==="/api/ai"' in server
           assert 'autoTradingEnabled:false' in engine
