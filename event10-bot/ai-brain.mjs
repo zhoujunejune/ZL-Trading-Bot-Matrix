@@ -110,13 +110,13 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     if(busy)return {status:"BUSY"};
     busy=true;lastCallAt=clock();
     try{
-      const system="你是BTC十分钟事件合约的独立方向研究AI。你必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提，也不得因规则无信号而停止判断。规则方向仅是对照信息。只能使用给定决策时刻及之前的数据和已结算历史记忆，严禁使用未来信息。必须比较多空两边，指出证据、风险和失效条件。历史案例仅是描述性记忆，不是模型权重训练。样本少必须降低信心。WAIT是有效决定。不得声称官方结算或盈利。只返回JSON：direction(UP/DOWN/WAIT),confidence(0到1),reason,upCase,downCase,decisiveEvidence,risk,invalidation。";
+      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。样本少降低信心。WAIT有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation。每个文本字段用简洁中文，控制在30至80字，不要输出Markdown或额外解释。";
       const body={model,messages:[{role:"system",content:system},{role:"user",content:
         "决策时间："+new Date(observedAt).toISOString()+"\n独立行情快照："+JSON.stringify(snapshot)+
         "\n规则方向（只作对照，可为空）："+String(ruleDirection||"NO_RULE_SIGNAL")+
         "\n严格早于本次决策且已结算的记忆："+JSON.stringify(prior)+
         "\n历史统计："+JSON.stringify(learning)+"\n请给出未来600秒方向判断。"}],
-        response_format:{type:"json_object"},max_tokens:8192,temperature:0.2};
+        response_format:{type:"json_object"},thinking:{type:"disabled"},max_tokens:2048,temperature:0.2};
       const response=await fetcher("https://api.deepseek.com/chat/completions",{method:"POST",
         headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
         signal:AbortSignal.timeout(35000),body:JSON.stringify(body)});
