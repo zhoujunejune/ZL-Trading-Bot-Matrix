@@ -1,0 +1,198 @@
+name: EVENT10 AI live performance read-only audit
+
+on:
+  push:
+    branches:
+      - hotfix/haipai-tp4130-production-20261212
+    paths:
+      - ".github/workflows/event10-ai-performance-readonly.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: event10-ai-performance-readonly
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read EVENT10 AI public API and calculate live performance (GET only)
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64, datetime, json, os, sys, time, urllib.request
+
+          base = "https://prediction.47-237-135-203.sslip.io"
+          password = os.environ.get("ZL_PANEL_PASSWORD", "")
+          if not password:
+              raise SystemExit("READONLY_AUDIT_ERROR: ZL_PANEL_PASSWORD is unavailable")
+          token = base64.b64encode(("zl:" + password).encode()).decode()
+
+          def get_json(path):
+              req = urllib.request.Request(
+                  base + path,
+                  headers={
+                      "Authorization": "Basic " + token,
+                      "Accept": "application/json",
+                      "Cache-Control": "no-store",
+                  },
+                  method="GET",
+              )
+              last = None
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=20) as response:
+                          if response.status != 200:
+                              raise RuntimeError("HTTP_" + str(response.status))
+                          return json.loads(response.read().decode("utf-8"))
+                  except Exception as exc:
+                      last = exc
+                      if attempt < 2:
+                          time.sleep(2)
+              raise last
+
+          def iso_ms(value):
+              if not isinstance(value, (int, float)):
+                  return None
+              try:
+                  return datetime.datetime.fromtimestamp(
+                      value / 1000, datetime.timezone.utc
+                  ).isoformat()
+              except Exception:
+                  return None
+
+          ai = get_json("/event10/api/ai")
+          status = get_json("/event10/api/status")
+          assert ai.get("ok") is True and ai.get("enabled") is True, "EVENT10_AI_API_NOT_READY"
+          stats = ai.get("stats") or {}
+          memory = ai.get("memory") or {}
+          history = ai.get("history") or []
+          latest = ai.get("latest") or {}
+          assert isinstance(stats, dict) and isinstance(memory, dict)
+          assert isinstance(history, list)
+
+          by_direction = stats.get("byDirection") or {}
+          up = by_direction.get("UP") or {}
+          down = by_direction.get("DOWN") or {}
+          hits = None
+          if isinstance(up.get("hits"), (int, float)) and isinstance(down.get("hits"), (int, float)):
+              hits = int(up["hits"] + down["hits"])
+          decided = stats.get("decided")
+          losses = (int(decided) - hits) if isinstance(decided, (int, float)) and hits is not None else None
+
+          recent = []
+          recent_wins = recent_losses = recent_wait = recent_pending = 0
+          for item in history:
+              outcome = item.get("outcome") or {}
+              direction = item.get("direction")
+              actual = outcome.get("actual")
+              correct = outcome.get("correct")
+              if direction == "WAIT":
+                  recent_wait += 1
+              if direction in ("UP", "DOWN") and actual in ("UP", "DOWN"):
+                  if correct is True:
+                      recent_wins += 1
+                  elif correct is False:
+                      recent_losses += 1
+              elif direction in ("UP", "DOWN"):
+                  recent_pending += 1
+              recent.append({
+                  "analysisTimeUtc": iso_ms(item.get("createdAt")),
+                  "windowEndUtc": iso_ms(item.get("expiresAt")),
+                  "direction": direction,
+                  "actualProxyDirection": actual,
+                  "correct": correct,
+                  "confidence": item.get("confidence"),
+                  "regime": item.get("regime"),
+                  "referencePrice": item.get("referencePrice"),
+                  "proxyChangePct": outcome.get("changePct"),
+                  "reason": str(item.get("reason") or "")[:180],
+                  "decisiveEvidence": str(item.get("decisiveEvidence") or "")[:180],
+                  "risk": str(item.get("risk") or "")[:140],
+              })
+
+          latest_result = {
+              "direction": latest.get("direction"),
+              "confidence": latest.get("confidence"),
+              "status": latest.get("status"),
+              "analysisTimeUtc": iso_ms(latest.get("createdAt")),
+              "windowEndUtc": iso_ms(latest.get("expiresAt")),
+              "referencePrice": latest.get("referencePrice"),
+              "reason": latest.get("reason"),
+          }
+          report = {
+              "auditTimeUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "source": "/event10/api/ai",
+              "verificationSource": stats.get("metric"),
+              "officialEventContractSettlementAvailable": ai.get("officialEventContractResultsAvailable", False),
+              "cumulative": {
+                  "predictions": stats.get("predictions"),
+                  "settled": stats.get("settled"),
+                  "directionPredictions": decided,
+                  "wins": hits,
+                  "losses": losses,
+                  "accuracyPct": stats.get("accuracyPct"),
+                  "wait": stats.get("wait"),
+                  "coveragePct": stats.get("coveragePct"),
+                  "up": up,
+                  "down": down,
+              },
+              "rolling": stats.get("rolling"),
+              "confidenceCalibration": stats.get("calibration"),
+              "confidenceBuckets": stats.get("confidenceBuckets"),
+              "byMarketRegime": stats.get("byRegime"),
+              "recentVsPrevious20": stats.get("recentVsPrevious20"),
+              "featureDirectionalAgreement": stats.get("featureDirectionalAgreement"),
+              "ruleComparison": {
+                  "ruleAccuracyPct": stats.get("ruleAccuracyPct"),
+                  "ruleSettled": stats.get("ruleSettled"),
+                  "agreeSamples": stats.get("agreeSamples"),
+                  "conflictSamples": stats.get("conflictSamples"),
+                  "agreementAccuracyPct": stats.get("agreementAccuracyPct"),
+                  "conflictAiAccuracyPct": stats.get("conflictAiAccuracyPct"),
+              },
+              "learningReview": stats.get("learningReview"),
+              "memory": {
+                  "journalRecords": memory.get("journalRecords"),
+                  "journalBytes": memory.get("journalBytes"),
+                  "settledCases": memory.get("settledCases"),
+                  "lastWriteAtUtc": iso_ms(memory.get("lastWriteAt")),
+                  "pendingSettlementCount": memory.get("pendingSettlementCount"),
+                  "recentCasesProvided": memory.get("recentCasesProvided"),
+                  "similarCasesRetrieved": memory.get("similarCasesRetrieved"),
+                  "lastPredictionMemoryCases": memory.get("lastPredictionMemoryCases"),
+                  "lastPredictionSimilarCases": memory.get("lastPredictionSimilarCases"),
+                  "retrieval": memory.get("retrieval"),
+                  "profile": memory.get("profile"),
+              },
+              "latestPrediction": latest_result,
+              "recentHistoryCount": len(recent),
+              "recentHistoryOutcomeCounts": {
+                  "wins": recent_wins,
+                  "losses": recent_losses,
+                  "wait": recent_wait,
+                  "pending": recent_pending,
+              },
+              "recentHistory": recent,
+              "event10ServiceStatus": {
+                  "aiPrimaryDecision": status.get("aiPrimaryDecision"),
+                  "aiDecisionMode": status.get("aiDecisionMode"),
+                  "aiEnabled": (status.get("aiBrain") or {}).get("enabled"),
+                  "aiConfigured": (status.get("aiBrain") or {}).get("configured"),
+              },
+              "safety": {
+                  "writesPerformed": False,
+                  "serviceRestarted": False,
+                  "futuresApiCalled": False,
+                  "futuresServiceTouched": False,
+              },
+          }
+          print("EVENT10_AI_LIVE_PERFORMANCE_REPORT_BEGIN")
+          print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+          print("EVENT10_AI_LIVE_PERFORMANCE_REPORT_END")
+          print("EVENT10_AI_READONLY_AUDIT_SUCCESS=true")
+          PY
