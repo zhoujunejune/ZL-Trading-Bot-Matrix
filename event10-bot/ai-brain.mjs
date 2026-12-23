@@ -131,9 +131,8 @@ function profile(cases){
 }
 export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fetch}={}){
   const file=String(env.EVENT10_AI_JOURNAL_FILE||"/var/lib/zl-event10/ai-brain-v1.ndjson");
-  let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null,lastWriteAt=rows.reduce((max,row)=>{const at=[row.recordedAt,row.lockedAt,row.at,row.createdAt].find(finite);return at?Math.max(max,at):max;},0)||null;
+  let rows=readJournal(file),busy=false,settling=false,reviewingFailures=false,lastError=null,lastCallAt=null,lastFailureReviewBatchAt=0,lastWriteAt=rows.reduce((max,row)=>{const at=[row.recordedAt,row.lockedAt,row.at,row.createdAt].find(finite);return at?Math.max(max,at):max;},0)||null;
   const append=row=>{appendJournal(file,row);rows.push(row);lastWriteAt=clock();};
-  let reviewingFailures=false;
   async function reviewFailure(p,o){
     if(rows.some(x=>x.kind==="FAILURE_LESSON"&&x.predictionId===p.id))return true;
     const attempts=rows.filter(x=>x.kind==="FAILURE_LESSON_ATTEMPT"&&x.predictionId===p.id);
@@ -187,13 +186,19 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     }finally{reviewingFailures=false;}
   }
   async function reviewPendingFailures(asOf=clock(),limit=2){
+    const now=clock();
+    if(now-lastFailureReviewBatchAt<30000)return 0;
+    lastFailureReviewBatchAt=now;
     const outcomes=new Map(rows.filter(x=>x.kind==="OUTCOME"&&finite(x.observedAt)&&x.observedAt<asOf&&
       (!finite(x.recordedAt)||x.recordedAt<asOf)).map(x=>[x.predictionId,x]));
     const pending=rows.filter(x=>x.kind==="PREDICTION"&&
       (x.direction==="UP"||x.direction==="DOWN")).filter(p=>{
         const o=outcomes.get(p.id);
+        const attempts=rows.filter(a=>a.kind==="FAILURE_LESSON_ATTEMPT"&&a.predictionId===p.id);
+        const latestAttempt=attempts.at(-1);
         return o&&o.correct===false&&finite(p.createdAt)&&p.createdAt<asOf&&
-          !rows.some(l=>l.kind==="FAILURE_LESSON"&&l.predictionId===p.id);
+          !rows.some(l=>l.kind==="FAILURE_LESSON"&&l.predictionId===p.id)&&
+          attempts.length<6&&(!latestAttempt||latestAttempt.nextRetryAt<=now);
       }).sort((a,b)=>a.createdAt-b.createdAt).slice(0,limit);
     let reviewed=0;
     for(const p of pending){if(await reviewFailure(p,outcomes.get(p.id)))reviewed++;}
@@ -424,7 +429,10 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     try{
     const pending=rows.filter(x=>x.kind==="PREDICTION"&&!rows.some(o=>o.kind==="OUTCOME"&&o.predictionId===x.id)&&
       clock()>=x.expiresAt&&clock()<=x.expiresAt+15000);
-    if(!pending.length)return 0;
+    if(!pending.length){
+      await reviewPendingFailures(clock()+1,2);
+      return 0;
+    }
       const r=await fetcher("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT",
         {signal:AbortSignal.timeout(2500),headers:{Accept:"application/json"}});
       if(!r.ok)throw Error("AI_PROXY_SETTLEMENT_HTTP_"+r.status);
@@ -441,7 +449,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
           officialEventContractResult:false});
         count++;
       }
-      if(count>0)await reviewPendingFailures(clock()+1,2);
+      await reviewPendingFailures(clock()+1,2);
       return count;
     }catch(e){lastError=clamp(e?.message,160);return 0;}
     finally{settling=false;}
