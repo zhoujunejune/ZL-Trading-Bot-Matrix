@@ -206,9 +206,39 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
    <div class="kvline"><span class="label">已结算方向样本 / 覆盖率</span><span class="value" id="eAiBrainSamples">0 / —</span></div>
    <div class="kvline"><span class="label">同轮规则准确率</span><span class="value" id="eAiRuleAccuracy">—</span></div>
    <div class="kvline"><span class="label">AI/规则冲突样本 · 冲突AI准确率</span><span class="value" id="eAiConflict">0 / 样本不足</span></div>
+   <div class="kvline"><span class="label">本轮分析时间</span><span class="value" id="eAiBrainTime">—</span></div>
+   <div class="kvline"><span class="label">预测窗口 / 参考价</span><span class="value" id="eAiBrainWindow">—</span></div>
    <div class="mini" id="eAiBrainReason">等待AI独立分析。</div>
    <div class="mini" id="eAiBrainEvidence" style="margin-top:8px">多空证据、风险和失效条件尚未生成。</div>
    <p class="site-footnote">AI每10分钟独立输出UP/DOWN/WAIT，不依赖规则信号。结果按BTCUSDT公开指数代理核验，不是事件合约官方结算或真实收益；WAIT计入覆盖率。</p>
+  </div>
+  <div class="card" id="eAiStatsCard" style="margin-top:12px">
+   <div class="card-title">AI 独立预测成绩 · 代理核验</div>
+   <div class="stat-row">
+    <div class="stat"><span class="k">累计准确率</span><span class="v" id="eAiOverallAccuracy">—</span></div>
+    <div class="stat"><span class="k">已结算 / 方向预测</span><span class="v" id="eAiSettledCount">—</span></div>
+    <div class="stat"><span class="k">方向覆盖率</span><span class="v" id="eAiCoverage">—</span></div>
+   </div>
+   <div class="kvline"><span class="label">看涨 UP 准确率</span><span class="value" id="eAiUpAccuracy">—</span></div>
+   <div class="kvline"><span class="label">看跌 DOWN 准确率</span><span class="value" id="eAiDownAccuracy">—</span></div>
+   <div class="kvline"><span class="label">最近20 / 50 / 100轮</span><span class="value" id="eAiRollingAccuracy">—</span></div>
+   <div class="kvline"><span class="label">规则同轮对照准确率</span><span class="value" id="eAiRuleAccuracy">—</span></div>
+   <div class="mini" id="eAiCalibration">置信度校准样本尚未生成。</div>
+   <div class="mini" id="eAiRegimeStats" style="margin-top:7px">市场环境分组统计尚未生成。</div>
+  </div>
+  <div class="card" id="eAiMemoryCard" style="margin-top:12px">
+   <div class="card-title">AI 长期记忆与复盘</div>
+   <div class="kvline"><span class="label">记忆日志记录</span><span class="value" id="eAiJournalRecords">—</span></div>
+   <div class="kvline"><span class="label">已结算记忆案例</span><span class="value" id="eAiSettledMemory">—</span></div>
+   <div class="kvline"><span class="label">最近一轮调用的近期 / 相似案例</span><span class="value" id="eAiMemoryUsed">—</span></div>
+   <div class="kvline"><span class="label">最近记忆写入</span><span class="value" id="eAiMemoryWrite">—</span></div>
+   <div class="kvline"><span class="label">待结算预测</span><span class="value" id="eAiPendingSettlement">—</span></div>
+   <div class="mini" id="eAiLearningReview">等待复盘评估。</div>
+   <p class="site-footnote">当前为持久化案例记忆、相似行情检索和统计复盘，不是模型权重训练。优化建议先验证，不自动改提示词或决策参数。</p>
+  </div>
+  <div class="card" id="eAiHistoryCard" style="margin-top:12px">
+   <div class="card-title">最近20轮 AI 分析记录</div>
+   <div id="eAiHistoryList" class="records"><div class="mini">等待AI历史记录…</div></div>
   </div>
   <p class="site-footnote">仅提供方向研究，不代替币安事件合约开仓价格或官方结算。闹铃开关与权限请在 App 顶部的提醒管理中设置。</p>
  </div>

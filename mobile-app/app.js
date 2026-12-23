@@ -337,6 +337,46 @@ function event(e,ledger){
  put("eAiBrainSamples",(aiStats.decided??0)+" / "+(aiStats.coveragePct==null?"—":aiStats.coveragePct.toFixed(1)+"%"));
  put("eAiRuleAccuracy",typeof aiStats.ruleAccuracyPct==="number"?aiStats.ruleAccuracyPct.toFixed(1)+"%":"样本不足");
  put("eAiConflict",(aiStats.conflictSamples??0)+" / "+(typeof aiStats.conflictAiAccuracyPct==="number"?aiStats.conflictAiAccuracyPct.toFixed(1)+"%":"样本不足"));
+ put("eAiBrainTime",aiLatest?stamp(aiLatest.createdAt):"尚未完成预测");
+ put("eAiBrainWindow",aiLatest?stamp(aiLatest.createdAt)+" — "+stamp(aiLatest.expiresAt)+" · "+(Number.isFinite(aiLatest.referencePrice)?Number(aiLatest.referencePrice).toLocaleString("en-US",{maximumFractionDigits:2})+" USDT":"参考价缺失"):"—");
+ const rolling=aiStats.rolling||{},fmtMetric=x=>x&&Number.isFinite(x.accuracyPct)?x.accuracyPct.toFixed(1)+"%（"+x.decided+"轮）":"样本不足";
+ put("eAiOverallAccuracy",fmtMetric({accuracyPct:aiStats.accuracyPct,decided:aiStats.decided}));
+ put("eAiSettledCount",(aiStats.settled??0)+" / "+(aiStats.decided??0));
+ put("eAiCoverage",typeof aiStats.coveragePct==="number"?aiStats.coveragePct.toFixed(1)+"%":"—");
+ put("eAiUpAccuracy",fmtMetric(aiStats.byDirection?.UP));
+ put("eAiDownAccuracy",fmtMetric(aiStats.byDirection?.DOWN));
+ put("eAiRollingAccuracy","20轮 "+fmtMetric(rolling["20"])+" · 50轮 "+fmtMetric(rolling["50"])+" · 100轮 "+fmtMetric(rolling["100"]));
+ const calibration=Array.isArray(aiStats.confidenceBuckets)?aiStats.confidenceBuckets:[];
+ put("eAiCalibration",calibration.length?"置信度区间： "+calibration.map(x=>x.label+"% "+(x.accuracyPct==null?"样本不足":x.accuracyPct.toFixed(1)+"%")+" / "+x.samples+"轮").join("；"):"置信度校准样本尚未生成。");
+ const regimes=aiStats.byRegime||{};
+ put("eAiRegimeStats","市场环境： "+(Object.keys(regimes).length?Object.entries(regimes).map(([k,v])=>k+" "+fmtMetric(v)).join("；"):"样本不足"));
+ const memory=ai.memory||{};
+ put("eAiJournalRecords",Number.isFinite(memory.journalRecords)?memory.journalRecords+" 条"+(Number.isFinite(memory.journalBytes)?" · "+(memory.journalBytes/1024).toFixed(1)+" KB":""):"—");
+ put("eAiSettledMemory",Number.isFinite(memory.settledCases)?memory.settledCases+" 条":"—");
+ put("eAiMemoryUsed",(memory.lastPredictionMemoryCases??0)+" 条近期案例 / "+(memory.lastPredictionSimilarCases??0)+" 条相似案例");
+ put("eAiMemoryWrite",memory.lastWriteAt?stamp(memory.lastWriteAt):"尚无写入时间");
+ put("eAiPendingSettlement",Number.isFinite(memory.pendingSettlementCount)?String(memory.pendingSettlementCount):"—");
+ const review=aiStats.learningReview||{},recommendations=Array.isArray(review.recommendations)?review.recommendations:[];
+ put("eAiLearningReview",recommendations.length?recommendations.map(x=>x.priority+" · "+x.message).join("；"):"暂无复盘建议；样本积累中。");
+ const historyRoot=$("eAiHistoryList");
+ if(historyRoot){
+  historyRoot.replaceChildren();
+  const history=Array.isArray(ai.history)?ai.history:[];
+  if(!history.length)historyRoot.append(node("div","mini","尚无AI预测历史记录。"));
+  for(const item of history){
+   const row=node("div","record");
+   const title=node("strong","record-title",stamp(item.createdAt)+" · "+dir(item.direction)+" · 置信度 "+(Number.isFinite(item.confidence)?(item.confidence*100).toFixed(1)+"%":"—"));
+   row.append(title);
+   const outcome=item.outcome;
+   const result=outcome?(outcome.correct===true?"代理核验命中":outcome.correct===false?"代理核验未命中":"WAIT不计方向"):"等待10分钟代理核验";
+   row.append(node("div","record-note","预测窗口："+stamp(item.createdAt)+" — "+stamp(item.expiresAt)+" · 参考价 "+(Number.isFinite(item.referencePrice)?Number(item.referencePrice).toLocaleString("en-US",{maximumFractionDigits:2})+" USDT":"—")));
+   row.append(node("div","record-note","结果："+result+(outcome?" · "+outcome.actual+" · 变化 "+outcome.changePct+"%":"")+" · 状态 "+(item.status||"—")));
+   const details=document.createElement("details"),summary=node("summary","","查看本轮完整分析");
+   const body=node("div","mini","");
+   body.textContent="分析理由："+(item.reason||"—")+"\n看涨依据："+(item.upCase||"—")+"\n看跌依据："+(item.downCase||"—")+"\n决定性证据："+(item.decisiveEvidence||"—")+"\n风险："+(item.risk||"—")+"\n失效条件："+(item.invalidation||"—")+"\n市场环境："+(item.regime||"UNKNOWN")+" · 近期记忆 "+(item.memoryCaseCount??0)+" 条 · 相似案例 "+(item.similarCaseCount??0);
+   details.append(summary,body);row.append(details);historyRoot.append(row);
+  }
+ }
  put("eAiBrainReason",aiLatest?.reason||"AI尚未完成独立预测。");
  put("eAiBrainEvidence",aiLatest?"本轮规则方向："+(ruleDirection||"无")+"；AI看涨依据："+(aiLatest.upCase||"—")+"；AI看跌依据："+(aiLatest.downCase||"—")+"；决定性证据："+(aiLatest.decisiveEvidence||"—")+"；风险："+(aiLatest.risk||"—")+"；失效条件："+(aiLatest.invalidation||"—"):"AI预测尚未生成，当前不以规则方向冒充AI结论。");
  put("eReason",aiLatest?.reason||(ruleDirection?(s?.reason||"规则方向已发布；AI独立预测尚未完成。"):"等待AI主脑独立分析。"));
@@ -365,6 +405,7 @@ function eventError(error){
  put("eAiBrainConfidence","—");
  put("eAiBrainReason","无法读取事件合约AI实时状态，请等待重连。");
  put("eAiBrainEvidence","当前没有可核验的实时AI结果。");
+ for(const id of ["eAiBrainTime","eAiBrainWindow","eAiOverallAccuracy","eAiSettledCount","eAiCoverage","eAiUpAccuracy","eAiDownAccuracy","eAiRollingAccuracy","eAiCalibration","eAiRegimeStats","eAiJournalRecords","eAiSettledMemory","eAiMemoryUsed","eAiMemoryWrite","eAiPendingSettlement","eAiLearningReview"])put(id,"暂不可用");
  $("eHero").dataset.direction="WAIT";
  put("eReason","EVENT10状态读取失败："+String(error).slice(0,130)+"。请进入原信号控制台核实。");
  if(!state.eventRecords.length){
