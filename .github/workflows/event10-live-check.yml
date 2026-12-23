@@ -1,0 +1,81 @@
+name: Verify live EVENT10 AI brain and synchronized App (read only)
+
+on:
+  push:
+    branches: [deploy/event10-new-aliyun-20261206]
+    paths:
+      - ".github/workflows/event10-live-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  live-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify live AI configuration, first forecast and App bundle
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+          EXPECTED_APP_SHA: bf5ee9b802194e0515b0c1630433165b7623ba6c
+        run: |
+          python - <<'PY'
+          import base64,json,os,time,urllib.request
+          base='https://prediction.47-237-135-203.sslip.io'
+          password=os.environ['ZL_PANEL_PASSWORD']
+          token=base64.b64encode(('zl:'+password).encode()).decode()
+          def get(path):
+              req=urllib.request.Request(base+path,headers={
+                  'Authorization':'Basic '+token,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=15) as r:
+                  return r.status,r.read()
+          status=None
+          for _ in range(24):
+              _,raw=get('/event10/api/status')
+              status=json.loads(raw)
+              ai=status.get('aiBrain') or {}
+              if ai.get('latest') is not None:
+                  break
+              time.sleep(5)
+          assert status and status.get('ok') is True
+          assert status.get('providerModel')=='DEEPSEEK_INDEPENDENT_AI_BRAIN'
+          assert status.get('aiDecisionMode')=='INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
+          assert status.get('aiPrimaryDecision') is True
+          assert status.get('autoTradingEnabled') is False
+          assert status.get('executionAvailable') is False
+          assert ai.get('enabled') is True
+          assert ai.get('configured') is True, 'EVENT10_DEEPSEEK_KEY_NOT_LOADED_IN_SERVICE'
+          assert ai.get('model')=='deepseek-flash',ai.get('model')
+          prediction=ai.get('latest')
+          assert prediction is not None,'EVENT10_FIRST_AI_FORECAST_NOT_CREATED'
+          assert prediction.get('status')=='LOCKED',prediction.get('status')
+          assert prediction.get('direction') in ('UP','DOWN','WAIT')
+          assert isinstance(prediction.get('confidence'),(int,float))
+          assert prediction.get('model')=='deepseek-flash'
+          _,ai_raw=get('/event10/api/ai')
+          ai_api=json.loads(ai_raw)
+          assert ai_api.get('enabled') is True and ai_api.get('configured') is True
+          _,app=get('/app/')
+          _,app_js=get('/app/app.js')
+          _,version=get('/app/version.json')
+          _,panel=get('/event10/')
+          app=app.decode('utf-8');app_js=app_js.decode('utf-8')
+          panel=panel.decode('utf-8');version=json.loads(version)
+          assert version.get('commit')=='84abbc2b780e0478b06e7c320d864d5eefa78ef9',version
+          for marker in ('id="eAiBrainDirection"','id="eAiBrainAccuracy"','id="eAiConflict"'):
+              assert marker in app,marker
+          for marker in ('eAiBrainDirection','eAiBrainConfidence','const ai=e.aiBrain||{}'):
+              assert marker in app_js,marker
+          for marker in ('id="aiBrainDirection"','id="aiConflictSamples"','id="aiConflictAccuracy"'):
+              assert marker in panel,marker
+          print('EVENT10_LIVE_AI_CONFIGURED=true')
+          print('EVENT10_LIVE_AI_MODEL='+ai['model'])
+          print('EVENT10_LIVE_AI_FIRST_PREDICTION='+prediction['direction'])
+          print('EVENT10_LIVE_AI_PREDICTION_STATUS='+prediction['status'])
+          print('EVENT10_LIVE_AI_CONFIDENCE='+str(prediction['confidence']))
+          print('EVENT10_LIVE_AI_MEMORY_RECORDS='+str(ai.get('memory',{}).get('journalRecords')))
+          print('EVENT10_LIVE_AI_AUTO_TRADING_DISABLED=true')
+          print('EVENT10_MOBILE_APP_REVISION='+version['commit'])
+          print('EVENT10_MOBILE_AI_CARD_OK=true')
+          print('EVENT10_CONTROL_PANEL_AI_CARD_OK=true')
+          PY
