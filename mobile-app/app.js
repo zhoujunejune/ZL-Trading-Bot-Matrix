@@ -1152,3 +1152,5 @@ setInterval(()=>{if(!document.hidden)refreshTradeJournal();},60000);
 setInterval(()=>{if(location.hash==="#event10")void refreshEvent10Only();},3000);
 setInterval(()=>{if(!document.hidden)void checkHotUpdate();},60000);
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/app/sw.js",{scope:"/app/"}).catch(()=>{}));
+
+// Final App restore redeploy trigger 2026-12-23; no runtime behavior change.
