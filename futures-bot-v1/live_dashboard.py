@@ -62,6 +62,8 @@ nav{display:flex;gap:12px}a{color:#8bc7ff}nav a{padding:10px;border-radius:9px;b
 <div class="box"><small>最近 AI 判断</small><b id="ai-memory-latest">—</b></div>
 </div>
 <div id="ai-memory-channels" class="muted" style="margin-top:12px">正在读取五条入场通道的历史表现…</div>
+<div id="ai-validation-metrics" class="muted" style="margin-top:12px">正在读取 15m / 60m 决策后验评估…</div>
+<div id="ai-validation-disclaimer" class="muted" style="margin-top:8px;font-size:13px">这是信号产生后的标记价格方向变化统计，不是实际成交盈亏，也不代表真实交易胜率；样本不足时不得据此判断策略有效。</div>
 <div class="grid" style="margin-top:12px">
 <div class="box"><small>Binance 已实现盈亏（USDC）</small><b id="ai-realized-pnl">等待成交同步</b></div>
 <div class="box"><small>成交手续费（USDC）</small><b id="ai-commission">—</b></div>
@@ -97,6 +99,23 @@ async function refreshAiMemory(){
     '<div class="row"><small>15m方向正收益率 · BUY：'+rate(buy)+'（'+esc(buy.sampled15mCount||0)+' 个样本）</small>'+
     '<small>15m方向正收益率 · SELL：'+rate(sell)+'（'+esc(sell.sampled15mCount||0)+' 个样本）</small></div></div>';
   }).join(""):"尚未积累到有效信号案例；系统会从新信号开始同步。";
+  const validation=d.validationByHorizon||{};
+  const formatPct=v=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(2)+"%":"样本不足";
+  const validationCard=(title,m)=>{
+   const quality=m.sampleQuality==="LOW"?"样本量偏少（不足30）":"观察性样本";
+   return '<div class="box" style="margin:8px 0"><strong>'+title+'</strong>'+
+    '<div class="row"><small>正向比例：'+formatPct(m.positiveRatePct)+'（'+esc(m.positiveCount||0)+' / '+esc(m.sampledCount||0)+'）</small>'+
+    '<small>平均方向变化：'+formatPct(m.averageDirectionalChangePct)+'</small></div>'+
+    '<small>'+quality+'</small></div>';
+  };
+  $("ai-validation-metrics").innerHTML=["15m","60m"].map(horizon=>{
+   const v=validation[horizon]||{};
+   return '<div class="box" style="margin:10px 0"><strong>'+horizon+' 决策后验评估</strong>'+
+    '<small>候选信号样本：'+esc(v.candidateSignal?.sampledCount??0)+'；WAIT 决策：'+esc(v.waitDecisionCount??0)+'</small>'+
+    validationCard("原始候选信号",v.candidateSignal||{})+
+    validationCard("AI 可执行决策（BUY / SELL）",v.aiActionableDecision||{})+
+    '</div>';
+  }).join("");
   const t=d.tradeReconciliation||{};
   const hasFills=Number(t.fillCount||0)>0;
   $("ai-realized-pnl").textContent=hasFills?
