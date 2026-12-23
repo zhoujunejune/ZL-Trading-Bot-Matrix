@@ -1,4 +1,5 @@
 name: EVENT10 AI lock-price frontend-only safe release
+# Registered on main; this production-branch update activates the isolated static-only release.
 on:
   push:
     branches: [deploy/event10-new-aliyun-20261206]
