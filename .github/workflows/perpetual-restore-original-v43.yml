@@ -1,0 +1,396 @@
+name: Restore original BTCUSDC V4.3 TP-only perpetual runtime
+on:
+  push:
+    branches: [recovery/perpetual-rollback-audit-20261224]
+    paths: ['.github/workflows/perpetual-restore-original-v43.yml']
+permissions:
+  contents: read
+concurrency:
+  group: restore-original-perpetual-live-v43
+  cancel-in-progress: false
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Restore original V4.3 code, account, port, route and TP-only manager
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+
+          REGION='ap-southeast-1'
+          INSTANCE='bc690db99d43448ea0aed4b55547aafc'
+          SHA='a3dfea04f5ba8cc1c12c09985a812257837981a7'
+          assert os.environ.get('GITHUB_REF_NAME')=='recovery/perpetual-rollback-audit-20261224'
+          client=Client(api.Config(
+            access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+            access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
+            region_id=REGION,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          rows=client.list_instances(sw.ListInstancesRequest(
+            region_id=REGION,page_number=1,page_size=100)).body.to_map().get('Instances') or []
+          target=next((x for x in rows if x.get('InstanceId')==INSTANCE and
+            x.get('PublicIpAddress')=='47.237.135.203' and x.get('Status')=='Running'),None)
+          assert target,'RESTORE_TARGET_IDENTITY_OR_STATUS_MISMATCH'
+
+          remote=r"""#!/usr/bin/env bash
+          set -Eeuo pipefail
+          APP=/opt/zl-futures-bot
+          SRC=$APP/src
+          STATE=/var/lib/zl-futures-bot/btcusdc-live-state.json
+          UNIT=/etc/systemd/system/zl-futures-bot-paper.service
+          CADDY=/etc/caddy/Caddyfile
+          SHA='a3dfea04f5ba8cc1c12c09985a812257837981a7'
+          BACK=/var/backups/zl-perpetual-v43-restore-$(date -u +%Y%m%dT%H%M%SZ)
+          STAGE=$(mktemp -d /tmp/zl-perpetual-v43-restore.XXXXXXXX)
+          mkdir -p -m 0700 "$BACK"
+          cleanup(){ rm -rf "$STAGE"; }
+          trap cleanup EXIT
+
+          test -d "$SRC"
+          test -d "$APP/venv"
+          test -s "$STATE"
+          test -s /etc/zl-futures-bot-panel.env
+          id zlbot >/dev/null
+          systemctl is-active --quiet zl-event10-signal.service
+          systemctl is-active --quiet zl-event10-trade-stream.service
+          EVENT10_SIGNAL_BEFORE=$(systemctl show zl-event10-signal.service -p MainPID --value)
+          EVENT10_STREAM_BEFORE=$(systemctl show zl-event10-trade-stream.service -p MainPID --value)
+          test "$EVENT10_SIGNAL_BEFORE" != 0
+          test "$EVENT10_STREAM_BEFORE" != 0
+          echo RESTORE_EVENT10_SIGNAL_PID_BEFORE="$EVENT10_SIGNAL_BEFORE"
+          echo RESTORE_EVENT10_STREAM_PID_BEFORE="$EVENT10_STREAM_BEFORE"
+
+          # Exchange/local-ledger reconciliation is read-only. Abort before any
+          # file change unless both existing hedge positions and TP-only algos match.
+          python3 - <<'PY_EXCHANGE'
+          import json,time,hmac,hashlib,urllib.parse,urllib.request
+          from decimal import Decimal
+          env={}
+          for line in open('/etc/zl-futures-bot-panel.env'):
+              line=line.strip()
+              if not line or line.startswith('#') or '=' not in line: continue
+              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
+          key=env.get('BINANCE_API_KEY','');secret=env.get('BINANCE_API_SECRET','')
+          assert key and secret,'RESTORE_BINANCE_READONLY_CREDENTIALS_MISSING'
+          def signed(path,params=None):
+              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
+              q=urllib.parse.urlencode(p)
+              sig=hmac.new(secret.encode(),q.encode(),hashlib.sha256).hexdigest()
+              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+q+'&signature='+sig,
+                headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
+          state=json.load(open('/var/lib/zl-futures-bot/btcusdc-live-state.json'))
+          assert state.get('pending') is None,'LOCAL_PENDING_ORDER_INTENT_EXISTS'
+          assert state.get('halt') is False,'LOCAL_LIVE_LEDGER_HALTED'
+          positions=state.get('live_positions') or {}
+          assert set(positions)=={'BTCUSDC:LONG','BTCUSDC:SHORT'},('LOCAL_POSITION_SLOTS',list(positions))
+          exchange=signed('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
+          active={p.get('positionSide'):p for p in exchange if p.get('symbol')=='BTCUSDC'
+                  and abs(float(p.get('positionAmt') or 0))>0}
+          assert set(active)=={'LONG','SHORT'},('EXCHANGE_POSITION_SIDES',list(active))
+          hedge=signed('/fapi/v1/positionSide/dual')
+          assert str(hedge.get('dualSidePosition')).lower()=='true','BINANCE_HEDGE_MODE_NOT_ENABLED'
+          algos=signed('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})
+          by_id={str(x.get('algoId')):x for x in algos if isinstance(x,dict)}
+          for slot,side in (('BTCUSDC:LONG','LONG'),('BTCUSDC:SHORT','SHORT')):
+              t=positions[slot];p=active[side]
+              assert t.get('exit_mode')=='TP_ONLY',('LOCAL_EXIT_MODE',slot,t.get('exit_mode'))
+              aid=str(t.get('tp_algo_id') or '')
+              assert aid and aid in by_id,('TP_ALGO_NOT_OPEN',slot,aid)
+              order=by_id[aid]
+              qty=Decimal(str(abs(float(p.get('positionAmt') or 0))))
+              local_qty=Decimal(str(abs(float(t.get('qty') or 0))))
+              assert qty==local_qty,('EXCHANGE_LOCAL_QTY_MISMATCH',slot)
+              assert Decimal(str(p.get('entryPrice')))==Decimal(str(t.get('entry'))),('ENTRY_MISMATCH',slot)
+              assert order.get('symbol')=='BTCUSDC' and order.get('positionSide')==side
+              assert order.get('orderType')=='TAKE_PROFIT_MARKET'
+              assert str(order.get('algoStatus','')).upper() in ('NEW','WORKING')
+              assert str(order.get('algoId'))==aid and order.get('clientAlgoId','').startswith('ZLTP_')
+              assert Decimal(str(order.get('quantity') or order.get('origQty') or 0))==local_qty
+              assert Decimal(str(order.get('triggerPrice')))==Decimal(str(t.get('tp')))
+              assert order.get('side')==('SELL' if side=='LONG' else 'BUY')
+              print('RESTORE_TP_PREFLIGHT_OK',side,'ALGO_ID='+aid,'QTY='+str(qty),'TP='+str(t['tp']))
+          assert len(algos)==2,'UNEXPECTED_EXTRA_ALGO_ORDERS_FOR_BTCUSDC'
+          print('RESTORE_EXCHANGE_LEDGER_PREFLIGHT_OK=true')
+          print('RESTORE_NO_EXCHANGE_MUTATIONS=true')
+          PY_EXCHANGE
+
+          # Retrieve the exact immutable V4.3 production commit.
+          mkdir -p "$STAGE/src/futures-bot-v1"
+          curl -fsSL --retry 3 --max-time 120             "https://codeload.github.com/zhoujunejune/ZL-Trading-Bot-Matrix/tar.gz/$SHA"             -o "$STAGE/source.tar.gz"
+          tar -xzf "$STAGE/source.tar.gz" --strip-components=2 --wildcards             -C "$STAGE/src/futures-bot-v1" '*/futures-bot-v1/*'
+          for f in serve.py live_engine.py bot.py mtf_strategy.py live_control.py live_settings.py controls.py requirements.txt; do
+            test -s "$STAGE/src/futures-bot-v1/$f"
+          done
+          grep -Fq 'BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR' "$STAGE/src/futures-bot-v1/mtf_strategy.py"
+          grep -Fq 'TP_ONLY_MODE=True' "$STAGE/src/futures-bot-v1/live_engine.py"
+          grep -Fq 'SECOND_ENTRY_DISTANCE_PCT=6.5' "$STAGE/src/futures-bot-v1/live_engine.py"
+          grep -Fq 'THIRD_ENTRY_DISTANCE_PCT=8.5' "$STAGE/src/futures-bot-v1/live_engine.py"
+          /opt/zl-futures-bot/venv/bin/python -m pip install --disable-pip-version-check -q -r "$STAGE/src/futures-bot-v1/requirements.txt"
+          /opt/zl-futures-bot/venv/bin/python -m compileall -q "$STAGE/src/futures-bot-v1"
+          echo RESTORE_V43_SOURCE_COMPILE_OK=true
+          echo RESTORE_V43_STRATEGY_CONFIRMED=true
+          echo RESTORE_V43_TP_ONLY_CONFIRMED=true
+          echo RESTORE_ADD_ENTRY_6_5_8_5_CONFIRMED=true
+
+          # Pure JSON checks; do not load or mutate live state during preflight.
+          python3 - "$STATE" <<'PY_STATE'
+          import json,sys
+          s=json.load(open(sys.argv[1]))
+          assert set(s.get('live_positions',{}))=={'BTCUSDC:LONG','BTCUSDC:SHORT'}
+          assert s.get('pending') is None and s.get('halt') is False
+          for t in s['live_positions'].values():
+              assert t.get('exit_mode')=='TP_ONLY' and t.get('tp_algo_id')
+          print('RESTORE_LOCAL_V43_LEDGER_PREFLIGHT_OK=true')
+          PY_STATE
+          test "$(cat /var/lib/zl-futures-bot/live-sizing.json)" = '{"margin_usdc":6.5}'
+          echo RESTORE_LIVE_SIZING_PREFLIGHT=6.5_USDC
+
+          # Retain rollback copies of the accidental paper tree, unit, Caddy,
+          # and all relevant state files before changing the production runtime.
+          cp -a "$SRC" "$BACK/src-accidental-paper"
+          cp -p "$UNIT" "$BACK/service-unit-accidental"
+          cp -p "$CADDY" "$BACK/Caddyfile-before-restore"
+          for f in control.json live-control.json live-sizing.json btcusdc-live-state.json futures-state.json; do
+              if test -f "/var/lib/zl-futures-bot/$f"; then cp -p "/var/lib/zl-futures-bot/$f" "$BACK/$f"; fi
+          done
+          cp -a "$STAGE/src" "$APP/src.restore-staging"
+          mv "$SRC" "$BACK/src-current-moved"
+          mv "$APP/src.restore-staging" "$SRC"
+          chown -R root:root "$SRC"
+          echo RESTORE_V43_SOURCE_INSTALLED=true
+
+          # Restore the original service account ownership. No state file
+          # contents are rewritten; the paper futures-state.json remains archived.
+          chown -R zlbot:zlbot /var/lib/zl-futures-bot
+          chmod 0750 /var/lib/zl-futures-bot
+          test "$(stat -c '%U:%G' "$STATE")" = "zlbot:zlbot"
+          test "$(cat /var/lib/zl-futures-bot/live-sizing.json)" = '{"margin_usdc":6.5}'
+          echo RESTORE_STATE_OWNERSHIP_TO_ZLBOT=true
+          echo RESTORE_LIVE_SIZING_PRESERVED=6.5_USDC
+
+          # Original production V4.3 live unit. Service startup disarms NEW
+          # entries automatically; existing TP_ONLY positions continue reconciling.
+          cat >"$UNIT" <<'UNIT'
+          [Unit]
+          Description=ZL Futures Bot V1 - owner controlled REAL trading
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=simple
+          User=zlbot
+          Group=zlbot
+          WorkingDirectory=/opt/zl-futures-bot/src
+          Environment=MODE=live
+          Environment=ENABLE_LIVE_ENGINE=true
+          Environment=ALLOW_REAL_TRADING=I_ACCEPT_REAL_TRADING
+          Environment=DURABLE_STORAGE_CONFIRMED=YES
+          Environment=LIVE_CONTROL_FILE=/var/lib/zl-futures-bot/live-control.json
+          Environment=LIVE_STATE_FILE=/var/lib/zl-futures-bot/btcusdc-live-state.json
+          Environment=PAPER_BALANCE=200
+          Environment=SYMBOLS=BTCUSDC
+          Environment=LEVERAGE=30
+          Environment=RISK_FRACTION=0.25
+          Environment=MAX_MARGIN_FRACTION=1.0
+          Environment=PAPER_TAKER_FEE=0.0005
+          Environment=STATE_FILE=/var/lib/zl-futures-bot/live-state.json
+          Environment=CONTROL_FILE=/var/lib/zl-futures-bot/control.json
+          Environment=LIVE_SIZING_FILE=/var/lib/zl-futures-bot/live-sizing.json
+          EnvironmentFile=-/etc/zl-futures-bot-panel.env
+          Environment=PORT=10000
+          Environment=BIND_HOST=127.0.0.1
+          Environment=PUBLIC_ORIGIN=https://prediction.47-237-135-203.sslip.io
+          ExecStart=/opt/zl-futures-bot/venv/bin/python -u futures-bot-v1/serve.py
+          Restart=on-failure
+          RestartSec=30
+          StartLimitBurst=3
+          StartLimitIntervalSec=300
+          NoNewPrivileges=true
+          PrivateTmp=true
+          ProtectHome=true
+          ProtectSystem=strict
+          ReadWritePaths=/var/lib/zl-futures-bot
+          ProtectKernelTunables=true
+          ProtectKernelModules=true
+          ProtectControlGroups=true
+          CapabilityBoundingSet=
+          UMask=0077
+          MemoryMax=800M
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          chmod 0644 "$UNIT"
+
+          # Keep the PWA alias working, but route it to the restored original
+          # live service on port 10000 rather than the accidental paper port 13022.
+          python3 - "$CADDY" <<'PY_CADDY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]);s=p.read_text()
+          assert s.count('handle_path /futures/* {')==1,'ORIGINAL_FUTURES_ROUTE_NOT_UNIQUE'
+          a=s.index('handle_path /futures/* {')
+          end=s.index('}',a)
+          assert 'reverse_proxy 127.0.0.1:10000' in s[a:end],'ORIGINAL_FUTURES_ROUTE_UPSTREAM_DRIFT'
+          marker='handle_path /perpetual/* {'
+          assert s.count(marker)==1,'PWA_PERPETUAL_ROUTE_NOT_UNIQUE'
+          a=s.index(marker);end=s.index('}',a)
+          block=s[a:end]
+          assert 'reverse_proxy 127.0.0.1:13022' in block,'PWA_PERPETUAL_UPSTREAM_UNEXPECTED'
+          s=s[:a]+block.replace('127.0.0.1:13022','127.0.0.1:10000')+s[end:]
+          assert 'handle_path /event10/*' in s and 'reverse_proxy 127.0.0.1:13020' in s
+          assert 'reverse_proxy 127.0.0.1:13022' not in s
+          p.write_text(s)
+          print('RESTORE_FUTURES_ROUTE_10000=true')
+          print('RESTORE_PWA_PERPETUAL_ALIAS_TO_LIVE_10000=true')
+          print('RESTORE_EVENT10_ROUTES_PRESERVED=true')
+          PY_CADDY
+          caddy validate --config "$CADDY"
+          systemctl reload caddy
+          echo RESTORE_CADDY_VALIDATE_AND_RELOAD_OK=true
+          systemctl daemon-reload
+          systemctl enable zl-futures-bot-paper.service >/dev/null
+          systemctl restart zl-futures-bot-paper.service
+
+          ready=0
+          for n in $(seq 1 50); do
+              if curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:10000/healthz -o "$STAGE/health.json" 2>/dev/null; then ready=1; break; fi
+              sleep 2
+          done
+          test "$ready" = 1 || { journalctl -u zl-futures-bot-paper.service -n 100 --no-pager -o cat; exit 41; }
+
+          status_ok=0
+          for n in $(seq 1 30); do
+              if curl -fsS --max-time 8 http://127.0.0.1:10000/status -o "$STAGE/status.json" 2>/dev/null; then
+                  if /opt/zl-futures-bot/venv/bin/python - "$STAGE/status.json" <<'PY_STATUS'
+          import json,sys
+          s=json.load(open(sys.argv[1]))
+          assert s.get('mode')=='live'
+          assert s.get('liveEngineAvailable') is True
+          assert s.get('liveWorkerRunning') is True
+          assert s.get('liveWorkerError') is None
+          assert s.get('configuredSymbols')==['BTCUSDC']
+          assert s.get('liveTradingEnabled') is False
+          assert s.get('liveHalted') is False
+          assert s.get('pendingOrderUncertain') is False
+          assert len(s.get('livePositions') or [])==2
+          assert abs(float((s.get('liveSizing') or {}).get('margin_usdc') or 0)-6.5)<1e-9
+          print('RESTORE_STATUS_MODE=live')
+          print('RESTORE_LIVE_ENGINE_RUNNING=true')
+          print('RESTORE_LIVE_ENTRY_SWITCH=false')
+          print('RESTORE_EXISTING_POSITION_COUNT='+str(len(s['livePositions'])))
+          print('RESTORE_LIVE_MARGIN_USDC='+str(s['liveSizing']['margin_usdc']))
+          print('RESTORE_LIVE_HALT=false')
+          PY_STATUS
+                  then status_ok=1; break; fi
+              fi
+              sleep 2
+          done
+          test "$status_ok" = 1 || { journalctl -u zl-futures-bot-paper.service -n 100 --no-pager -o cat; exit 42; }
+
+          # Verify that live Binance quantity, average entry and original TP algos
+          # survived startup reconciliation unchanged. This endpoint is read-only.
+          python3 - <<'PY_POST'
+          import json,time,hmac,hashlib,urllib.parse,urllib.request
+          from decimal import Decimal
+          env={}
+          for line in open('/etc/zl-futures-bot-panel.env'):
+              line=line.strip()
+              if not line or line.startswith('#') or '=' not in line: continue
+              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
+          key=env['BINANCE_API_KEY'];secret=env['BINANCE_API_SECRET']
+          def get(path,params=None):
+              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
+              q=urllib.parse.urlencode(p);sig=hmac.new(secret.encode(),q.encode(),hashlib.sha256).hexdigest()
+              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+q+'&signature='+sig,
+                headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
+          s=json.load(open('/var/lib/zl-futures-bot/btcusdc-live-state.json'))
+          positions={p.get('positionSide'):p for p in get('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
+              if p.get('symbol')=='BTCUSDC' and abs(float(p.get('positionAmt') or 0))>0}
+          algos={str(a.get('algoId')):a for a in get('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})}
+          assert set(positions)=={'LONG','SHORT'}
+          for slot,side in (('BTCUSDC:LONG','LONG'),('BTCUSDC:SHORT','SHORT')):
+              t=s['live_positions'][slot];p=positions[side];a=algos[str(t['tp_algo_id'])]
+              assert Decimal(str(abs(float(p['positionAmt']))))==Decimal(str(abs(float(t['qty']))))
+              assert Decimal(str(p['entryPrice']))==Decimal(str(t['entry']))
+              assert a.get('orderType')=='TAKE_PROFIT_MARKET' and a.get('positionSide')==side
+              assert Decimal(str(a['triggerPrice']))==Decimal(str(t['tp']))
+          assert s.get('pending') is None and s.get('halt') is False
+          print('RESTORE_EXCHANGE_POSITIONS_UNCHANGED=true')
+          print('RESTORE_EXISTING_TP_ALGO_IDS_UNCHANGED=true')
+          print('RESTORE_NO_ORDERS_SUBMITTED_OR_CANCELLED=true')
+          PY_POST
+
+          test "$EVENT10_SIGNAL_BEFORE" = "$(systemctl show zl-event10-signal.service -p MainPID --value)"
+          test "$EVENT10_STREAM_BEFORE" = "$(systemctl show zl-event10-trade-stream.service -p MainPID --value)"
+          systemctl is-active --quiet zl-event10-signal.service
+          systemctl is-active --quiet zl-event10-trade-stream.service
+          echo RESTORE_EVENT10_PIDS_UNCHANGED=true
+          echo RESTORE_ORIGINAL_V43_PERPETUAL_SERVICE=true
+          echo RESTORE_EXISTING_POSITIONS_TP_ONLY_MANAGED=true
+          echo RESTORE_NEW_ENTRIES_DISABLED_AFTER_RESTART=true
+          echo RESTORE_BACKUP="$BACK"
+          cleanup
+          trap - EXIT
+          """
+          invoke=client.run_command(sw.RunCommandRequest(
+            region_id=REGION,instance_id=INSTANCE,name='restore-original-btcusdc-v43-tp-only',
+            type='RunShellScript',working_user='root',command_content=remote,timeout=900)).body.invoke_id
+          assert invoke,'RESTORE_CLOUD_COMMAND_NOT_SUBMITTED'
+          print('RESTORE_REMOTE_COMMAND_SUBMITTED=true',flush=True)
+          for _ in range(300):
+              time.sleep(2)
+              result=client.describe_invocation_result(sw.DescribeInvocationResultRequest(
+                region_id=REGION,instance_id=INSTANCE,invoke_id=invoke)).body.invocation_result
+              if not result or str(result.invocation_status) not in ('Success','Failed','Aborted',
+                'ExecutionTimeout','ExitCodeNonzero','ClientNotRunning','InstanceNotRunning'): continue
+              out=base64.b64decode(result.output or '').decode('utf8','replace')
+              print(out[-25000:])
+              assert str(result.invocation_status)=='Success' and int(result.exit_code or 0)==0,('RESTORE_REMOTE_FAILED',result.invocation_status)
+              required=('RESTORE_ORIGINAL_V43_PERPETUAL_SERVICE=true',
+                'RESTORE_EXISTING_POSITIONS_TP_ONLY_MANAGED=true',
+                'RESTORE_EXISTING_TP_ALGO_IDS_UNCHANGED=true',
+                'RESTORE_EVENT10_PIDS_UNCHANGED=true')
+              for marker in required: assert marker in out,('RESTORE_MARKER_MISSING',marker)
+              break
+          else: raise RuntimeError('PERPETUAL_RESTORE_RESULT_UNCONFIRMED')
+          PY
+      - name: Verify authenticated original live dashboard and Event10
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,json,os,urllib.request
+          auth=base64.b64encode(('zl:'+os.environ['ZL_PANEL_PASSWORD']).encode()).decode()
+          base='https://prediction.47-237-135-203.sslip.io'
+          def get(path):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Basic '+auth,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=20) as r:return r.read(600000)
+          status=json.loads(get('/futures/status'))
+          assert status.get('mode')=='live'
+          assert status.get('liveEngineAvailable') is True
+          assert status.get('liveWorkerRunning') is True
+          assert status.get('liveTradingEnabled') is False
+          assert len(status.get('livePositions') or [])==2
+          page=get('/futures/').decode('utf8','replace')
+          assert 'BTCUSDC' in page
+          alias=json.loads(get('/perpetual/status'))
+          assert alias.get('mode')=='live' and len(alias.get('livePositions') or [])==2
+          event=json.loads(get('/event10/api/status'))
+          assert event.get('ok') is True
+          print('PUBLIC_FUTURES_LIVE_ROUTE_OK=true')
+          print('PUBLIC_FUTURES_TP_ONLY_POSITIONS='+str(len(status['livePositions'])))
+          print('PUBLIC_PERPETUAL_ALIAS_POINTS_TO_LIVE=true')
+          print('PUBLIC_EVENT10_STATUS_OK=true')
+          PY
