@@ -83,6 +83,8 @@ V32频率优先：利用已收盘3分钟、5分钟价格变化与短中长周期
   <div class="metric"><small>AI代理准确率</small><strong id="aiBrainAccuracy">—</strong></div>
   <div class="metric"><small>方向覆盖率</small><strong id="aiBrainCoverage">—</strong></div>
   <div class="metric"><small>同轮规则准确率</small><strong id="aiRuleAccuracy">—</strong></div>
+  <div class="metric"><small>AI/规则冲突样本</small><strong id="aiConflictSamples">0</strong></div>
+  <div class="metric"><small>冲突时AI准确率</small><strong id="aiConflictAccuracy">—</strong></div>
  </div>
  <p class="sub" id="aiBrainReason">等待AI独立分析。</p>
  <p class="sub" id="aiBrainEvidence">多空证据与风险尚未生成。</p>
@@ -268,6 +270,8 @@ function renderAIBrain(ai){
  $("aiBrainAccuracy").textContent=typeof stats.accuracyPct==="number"?stats.accuracyPct.toFixed(1)+"%":"样本不足";
  $("aiBrainCoverage").textContent=typeof stats.coveragePct==="number"?stats.coveragePct.toFixed(1)+"%":"—";
  $("aiRuleAccuracy").textContent=typeof stats.ruleAccuracyPct==="number"?stats.ruleAccuracyPct.toFixed(1)+"%":"样本不足";
+ $("aiConflictSamples").textContent=String(stats.conflictSamples??0);
+ $("aiConflictAccuracy").textContent=typeof stats.conflictAiAccuracyPct==="number"?stats.conflictAiAccuracyPct.toFixed(1)+"%":"样本不足";
  $("aiBrainState").textContent=latest?.status==="LOCKED"?"已锁定":latest?.status||"等待预测";
  $("aiBrainReason").textContent=latest?.reason||"AI尚未完成第一轮独立预测。";
  $("aiBrainEvidence").textContent=latest?"看涨依据："+(latest.upCase||"—")+"；看跌依据："+(latest.downCase||"—")+"；风险："+(latest.risk||"—")+"；失效条件："+(latest.invalidation||"—"):"多空证据尚未生成。";
