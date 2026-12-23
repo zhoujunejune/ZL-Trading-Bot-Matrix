@@ -1,135 +1,163 @@
-name: Perpetual recovery config inspection read only
+name: Restore shared PWA to last successful perpetual release (static files only)
 on:
   push:
     branches: [recovery/perpetual-rollback-audit-20261224]
     paths: ['.github/workflows/perpetual-recovery-config-inspection.yml']
 permissions:
   contents: read
+concurrency:
+  group: perpetual-shared-pwa-static-restore
+  cancel-in-progress: false
 jobs:
-  inspect:
+  verify-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
       - uses: actions/setup-python@v5
         with: {python-version: '3.11'}
-      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
-      - name: Current host state, service/API, controls and Binance TP (strictly read-only)
+      - name: Verify exact historical PWA payload
+        run: |
+          python - <<'PY'
+          import subprocess
+          base='f4dade9181364b253541f97612e2f8d9a647e074'
+          for path in ('mobile-app/index.html','mobile-app/app.js'):
+              subprocess.run(['git','show',f'{base}:{path}'],check=True,stdout=subprocess.DEVNULL)
+          subprocess.run(['git','diff','--quiet',base,'HEAD','--','futures-bot-v1'],check=True)
+          subprocess.run(['git','diff','--quiet',base,'HEAD','--','event10-bot'],check=True)
+          print('RESTORE_SOURCE_COMMIT='+base)
+          print('PERPETUAL_BACKEND_UNCHANGED_FROM_BASELINE=true')
+          print('EVENT10_BACKEND_UNCHANGED_FROM_BASELINE=true')
+          PY
+          mkdir -p /tmp/pwa-restore
+          git show f4dade9181364b253541f97612e2f8d9a647e074:mobile-app/app.js > /tmp/pwa-restore/app.js
+          git show f4dade9181364b253541f97612e2f8d9a647e074:mobile-app/index.html > /tmp/pwa-restore/index.html
+          node --check /tmp/pwa-restore/app.js
+          python - <<'PY'
+          from pathlib import Path
+          h=Path('/tmp/pwa-restore/index.html').read_text()
+          j=Path('/tmp/pwa-restore/app.js').read_text()
+          assert 'id="panel-futures"' in h
+          assert 'id="panel-event10ai"' in h
+          assert '/futures/status' in j
+          assert '/event10/api/ai' in j
+          print('PERPETUAL_PANEL_PRESENT=true')
+          print('EVENT10_PANEL_PRESENT=true')
+          print('STATIC_PAYLOAD_VALID=true')
+          PY
+      - name: Install Alibaba SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Publish only index.html, app.js and version.json; no service/proxy/runtime changes
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
         run: |
           python - <<'PY'
-          import base64,os,time
+          import os,time,base64
           from alibabacloud_swas_open20200601.client import Client
-          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_swas_open20200601 import models as m
           from alibabacloud_tea_openapi import models as om
-          region='ap-southeast-1'
+          region='ap-southeast-1'; instance='bc690db99d43448ea0aed4b55547aafc'
+          sha='f4dade9181364b253541f97612e2f8d9a647e074'
           client=Client(om.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
             access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
-            region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
-          rows=client.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []
-          matches=[x for x in rows if x.get('InstanceId')=='bc690db99d43448ea0aed4b55547aafc' and x.get('PublicIpAddress')=='47.237.135.203' and x.get('Status')=='Running']
-          assert len(matches)==1,'TARGET_IDENTITY_NOT_UNIQUE_RUNNING'
+            endpoint='swas.ap-southeast-1.aliyuncs.com',region_id=region))
+          rows=client.list_instances(m.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []
+          match=[x for x in rows if x.get('InstanceId')==instance and x.get('Status')=='Running']
+          assert len(match)==1,'TARGET_INSTANCE_NOT_UNIQUE_RUNNING'
           remote=r"""#!/usr/bin/env bash
           set -Eeuo pipefail
-          echo HOST=$(hostname)
-          echo UTC=$(date -u +%FT%TZ)
-          echo SERVICE_BEGIN
-          systemctl show zl-futures-bot-paper.service -p LoadState -p ActiveState -p SubState -p MainPID -p User -p Group -p FragmentPath -p WorkingDirectory -p ExecStart --no-pager
-          echo SERVICE_END
-          echo ROUTES_BEGIN
-          grep -n -E 'handle_path /(futures|perpetual|event10)/|reverse_proxy 127.0.0.1:(10000|13020|13021|13022)' /etc/caddy/Caddyfile || true
-          echo ROUTES_END
-          echo EVENT10_SERVICES_BEGIN
-          for s in zl-event10-signal.service zl-event10-trade-stream.service; do
-            systemctl show "$s" -p LoadState -p ActiveState -p MainPID --no-pager || true
+          APP=/opt/zl-mobile-app
+          SHA=f4dade9181364b253541f97612e2f8d9a647e074
+          test -d "$APP"
+          test -f "$APP/index.html"
+          test -f "$APP/app.js"
+          STAGE="$(mktemp -d /tmp/perpetual-pwa-restore.XXXXXX)"
+          BACKUP="$(mktemp -d /tmp/perpetual-pwa-backup.XXXXXX)"
+          rollback(){ rc=$?; trap - ERR; for f in index.html app.js version.json; do if [ -f "$BACKUP/$f" ]; then cp -a "$BACKUP/$f" "$APP/.$f.restore"; mv -f "$APP/.$f.restore" "$APP/$f"; fi; done; rm -rf "$STAGE" "$BACKUP"; echo PWA_ROLLBACK_EXECUTED=true; exit "$rc"; }
+          trap rollback ERR
+          for f in index.html app.js; do
+            curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/ZL-Trading-Bot-Matrix/$SHA/mobile-app/$f" -o "$STAGE/$f"
           done
-          echo EVENT10_SERVICES_END
-          echo STATE_BEGIN
-          python3 - <<'PY2'
-          import json,os
+          python3 - "$STAGE" "$SHA" <<'PY2'
           from pathlib import Path
-          root=Path('/var/lib/zl-futures-bot')
-          for name in ('live-control.json','control.json','live-sizing.json','btcusdc-live-state.json','futures-state.json'):
-              p=root/name
-              if not p.exists():
-                  print('FILE',name,'MISSING'); continue
-              d=json.loads(p.read_text())
-              if name=='live-control.json':
-                  print('LIVE_CONTROL',json.dumps({k:d.get(k) for k in ('enabled','revision')}))
-              elif name=='control.json':
-                  print('CONTROL',json.dumps({k:d.get(k) for k in ('entry_enabled','emergency_stop','leverage','risk_fraction','max_margin_fraction')}))
-              elif name=='live-sizing.json':
-                  print('LIVE_SIZING',json.dumps({k:d.get(k) for k in ('margin_usdc',)}))
-              elif name=='btcusdc-live-state.json':
-                  pos=d.get('live_positions') or {}
-                  print('LIVE_LEDGER',json.dumps({'halt':d.get('halt'),'halt_reason':d.get('halt_reason'),'pending':d.get('pending'),'slots':list(pos)}))
-                  for slot,t in pos.items():
-                      print('LIVE_POSITION',json.dumps({'slot':slot,'qty':t.get('qty'),'entry':t.get('entry'),'tp':t.get('tp'),'tp_algo_id':t.get('tp_algo_id'),'exit_mode':t.get('exit_mode'),'entry_count':t.get('entry_count')}))
-              else:
-                  print('PAPER_STATE',json.dumps({'balance':d.get('balance'),'positions':len(d.get('paper_positions') or {}),'pending':d.get('pending')}))
+          import json,sys
+          p=Path(sys.argv[1]);sha=sys.argv[2]
+          h=(p/'index.html').read_text();j=(p/'app.js').read_text()
+          assert 'id="panel-futures"' in h
+          assert 'id="panel-event10ai"' in h
+          assert '/futures/status' in j
+          assert '/event10/api/ai' in j
+          (p/'version.json').write_text(json.dumps({'commit':sha,'updateType':'web','apkReinstallRequired':False},separators=(',',':')))
+          print('PWA_PAYLOAD_VALID=true')
           PY2
-          echo STATE_END
-          echo API_BEGIN
-          python3 - <<'PY2'
-          import json,urllib.request
-          for port in (10000,13022):
-              try:
-                  with urllib.request.urlopen(f'http://127.0.0.1:{port}/status',timeout=5) as r:
-                      d=json.load(r)
-                  out={k:d.get(k) for k in ('app','mode','strategy','strategyVersion','liveTradingEnabled','liveEngineAvailable','liveWorkerRunning','liveWorkerError','liveHalted','halted','pendingOrderUncertain','workerRunning','workerError','configuredSymbols','perSymbolPositionLimit','perDirectionPositionLimit','maxEntriesPerDirection','secondEntryDistancePct','thirdEntryDistancePct','addEntryDistanceRuleVersion')}
-                  out['marketStream']=d.get('marketStream') or d.get('marketHealth')
-                  out['livePositions']=d.get('livePositions') or d.get('positionDetails')
-                  out['liveSizing']=d.get('liveSizing')
-                  print('API',port,json.dumps(out,ensure_ascii=False))
-              except Exception as e: print('API_ERROR',port,type(e).__name__,str(e)[:180])
+          for f in index.html app.js version.json; do [ ! -f "$APP/$f" ] || cp -a "$APP/$f" "$BACKUP/$f"; done
+          for f in index.html app.js version.json; do install -o root -g root -m 0644 "$STAGE/$f" "$APP/.$f.new"; mv -f "$APP/.$f.new" "$APP/$f"; done
+          python3 - "$APP" "$SHA" <<'PY2'
+          from pathlib import Path
+          import json,sys
+          p=Path(sys.argv[1]);sha=sys.argv[2]
+          h=(p/'index.html').read_text();j=(p/'app.js').read_text()
+          assert 'id="panel-futures"' in h and 'id="panel-event10ai"' in h
+          assert '/futures/status' in j and '/event10/api/ai' in j
+          assert json.loads((p/'version.json').read_text())['commit']==sha
+          print('PWA_RESTORE_SHA='+sha)
           PY2
-          echo API_END
-          echo BINANCE_READONLY_BEGIN
-          python3 - <<'PY2'
-          import os,time,hmac,hashlib,urllib.parse,urllib.request,json
-          env={}
-          for line in open('/etc/zl-futures-bot-panel.env'):
-              line=line.strip()
-              if not line or line.startswith('#') or '=' not in line: continue
-              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
-          key=env.get('BINANCE_API_KEY','');secret=env.get('BINANCE_API_SECRET','')
-          assert key and secret,'BINANCE_READONLY_KEYS_MISSING'
-          def get(path,params=None):
-              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
-              q=urllib.parse.urlencode(p);sig=hmac.new(secret.encode(),q.encode(),hashlib.sha256).hexdigest()
-              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+q+'&signature='+sig,headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
-              with urllib.request.urlopen(req,timeout=18) as r:return json.load(r)
-          positions=get('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
-          active=[]
-          for p in positions if isinstance(positions,list) else []:
-              a=float(p.get('positionAmt') or 0)
-              if abs(a)>0: active.append({k:p.get(k) for k in ('symbol','positionSide','positionAmt','entryPrice','markPrice','unRealizedProfit')})
-          print('BINANCE_POSITIONS',json.dumps(active))
-          algos=get('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})
-          for a in algos if isinstance(algos,list) else []:
-              print('BINANCE_ALGO',json.dumps({k:a.get(k) for k in ('algoId','symbol','side','positionSide','orderType','triggerPrice','quantity','clientAlgoId','algoStatus')}))
-          print('BINANCE_READONLY_OK=true')
-          PY2
-          echo BINANCE_READONLY_END
-          echo LOG_TAIL_BEGIN
-          journalctl -u zl-futures-bot-paper.service -n 35 --no-pager -o cat
-          echo LOG_TAIL_END
+          trap - ERR
+          rm -rf "$STAGE" "$BACKUP"
+          echo PWA_STATIC_RESTORE_SUCCESS=true
+          echo ONLY_STATIC_FILES=index.html,app.js,version.json
+          echo NO_SYSTEMD_RESTART=true
+          echo NO_CADDY_CHANGE=true
+          echo NO_TRADING_LEDGER_OR_CONTROL_CHANGE=true
+          echo NO_EVENT10_BACKEND_OR_SERVICE_CHANGE=true
           """
-          q=client.run_command(sw.RunCommandRequest(region_id=region,instance_id=matches[0]['InstanceId'],
-            name='perpetual-current-state-readonly',type='RunShellScript',working_user='root',
-            command_content=remote,timeout=300))
-          invoke=q.body.invoke_id
-          assert invoke,'NO_INVOCATION_ID'
+          result=client.run_command(m.RunCommandRequest(region_id=region,instance_id=instance,
+            name='restore-shared-pwa-last-perpetual-release',type='RunShellScript',
+            working_user='root',command_content=remote,timeout=300))
+          invoke=result.body.invoke_id
+          assert invoke,'NO_CLOUD_ASSISTANT_INVOCATION'
           for _ in range(100):
-              time.sleep(2)
-              z=client.describe_invocation_result(sw.DescribeInvocationResultRequest(
-                region_id=region,instance_id=matches[0]['InstanceId'],invoke_id=invoke)).body.invocation_result
-              if not z or str(z.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero','ClientNotRunning','InstanceNotRunning'): continue
-              out=base64.b64decode(z.output or '').decode('utf8','replace')
-              print(out[-26000:])
-              assert str(z.invocation_status)=='Success' and int(z.exit_code or 0)==0,'READONLY_HOST_INSPECTION_FAILED'
-              assert 'BINANCE_READONLY_OK=true' in out,'BINANCE_READONLY_MISSING'
-              break
-          else: raise RuntimeError('READONLY_HOST_INSPECTION_TIMEOUT')
+            time.sleep(2)
+            item=client.describe_invocation_result(m.DescribeInvocationResultRequest(
+              region_id=region,instance_id=instance,invoke_id=invoke)).body.invocation_result
+            if not item: continue
+            status=str(item.invocation_status)
+            if status not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero','ClientNotRunning','InstanceNotRunning'): continue
+            raw=item.output or ''
+            try: raw=base64.b64decode(raw,validate=True).decode('utf8','replace')
+            except Exception: pass
+            print(raw[-10000:])
+            assert status=='Success' and int(item.exit_code or 0)==0,'PWA_STATIC_RESTORE_FAILED'
+            assert 'PWA_STATIC_RESTORE_SUCCESS=true' in raw,'PWA_STATIC_RESTORE_UNCONFIRMED'
+            break
+          else: raise RuntimeError('CLOUD_ASSISTANT_TIMEOUT')
+          PY
+      - name: Verify public PWA files match the restored commit
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os,base64,urllib.request,json
+          pw=os.environ.get('ZL_PANEL_PASSWORD','')
+          if not pw:
+              print('PUBLIC_AUTH_CHECK_NOT_CONFIGURED')
+              raise SystemExit(0)
+          base='https://prediction.47-237-135-203.sslip.io'
+          auth=base64.b64encode(('zl:'+pw).encode()).decode()
+          headers={'Authorization':'Basic '+auth,'Cache-Control':'no-cache'}
+          for path,markers in [
+            ('/app/',['id="panel-futures"','id="panel-event10ai"']),
+            ('/app/app.js',['/futures/status','/event10/api/ai']),
+            ('/app/version.json',['f4dade9181364b253541f97612e2f8d9a647e074'])]:
+              req=urllib.request.Request(base+path,headers=headers)
+              with urllib.request.urlopen(req,timeout=20) as res:
+                body=res.read(250000).decode('utf8','replace')
+                assert res.status==200
+              for marker in markers: assert marker in body,(path,marker)
+              print('PUBLIC_RESTORED_ASSET_OK='+path)
+          print('PUBLIC_PWA_RESTORE_VERIFIED=true')
           PY
