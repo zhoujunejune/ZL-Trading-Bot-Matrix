@@ -89,8 +89,12 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       return {status:"INVALID_SNAPSHOT"};
     const previous=rows.filter(x=>x.kind==="PREDICTION"&&x.createdAt<=observedAt)
       .sort((x,y)=>y.createdAt-x.createdAt)[0]||null;
-    if(previous&&observedAt-previous.createdAt<HORIZON_MS)
-      return {status:"ALREADY_LOCKED",prediction:previous};
+    if(previous&&observedAt-previous.createdAt<HORIZON_MS){
+      if(previous.status==="LOCKED")return {status:"ALREADY_LOCKED",prediction:previous};
+      // Failed/unavailable attempts are not forecasts. Retry after a short cooldown
+      // instead of freezing the AI lane for the full ten-minute horizon.
+      if(observedAt-previous.createdAt<60_000)return {status:"RETRY_BACKOFF",prediction:previous};
+    }
     const windowStart=observedAt;
     const id="ai10-"+observedAt;
     const prior=completedCases(rows,observedAt,24),learning=profile(prior);
@@ -119,7 +123,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         response_format:{type:"json_object"},thinking:{type:"disabled"},max_tokens:2048,temperature:0.2};
       const response=await fetcher("https://api.deepseek.com/chat/completions",{method:"POST",
         headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
-        signal:AbortSignal.timeout(35000),body:JSON.stringify(body)});
+        signal:AbortSignal.timeout(60000),body:JSON.stringify(body)});
       if(!response.ok)throw Error("DEEPSEEK_HTTP_"+response.status);
       const payload=await response.json(),choice=payload?.choices?.[0];
       if(choice?.finish_reason!=="stop")throw Error("AI_RESPONSE_INCOMPLETE_"+clamp(choice?.finish_reason||"UNKNOWN",32));
