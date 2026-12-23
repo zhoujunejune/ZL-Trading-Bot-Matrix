@@ -1,4 +1,3 @@
-# Fresh read-only confirmation after EVENT10-triggered perpetual paper installer incident.
 name: Perpetual recovery config inspection read only
 on:
   push:
@@ -9,12 +8,12 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/setup-python@v5
         with: {python-version: '3.11'}
       - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
-      - name: Inspect only previous runtime configuration and state metadata
+      - name: Current host state, service/API, controls and Binance TP (strictly read-only)
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
@@ -23,81 +22,114 @@ jobs:
           import base64,os,time
           from alibabacloud_swas_open20200601.client import Client
           from alibabacloud_swas_open20200601 import models as sw
-          from alibabacloud_tea_openapi import models as api
+          from alibabacloud_tea_openapi import models as om
           region='ap-southeast-1'
-          c=Client(api.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+          client=Client(om.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
             access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
             region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
-          rows=[x for x in (c.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []) if x.get('PublicIpAddress')=='47.237.135.203']
-          assert len(rows)==1 and rows[0].get('Status')=='Running'
-          remote=r"""#!/bin/bash
+          rows=client.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []
+          matches=[x for x in rows if x.get('InstanceId')=='bc690db99d43448ea0aed4b55547aafc' and x.get('PublicIpAddress')=='47.237.135.203' and x.get('Status')=='Running']
+          assert len(matches)==1,'TARGET_IDENTITY_NOT_UNIQUE_RUNNING'
+          remote=r"""#!/usr/bin/env bash
           set -Eeuo pipefail
-          ROOT=/opt/zl-futures-bot/src.previous/futures-bot-v1
-          echo USER_STATE_BEGIN
-          id zlbot; id zl-futures
-          echo USER_STATE_END
-          echo CODE_CONFIG_BEGIN
-          grep -n -E 'STATE_FILE|LIVE_CONTROL_FILE|SYMBOLS=|MODE=|PORT=|RISK_FRACTION|MAX_MARGIN|DAILY_LOSS|LEVERAGE|STRATEGY_VERSION|VERSION=' "$ROOT/bot.py" "$ROOT/live_engine.py" "$ROOT/serve.py" "$ROOT/live_control.py" 2>/dev/null | head -160 || true
-          echo CODE_CONFIG_END
-          echo CURRENT_ENV_FILE_BEGIN
-          if test -r /etc/zl-futures-bot-panel.env; then
-            while IFS= read -r line; do
-              case "$line" in *=*) key=${line%%=*}; case "$key" in *KEY*|*SECRET*|*PASS*|*TOKEN*) echo "$key=[REDACTED]";; *) echo "$line";; esac;; esac
-            done </etc/zl-futures-bot-panel.env
-          else echo ENV_FILE_MISSING; fi
-          echo CURRENT_ENV_FILE_END
-          echo LIVE_SIZING_BEGIN
-          if test -f /var/lib/zl-futures-bot/live-sizing.json; then cat /var/lib/zl-futures-bot/live-sizing.json; else echo MISSING; fi
-          echo LIVE_SIZING_END
-          echo CONTROL_FILES_BEGIN
-          for f in /var/lib/zl-futures-bot/control.json /var/lib/zl-futures-bot/live-control.json; do
-            echo FILE="$f"; stat -c 'SIZE=%s MTIME=%y OWNER=%U:%G MODE=%a' "$f"; cat "$f"
+          echo HOST=$(hostname)
+          echo UTC=$(date -u +%FT%TZ)
+          echo SERVICE_BEGIN
+          systemctl show zl-futures-bot-paper.service -p LoadState -p ActiveState -p SubState -p MainPID -p User -p Group -p FragmentPath -p WorkingDirectory -p ExecStart --no-pager
+          echo SERVICE_END
+          echo ROUTES_BEGIN
+          grep -n -E 'handle_path /(futures|perpetual|event10)/|reverse_proxy 127.0.0.1:(10000|13020|13021|13022)' /etc/caddy/Caddyfile || true
+          echo ROUTES_END
+          echo EVENT10_SERVICES_BEGIN
+          for s in zl-event10-signal.service zl-event10-trade-stream.service; do
+            systemctl show "$s" -p LoadState -p ActiveState -p MainPID --no-pager || true
           done
-          echo CONTROL_FILES_END
-          echo LIVE_LEDGER_FIELDS_BEGIN
+          echo EVENT10_SERVICES_END
+          echo STATE_BEGIN
           python3 - <<'PY2'
-          import json
-          p='/var/lib/zl-futures-bot/btcusdc-live-state.json'
-          s=json.load(open(p))
-          print('top_keys',sorted(s.keys()))
-          print('halt',s.get('halt'),'halt_reason',s.get('halt_reason'),'pending',s.get('pending'))
-          print('position_keys',list((s.get('live_positions') or {}).keys()))
-          for key,v in (s.get('live_positions') or {}).items():
-              if not isinstance(v,dict): continue
-              print('position',key,{k:v.get(k) for k in ('symbol','side','positionSide','qty','entry','stop','tp','at','algo_ids','entryCount','avgEntryPrice','quantity') if k in v})
+          import json,os
+          from pathlib import Path
+          root=Path('/var/lib/zl-futures-bot')
+          for name in ('live-control.json','control.json','live-sizing.json','btcusdc-live-state.json','futures-state.json'):
+              p=root/name
+              if not p.exists():
+                  print('FILE',name,'MISSING'); continue
+              d=json.loads(p.read_text())
+              if name=='live-control.json':
+                  print('LIVE_CONTROL',json.dumps({k:d.get(k) for k in ('enabled','revision')}))
+              elif name=='control.json':
+                  print('CONTROL',json.dumps({k:d.get(k) for k in ('entry_enabled','emergency_stop','leverage','risk_fraction','max_margin_fraction')}))
+              elif name=='live-sizing.json':
+                  print('LIVE_SIZING',json.dumps({k:d.get(k) for k in ('margin_usdc',)}))
+              elif name=='btcusdc-live-state.json':
+                  pos=d.get('live_positions') or {}
+                  print('LIVE_LEDGER',json.dumps({'halt':d.get('halt'),'halt_reason':d.get('halt_reason'),'pending':d.get('pending'),'slots':list(pos)}))
+                  for slot,t in pos.items():
+                      print('LIVE_POSITION',json.dumps({'slot':slot,'qty':t.get('qty'),'entry':t.get('entry'),'tp':t.get('tp'),'tp_algo_id':t.get('tp_algo_id'),'exit_mode':t.get('exit_mode'),'entry_count':t.get('entry_count')}))
+              else:
+                  print('PAPER_STATE',json.dumps({'balance':d.get('balance'),'positions':len(d.get('paper_positions') or {}),'pending':d.get('pending')}))
           PY2
-          echo LIVE_LEDGER_FIELDS_END
-          echo TP_ONLY_RUNTIME_ARTIFACT_SEARCH_BEGIN
-          grep -R -a -n -m 2 -E 'futures_live_entry_tp_only|BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY' /opt/zl-futures-bot /usr/local/lib/python3.10 /opt/zl-futures-bot/venv 2>/dev/null | head -100 || true
-          echo PYTHON_BYTECODE_STRINGS_BEGIN
-          find /opt/zl-futures-bot/src.previous -type f -name '*.pyc' -print -exec sh -c 'strings "$1" | grep -E "futures_live_entry_tp_only|BTCUSDC_SCALP_V4_3|live-sizing" | head -10' _ {} \; 2>/dev/null | head -120 || true
-          echo PYTHON_BYTECODE_STRINGS_END
-          echo OPT_ROOT_DIRS_BEGIN
-          find /opt -maxdepth 3 -type d -printf '%p %TY-%Tm-%TdT%TH:%TM:%TS\\n' 2>/dev/null | sort | head -180
-          echo OPT_ROOT_DIRS_END
-          echo TP_ONLY_SOURCE_CHECK_BEGIN
-          grep -R -n -E 'futures_live_entry_tp_only|live-sizing.json|margin_usdc|strategyVersion|BTCUSDC_SCALP_V4_3' "$ROOT" 2>/dev/null | head -180 || true
-          echo TP_ONLY_SOURCE_CHECK_END
-          echo ENVIRONMENT_FILE_KEYS
-          if test -r /etc/zl-futures-bot-panel.env; then cut -d= -f1 /etc/zl-futures-bot-panel.env | sort -u; fi
-          echo OLD_ENGINE_STATE_FILE_REFERENCES
-          grep -n -E 'STATE_FILE|STATE_FILE=|btc.*live.*state|live-sizing' "$ROOT/bot.py" "$ROOT/live_engine.py" "$ROOT/serve.py" 2>/dev/null | head -100
-          echo PREVIOUS_VENV_OWNER
-          stat -c '%n %U:%G %a %y' /opt/zl-futures-bot/venv /opt/zl-futures-bot/src.previous
+          echo STATE_END
+          echo API_BEGIN
+          python3 - <<'PY2'
+          import json,urllib.request
+          for port in (10000,13022):
+              try:
+                  with urllib.request.urlopen(f'http://127.0.0.1:{port}/status',timeout=5) as r:
+                      d=json.load(r)
+                  out={k:d.get(k) for k in ('app','mode','strategy','strategyVersion','liveTradingEnabled','liveEngineAvailable','liveWorkerRunning','liveWorkerError','liveHalted','halted','pendingOrderUncertain','workerRunning','workerError','configuredSymbols','perSymbolPositionLimit','perDirectionPositionLimit','maxEntriesPerDirection','secondEntryDistancePct','thirdEntryDistancePct','addEntryDistanceRuleVersion')}
+                  out['marketStream']=d.get('marketStream') or d.get('marketHealth')
+                  out['livePositions']=d.get('livePositions') or d.get('positionDetails')
+                  out['liveSizing']=d.get('liveSizing')
+                  print('API',port,json.dumps(out,ensure_ascii=False))
+              except Exception as e: print('API_ERROR',port,type(e).__name__,str(e)[:180])
+          PY2
+          echo API_END
+          echo BINANCE_READONLY_BEGIN
+          python3 - <<'PY2'
+          import os,time,hmac,hashlib,urllib.parse,urllib.request,json
+          env={}
+          for line in open('/etc/zl-futures-bot-panel.env'):
+              line=line.strip()
+              if not line or line.startswith('#') or '=' not in line: continue
+              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
+          key=env.get('BINANCE_API_KEY','');secret=env.get('BINANCE_API_SECRET','')
+          assert key and secret,'BINANCE_READONLY_KEYS_MISSING'
+          def get(path,params=None):
+              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
+              q=urllib.parse.urlencode(p);sig=hmac.new(secret.encode(),q.encode(),hashlib.sha256).hexdigest()
+              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+q+'&signature='+sig,headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=18) as r:return json.load(r)
+          positions=get('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
+          active=[]
+          for p in positions if isinstance(positions,list) else []:
+              a=float(p.get('positionAmt') or 0)
+              if abs(a)>0: active.append({k:p.get(k) for k in ('symbol','positionSide','positionAmt','entryPrice','markPrice','unRealizedProfit')})
+          print('BINANCE_POSITIONS',json.dumps(active))
+          algos=get('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})
+          for a in algos if isinstance(algos,list) else []:
+              print('BINANCE_ALGO',json.dumps({k:a.get(k) for k in ('algoId','symbol','side','positionSide','orderType','triggerPrice','quantity','clientAlgoId','algoStatus')}))
+          print('BINANCE_READONLY_OK=true')
+          PY2
+          echo BINANCE_READONLY_END
+          echo LOG_TAIL_BEGIN
+          journalctl -u zl-futures-bot-paper.service -n 35 --no-pager -o cat
+          echo LOG_TAIL_END
           """
-          q=c.run_command(sw.RunCommandRequest(region_id=region,instance_id=rows[0]['InstanceId'],
-            name='perpetual-recovery-config-inspect',type='RunShellScript',
-            working_user='root',command_content=remote,timeout=120))
+          q=client.run_command(sw.RunCommandRequest(region_id=region,instance_id=matches[0]['InstanceId'],
+            name='perpetual-current-state-readonly',type='RunShellScript',working_user='root',
+            command_content=remote,timeout=300))
           invoke=q.body.invoke_id
-          assert invoke
-          for _ in range(70):
-            time.sleep(2)
-            x=c.describe_invocation_result(sw.DescribeInvocationResultRequest(
-              region_id=region,instance_id=rows[0]['InstanceId'],invoke_id=invoke)).body.invocation_result
-            if not x or str(x.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero'):continue
-            out=base64.b64decode(x.output or '').decode('utf8','replace')
-            print(out[-13000:])
-            assert str(x.invocation_status)=='Success' and int(x.exit_code or 0)==0
-            break
-          else:raise RuntimeError('RECOVERY_INSPECTION_UNCONFIRMED')
+          assert invoke,'NO_INVOCATION_ID'
+          for _ in range(100):
+              time.sleep(2)
+              z=client.describe_invocation_result(sw.DescribeInvocationResultRequest(
+                region_id=region,instance_id=matches[0]['InstanceId'],invoke_id=invoke)).body.invocation_result
+              if not z or str(z.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero','ClientNotRunning','InstanceNotRunning'): continue
+              out=base64.b64decode(z.output or '').decode('utf8','replace')
+              print(out[-26000:])
+              assert str(z.invocation_status)=='Success' and int(z.exit_code or 0)==0,'READONLY_HOST_INSPECTION_FAILED'
+              assert 'BINANCE_READONLY_OK=true' in out,'BINANCE_READONLY_MISSING'
+              break
+          else: raise RuntimeError('READONLY_HOST_INSPECTION_TIMEOUT')
           PY
