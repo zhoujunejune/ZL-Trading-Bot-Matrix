@@ -21,6 +21,73 @@ test -d "$APP_DIR" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 31; }
 test -f "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 32; }
 grep -Fq 'handle_path /app/*' "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 33; }
 grep -Fq 'root * /opt/zl-mobile-app' "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 34; }
+# Keep the original EVENT10 routes untouched; ensure only the restored live futures API
+# is routed through /futures/* to the real service on loopback port 10000.
+python3 - "$CADDY" <<'PY'
+from pathlib import Path
+import os, re, shutil, sys, tempfile
+path=Path(sys.argv[1])
+source=path.read_text()
+lines=source.splitlines()
+starts=[i for i,line in enumerate(lines) if line.strip()=="handle_path /futures/* {"]
+if len(starts)>1:
+    raise SystemExit("MOBILE_FUTURES_PROXY_DUPLICATE_ABORT")
+desired=[
+    "  handle_path /futures/* {",
+    "    reverse_proxy 127.0.0.1:10000",
+    "  }",
+]
+changed=False
+if starts:
+    start=starts[0]
+    end=None
+    for i in range(start+1,len(lines)):
+        if lines[i].strip()=="}":
+            end=i
+            break
+    if end is None:
+        raise SystemExit("MOBILE_FUTURES_PROXY_BLOCK_UNCLOSED")
+    current=lines[start:end+1]
+    if [x.strip() for x in current] != [x.strip() for x in desired]:
+        # Replace only the /futures handler; every other site handler remains byte-for-byte.
+        indent=lines[start][:len(lines[start])-len(lines[start].lstrip())]
+        replacement=[indent+desired[0].strip(),indent+"  reverse_proxy 127.0.0.1:10000",indent+"}"]
+        lines=lines[:start]+replacement+lines[end+1:]
+        changed=True
+else:
+    app=next((i for i,line in enumerate(lines) if line.strip()=="handle_path /app/* {"),None)
+    if app is None:
+        raise SystemExit("MOBILE_APP_HANDLER_NOT_FOUND_FOR_FUTURES_PROXY")
+    indent=lines[app][:len(lines[app])-len(lines[app].lstrip())]
+    block=[indent+desired[0].strip(),indent+"  reverse_proxy 127.0.0.1:10000",indent+"}"]
+    lines=lines[:app]+block+lines[app:]
+    changed=True
+if changed:
+    backup=path.with_name("Caddyfile.pre-futures-proxy-repair")
+    if not backup.exists():
+        shutil.copy2(path,backup)
+    fd,tmp=tempfile.mkstemp(prefix=".Caddyfile.futures.",dir=str(path.parent))
+    try:
+        with os.fdopen(fd,"w") as stream:
+            stream.write("\n".join(lines)+"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp,path.stat().st_mode & 0o777)
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+print("MOBILE_FUTURES_PROXY_PRESENT=true")
+print("MOBILE_FUTURES_PROXY_CHANGED="+str(changed).lower())
+PY
+if grep -Fq 'handle_path /futures/*' "$CADDY" && grep -A2 -F 'handle_path /futures/*' "$CADDY" | grep -Fq 'reverse_proxy 127.0.0.1:10000'; then
+  caddy validate --config "$CADDY"
+  if grep -Fq 'MOBILE_FUTURES_PROXY_CHANGED=true' /dev/null; then :; fi
+  echo MOBILE_FUTURES_PROXY_TARGET=127.0.0.1:10000
+else
+  echo MOBILE_FUTURES_PROXY_VERIFY_FAILED
+  exit 36
+fi
 BEFORE_FUTURES_PID="$(systemctl show -p MainPID --value zl-futures-bot-paper.service 2>/dev/null || true)"
 test -n "$BEFORE_FUTURES_PID" && test "$BEFORE_FUTURES_PID" != "0" || { echo MOBILE_APP_TRADING_WORKER_NOT_ACTIVE; exit 35; }
 STAGE="$(mktemp -d /tmp/zl-mobile-app-stage.XXXXXXXX)"
