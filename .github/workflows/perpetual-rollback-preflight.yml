@@ -63,7 +63,7 @@ jobs:
           systemctl show zl-futures-bot-paper.service -p LoadState -p ActiveState -p SubState -p MainPID -p FragmentPath -p ExecStart -p EnvironmentFiles --no-pager || true
           echo SERVICE_STATUS_END
           echo RECENT_BACKUPS_BEGIN
-          find /var/backups -maxdepth 3 ( -iname '*futures*' -o -iname '*caddy*' -o -iname '*mobile*' ) -printf '%p %TY-%Tm-%TdT%TH:%TM:%TS\n' 2>/dev/null | sort | tail -100
+          find /var/backups -maxdepth 3 -type f -print 2>/dev/null | sort | tail -150
           echo RECENT_BACKUPS_END
           echo CADDY_PERPETUAL_BLOCK_BEGIN
           grep -n -B4 -A12 -E 'perpetual|zl-mobile|reverse_proxy 127.0.0.1:13022' /etc/caddy/Caddyfile || true
