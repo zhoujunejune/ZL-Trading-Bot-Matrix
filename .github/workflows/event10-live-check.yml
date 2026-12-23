@@ -17,7 +17,7 @@ jobs:
       - name: Verify live AI configuration, first forecast and App bundle
         env:
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
-          EXPECTED_APP_SHA: f5dcf533acd930b0782d782cd646492de59a99f3
+          EXPECTED_APP_SHA: f39c81f43f15dbe362c8448ebccd835e5f558daa
         run: |
           python - <<'PY'
           import base64,json,os,time,urllib.request
@@ -34,7 +34,7 @@ jobs:
               _,raw=get('/event10/api/status')
               status=json.loads(raw)
               ai=status.get('aiBrain') or {}
-              if ai.get('latest') is not None:
+              if ai.get('latest') is not None and ai['latest'].get('status')=='LOCKED':
                   break
               time.sleep(5)
           assert status and status.get('ok') is True
