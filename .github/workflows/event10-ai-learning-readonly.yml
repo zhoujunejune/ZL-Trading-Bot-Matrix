@@ -47,6 +47,8 @@ jobs:
               'lessonAssessments':latest.get('lessonAssessments')
             },
             'model':data.get('model'),
+            'lastError':data.get('lastError'),
+            'lastCallAt':data.get('lastCallAt'),
             'predictions':stats.get('predictions'),
             'settled':stats.get('settled'),
             'decided':stats.get('decided'),
@@ -63,6 +65,7 @@ jobs:
               'failureLearningMode':memory.get('failureLearningMode'),
               'failureLearning':memory.get('failureLearning'),
               'journalRecords':data.get('memory',{}).get('journalRecords'),
+              'lastWriteAt':data.get('memory',{}).get('lastWriteAt'),
               'settledCases':data.get('memory',{}).get('settledCases'),
               'similarCasesRetrieved':data.get('memory',{}).get('similarCasesRetrieved'),
               'lastPredictionSimilarCases':data.get('memory',{}).get('lastPredictionSimilarCases'),
@@ -82,6 +85,9 @@ jobs:
           latest=history[0] if history else (data.get('latest') or {})
           print('EVENT10_AI_LATEST_PROMPT_VERSION='+str(latest.get('promptVersion')))
           print('EVENT10_AI_LATEST_LESSON_COUNT='+str(latest.get('failureLessonCount')))
+          print('EVENT10_AI_LAST_ERROR='+str(data.get('lastError')))
+          print('EVENT10_AI_JOURNAL_RECORDS='+str(memory.get('journalRecords')))
+          print('EVENT10_AI_LAST_WRITE_AT='+str(memory.get('lastWriteAt')))
           print('EVENT10_AI_FAILURE_LESSONS_STORED='+str(failure.get('lessonsStored')))
           print('EVENT10_AI_FAILURE_REVIEWS_PENDING='+str(failure.get('failedPredictionsPendingReview')))
           print('EVENT10_AI_FAILURE_REVIEW_DRAIN_MODE=BACKGROUND_SETTLEMENT_POLL_30S_THROTTLE')
