@@ -53,7 +53,7 @@ function parseAnswer(raw){
 }
 export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fetch}={}){
   const file=String(env.EVENT10_AI_JOURNAL_FILE||"/var/lib/zl-event10/ai-brain-v1.ndjson");
-  let rows=readJournal(file),busy=false,lastError=null,lastCallAt=null;
+  let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null;
   const append=row=>{appendJournal(file,row);rows.push(row);};
   const stats=()=>{
     const preds=rows.filter(x=>x.kind==="PREDICTION");
@@ -64,13 +64,22 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const ruleRows=rows.filter(x=>x.kind==="RULE_COMPARISON"&&x.ruleDirection);
     const agrees=ruleRows.filter(x=>x.aiDirection===x.ruleDirection);
     const conflicts=ruleRows.filter(x=>x.aiDirection&&x.aiDirection!==x.ruleDirection);
+    const comparable=ruleRows.map(r=>({r,o:outcomes.get(r.predictionId)})).filter(x=>x.o);
+    const ruleDecided=comparable.filter(x=>["UP","DOWN"].includes(x.r.ruleDirection));
+    const ruleHits=ruleDecided.filter(x=>x.r.ruleDirection===x.o.actual).length;
+    const agreementSettled=comparable.filter(x=>x.r.aiDirection===x.r.ruleDirection);
+    const conflictSettled=comparable.filter(x=>x.r.aiDirection!==x.r.ruleDirection);
     const accuracy=a=>{const d=a.filter(x=>x.p.direction==="UP"||x.p.direction==="DOWN");return d.length?round(d.filter(x=>x.o.correct===true).length*100/d.length,2):null;};
     return {predictions:preds.length,settled:settled.length,decided:decided.length,wait:preds.filter(x=>x.direction==="WAIT").length,
       accuracyPct:decided.length?round(hits*100/decided.length,2):null,
       coveragePct:settled.length?round(decided.length*100/settled.length,2):null,
       up:{samples:decided.filter(x=>x.p.direction==="UP").length,hits:decided.filter(x=>x.p.direction==="UP"&&x.o.correct).length},
       down:{samples:decided.filter(x=>x.p.direction==="DOWN").length,hits:decided.filter(x=>x.p.direction==="DOWN"&&x.o.correct).length},
-      ruleComparisons:ruleRows.length,agreeSamples:agrees.length,conflictSamples:conflicts.length,
+      ruleComparisons:ruleRows.length,ruleSettled:ruleDecided.length,
+      ruleAccuracyPct:ruleDecided.length?round(ruleHits*100/ruleDecided.length,2):null,
+      agreeSamples:agrees.length,conflictSamples:conflicts.length,
+      agreementAccuracyPct:agreementSettled.length?round(agreementSettled.filter(x=>x.r.aiDirection===x.o.actual).length*100/agreementSettled.length,2):null,
+      conflictAiAccuracyPct:conflictSettled.length?round(conflictSettled.filter(x=>x.r.aiDirection===x.o.actual).length*100/conflictSettled.length,2):null,
       officialEventContractResultsAvailable:false,
       metric:"BTCUSDT public index proxy movement at +600s; not official event-contract settlement or PnL"};
   };
@@ -130,10 +139,12 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     }finally{busy=false;}
   }
   async function settleExpired(){
+    if(settling)return 0;
+    settling=true;
+    try{
     const pending=rows.filter(x=>x.kind==="PREDICTION"&&!rows.some(o=>o.kind==="OUTCOME"&&o.predictionId===x.id)&&
       clock()>=x.expiresAt&&clock()<=x.expiresAt+15000);
     if(!pending.length)return 0;
-    try{
       const r=await fetcher("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT",
         {signal:AbortSignal.timeout(2500),headers:{Accept:"application/json"}});
       if(!r.ok)throw Error("AI_PROXY_SETTLEMENT_HTTP_"+r.status);
@@ -152,6 +163,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       }
       return count;
     }catch(e){lastError=clamp(e?.message,160);return 0;}
+    }finally{settling=false;}
   }
   function recordRuleComparison(predictionId,ruleDirection){
     const p=rows.find(x=>x.kind==="PREDICTION"&&x.id===predictionId);
