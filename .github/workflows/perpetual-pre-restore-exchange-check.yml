@@ -1,0 +1,92 @@
+name: Perpetual pre-restore Binance reconciliation read only
+on:
+  push:
+    branches: [recovery/perpetual-rollback-audit-20261224]
+    paths: ['.github/workflows/perpetual-pre-restore-exchange-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Read Binance positions and TP algo IDs from existing host; never place/cancel orders
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          region='ap-southeast-1'
+          c=Client(api.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+            access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
+            region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          rows=[x for x in (c.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []) if x.get('PublicIpAddress')=='47.237.135.203']
+          assert len(rows)==1 and rows[0].get('Status')=='Running'
+          remote=r"""#!/usr/bin/env bash
+          set -Eeuo pipefail
+          python3 - <<'PY2'
+          import os,time,hmac,hashlib,urllib.parse,urllib.request,json
+          env={}
+          for line in open('/etc/zl-futures-bot-panel.env'):
+              line=line.strip()
+              if not line or line.startswith('#') or '=' not in line: continue
+              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
+          key=env.get('BINANCE_API_KEY','');secret=env.get('BINANCE_API_SECRET','')
+          assert key and secret,'BINANCE_READONLY_KEYS_MISSING'
+          def signed(path,params=None):
+              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
+              query=urllib.parse.urlencode(p)
+              sig=hmac.new(secret.encode(),query.encode(),hashlib.sha256).hexdigest()
+              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+query+'&signature='+sig,
+                headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=18) as response:return json.load(response)
+          positions=signed('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
+          active=[]
+          for p in positions if isinstance(positions,list) else []:
+              amt=float(p.get('positionAmt',0))
+              if abs(amt)>0:
+                  active.append({'symbol':p.get('symbol'),'positionSide':p.get('positionSide'),
+                    'positionAmt':amt,'entryPrice':p.get('entryPrice'),'markPrice':p.get('markPrice'},
+                    'unRealizedProfit':p.get('unRealizedProfit')})
+          print('EXCHANGE_ACTIVE_POSITIONS='+json.dumps(active,separators=(',',':')))
+          algos=signed('/fapi/v1/algoOpenOrders',{'symbol':'BTCUSDC'})
+          print('EXCHANGE_OPEN_ALGO_COUNT='+str(len(algos) if isinstance(algos,list) else -1))
+          if isinstance(algos,list):
+              for a in algos:
+                  print('EXCHANGE_ALGO='+json.dumps({k:a.get(k) for k in ('algoId','symbol','side','positionSide','orderType','algoType','triggerPrice','closePosition','quantity','clientAlgoId','algoStatus')},separators=(',',':')))
+          print('BINANCE_CHECK_READ_ONLY=true')
+          PY2
+          python3 - <<'PY2'
+          import json
+          s=json.load(open('/var/lib/zl-futures-bot/btcusdc-live-state.json'))
+          for k,p in (s.get('live_positions') or {}).items():
+              print('LOCAL_TRACKED_POSITION='+json.dumps({'key':k,'symbol':p.get('symbol'),
+                'positionSide':p.get('positionSide'),'side':p.get('side'),'qty':p.get('qty'),
+                'entry':p.get('entry'),'tp':p.get('tp'),'algo_ids':p.get('algo_ids')},separators=(',',':')))
+          PY2
+          """
+          q=c.run_command(sw.RunCommandRequest(region_id=region,instance_id=rows[0]['InstanceId'],
+            name='perpetual-pre-restore-exchange-readonly',type='RunShellScript',
+            working_user='root',command_content=remote,timeout=180))
+          invoke=q.body.invoke_id; assert invoke
+          for _ in range(75):
+            time.sleep(2)
+            x=c.describe_invocation_result(sw.DescribeInvocationResultRequest(
+              region_id=region,instance_id=rows[0]['InstanceId'],invoke_id=invoke)).body.invocation_result
+            if not x or str(x.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero'):continue
+            out=base64.b64decode(x.output or '').decode('utf8','replace')
+            print(out[-14000:])
+            assert str(x.invocation_status)=='Success' and int(x.exit_code or 0)==0
+            assert 'BINANCE_CHECK_READ_ONLY=true' in out
+            break
+          else:raise RuntimeError('EXCHANGE_CHECK_UNCONFIRMED')
+          PY
