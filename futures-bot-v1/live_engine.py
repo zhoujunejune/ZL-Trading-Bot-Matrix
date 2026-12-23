@@ -1891,3 +1891,5 @@ def snapshot(worker,quotes):
       "note":"Real trading: exchange fills and protection are authoritative; displayed PnL is estimated."}
 
 # Keep this exact source revision paired with the entry-only UI regression tests.
+
+# Production recovery redeploy trigger 2026-12-23; no runtime behavior change.
