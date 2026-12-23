@@ -104,6 +104,46 @@ test("memory retrieval excludes outcomes observed at or after the current decisi
   assert.match(sent,/严格早于本次决策且已结算的记忆：\[\]/);
 });
 
+
+test("AI status exposes timestamped history, rolling accuracy, calibration and similar-case memory",async t=>{
+ let current=1_800_000_000_000;
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
+  EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
+ const fetcher=async(url,options)=>{
+  if(url.includes("api.deepseek.com"))return new Response(JSON.stringify({
+   choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200});
+  return new Response(JSON.stringify({symbol:"BTCUSDT",time:current,indexPrice:"90100"}),{status:200});
+ };
+ const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
+ const snapshot={ruleEvidence:{trendScore:.5,spotPriceAction:{oneMinuteBps:4,threeMinuteBps:10,fiveMinuteBps:15},
+  timeframes:{"1m":{available:true,trend:"UP"},"2m":{available:true,trend:"UP"},
+   "5m":{available:true,trend:"UP"},"15m":{available:true,trend:"UP"},
+   "30m":{available:true,trend:"UP"}}}};
+ const first=await brain.predict({snapshot,price:90000,observedAt:current,ruleDirection:null});
+ assert.equal(first.status,"LOCKED");
+ current+=600100;
+ assert.equal(await brain.settleExpired(),1);
+ const second=await brain.predict({snapshot,price:90100,observedAt:current,ruleDirection:"DOWN"});
+ assert.equal(second.status,"LOCKED");
+ assert.equal(second.prediction.regime,"BULL_TREND");
+ assert.equal(second.prediction.similarCaseIds.length,1);
+ const status=brain.status();
+ assert.equal(status.history.length,2);
+ assert.equal(status.history[0].id,second.prediction.id);
+ assert.equal(status.history[0].createdAt,current);
+ assert.equal(status.memory.lastPredictionMemoryCases,1);
+ assert.equal(status.memory.lastPredictionSimilarCases,1);
+ assert.equal(status.stats.accuracyPct,100);
+ assert.equal(status.stats.rolling["20"].accuracyPct,100);
+ assert.equal(status.stats.byDirection.UP.accuracyPct,100);
+ assert.equal(status.stats.confidenceBuckets.find(x=>x.label==="70-80").samples,1);
+ assert.equal(status.stats.byRegime.BULL_TREND.decided,1);
+ assert.equal(status.stats.learningReview.automaticChanges,false);
+ assert.equal(status.memory.automaticModelOrPromptChanges,false);
+});
+
 test("AI retries after a failed attempt cooldown instead of locking out the full ten-minute window",async t=>{
   let calls=0;
   const x=fixture(t,{fetcher:async(url,options)=>{
