@@ -441,7 +441,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
           officialEventContractResult:false});
         count++;
       }
-      if(count>0)await reviewPendingFailures(clock(),2);
+      if(count>0)await reviewPendingFailures(clock()+1,2);
       return count;
     }catch(e){lastError=clamp(e?.message,160);return 0;}
     finally{settling=false;}
