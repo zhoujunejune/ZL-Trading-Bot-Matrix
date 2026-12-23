@@ -92,6 +92,7 @@ jobs:
           print('EVENT10_AI_FAILURE_REVIEWS_PENDING='+str(failure.get('failedPredictionsPendingReview')))
           print('EVENT10_AI_FAILURE_REVIEW_DRAIN_MODE=BACKGROUND_SETTLEMENT_POLL_30S_THROTTLE')
           print('EVENT10_AI_POSTMORTEM_SCHEMA=CHECKLIST_OPTIONAL_DERIVED_FROM_AI_EVIDENCE')
+          print('EVENT10_AI_RETRY_POLICY=IMMEDIATE_RETRY_FOR_FIXED_CHECKLIST_SCHEMA_ONLY')
           print('EVENT10_AI_FAILURE_LESSON_FOLLOWUP_SAMPLES='+str(failure.get('followupSamples')))
           print('EVENT10_AI_FAILURE_LESSON_REPEAT_COUNT='+str(failure.get('similarFailureRepeats')))
           print('EVENT10_AI_LEARNING_READONLY_OK=true')
