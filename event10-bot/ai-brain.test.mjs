@@ -188,7 +188,7 @@ test("AI retries after a failed attempt cooldown instead of locking out the full
 
 test("learning review detects weak accuracy, directional skew and WAIT opportunity cost and feeds the next prompt",async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const now=1_800_000_000_000,rows=[];
+ let now=1_800_000_000_000;const rows=[];
  for(let i=0;i<18;i++){
   const side=i<3?"UP":"DOWN",correct=[0,3,4,5,6,7,8].includes(i);
   const id="learn-"+i,createdAt=now-(30-i)*600_000;
