@@ -321,9 +321,7 @@ test("settlement polling reviews already-settled failures even when no forecast 
  const reflection={errorType:"COUNTERTREND_REVERSAL_MISREAD",
   marketContext:"空头背景中出现短线反弹并形成向上反转。",
   rootCause:"过度依赖高周期下跌背景，忽视短周期反转已经获得价格确认。",
-  missedEvidence:"一分钟与三分钟涨幅转正，价格重新站回短周期结构支撑。",
   correctiveLesson:"空头背景不代表只能做空；出现短周期价格反转时必须重新比较多空证据。",
-  nextTimeChecklist:"检查一分和三分价格变化、关键均线收复情况，以及反弹是否获得成交量确认。",
   applicabilityTags:["BEAR_TREND","COUNTERTREND"],confidence:.79};
  const fetcher=async(url,options)=>{
   assert.ok(url.includes("api.deepseek.com"));
@@ -339,4 +337,7 @@ test("settlement polling reviews already-settled failures even when no forecast 
  assert.equal(state.stats.failureLearning.lessonsStored,1);
  assert.equal(state.stats.failureLearning.failedPredictionsPendingReview,0);
  assert.equal(state.stats.failureLearning.lessons[0].errorType,"COUNTERTREND_REVERSAL_MISREAD");
+ assert.deepEqual(state.stats.failureLearning.lessons[0].fallbackFields,["missedEvidence","nextTimeChecklist"]);
+ assert.match(state.stats.failureLearning.lessons[0].missedEvidence,/AI未明确指出/);
+ assert.match(state.stats.failureLearning.lessons[0].nextTimeChecklist,/空头背景不代表只能做空/);
 });
