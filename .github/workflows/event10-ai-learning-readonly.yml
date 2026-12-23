@@ -1,0 +1,61 @@
+name: EVENT10 AI learning diagnostics read only
+
+on:
+  push:
+    branches:
+      - deploy/event10-new-aliyun-20261206
+    paths:
+      - ".github/workflows/event10-ai-learning-readonly.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-learning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read the live EVENT10 AI learning review (GET only)
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,json,os,urllib.request
+          base='https://prediction.47-237-135-203.sslip.io'
+          token=base64.b64encode(('zl:'+os.environ['ZL_PANEL_PASSWORD']).encode()).decode()
+          req=urllib.request.Request(base+'/event10/api/ai',headers={
+              'Authorization':'Basic '+token,'Cache-Control':'no-store'})
+          with urllib.request.urlopen(req,timeout=20) as response:
+              data=json.load(response)
+          assert data.get('ok') is True and data.get('enabled') is True
+          stats=data.get('stats') or {}
+          review=stats.get('learningReview') or {}
+          diagnostic=review.get('diagnostic') or {}
+          report={
+            'enabled':data.get('enabled'),
+            'model':data.get('model'),
+            'predictions':stats.get('predictions'),
+            'settled':stats.get('settled'),
+            'decided':stats.get('decided'),
+            'accuracyPct':stats.get('accuracyPct'),
+            'byDirection':stats.get('byDirection'),
+            'rolling':stats.get('rolling'),
+            'waitOpportunityCost':stats.get('waitOpportunityCost'),
+            'reviewStatus':review.get('status'),
+            'recommendations':review.get('recommendations'),
+            'diagnostic':diagnostic,
+            'memory':{
+              'journalRecords':data.get('memory',{}).get('journalRecords'),
+              'settledCases':data.get('memory',{}).get('settledCases'),
+              'similarCasesRetrieved':data.get('memory',{}).get('similarCasesRetrieved'),
+              'lastPredictionSimilarCases':data.get('memory',{}).get('lastPredictionSimilarCases'),
+              'automaticModelOrPromptChanges':data.get('memory',{}).get('automaticModelOrPromptChanges')
+            },
+            'safety':{'writesPerformed':False,'futuresApiCalled':False,'futuresServiceTouched':False}
+          }
+          print('EVENT10_AI_LEARNING_LIVE_REPORT_BEGIN')
+          print(json.dumps(report,ensure_ascii=False,indent=2))
+          print('EVENT10_AI_LEARNING_LIVE_REPORT_END')
+          assert isinstance(review.get('recommendations'),list)
+          print('EVENT10_AI_LEARNING_READONLY_OK=true')
+          PY
