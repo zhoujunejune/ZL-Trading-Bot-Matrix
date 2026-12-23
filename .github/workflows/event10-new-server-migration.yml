@@ -31,8 +31,9 @@ jobs:
             node --check "event10-bot/$f"
           done
           node --test event10-bot/v23-reversal-quality.test.mjs event10-bot/alert-watch.test.mjs event10-bot/microstructure-signals.test.mjs event10-bot/ai-brain.test.mjs
-      - name: Verify independent AI brain and no order-execution path
+      - name: Verify independent AI brain, installer and no order-execution path
         run: |
+          bash -n event10-bot/install_fresh_aliyun.sh
           python3 - <<'PY'
           from pathlib import Path
           s=Path('event10-bot/manual-engine.mjs').read_text()
@@ -41,6 +42,9 @@ jobs:
           assert 'aiBrain.settleExpired()' in s
           assert 'aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M"' in s
           assert 'aiPrimaryDecision:true' in s
+          installer=Path("event10-bot/install_fresh_aliyun.sh").read_text()
+          assert 'chown zl-event10:zl-event10 "$AI_JOURNAL"' in installer
+          assert 'chmod 0600 "$AI_JOURNAL"' in installer
           assert 'autoTradingEnabled:false' in s
           assert 'executionAvailable:false' in s
           brain=Path('event10-bot/ai-brain.mjs').read_text()
