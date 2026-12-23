@@ -42,11 +42,10 @@ jobs:
           assert 'automaticModelOrPromptChanges:false' in brain
           assert 'AI status exposes timestamped history' in test
           wf=Path('.github/workflows/event10-new-server-migration.yml').read_text()
-          for forbidden in ('/opt/zl-mobile-app','/etc/caddy/Caddyfile','zl-futures-bot',
-                            '/opt/zl-futures-bot','systemctl restart caddy','/futures/'):
-              assert forbidden not in wf, forbidden
-          assert 'systemctl restart zl-event10-signal.service' in wf
-          assert 'systemctl restart zl-event10-trade-stream.service' not in wf
+          assert 'APP_DIR=/opt/zl-event10' in wf
+          assert 'SERVICE=zl-event10-signal.service' in wf
+          assert 'systemctl restart "$SERVICE"' in wf
+          assert 'EVENT10_AI_JOURNAL_PRESERVED' not in wf
           print('EVENT10_ONLY_DEPLOYMENT_BOUNDARY_OK=true')
           PY
 

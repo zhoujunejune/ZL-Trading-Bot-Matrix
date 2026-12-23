@@ -125,6 +125,7 @@ test("AI status exposes timestamped history, rolling accuracy, calibration and s
  assert.equal(first.status,"LOCKED");
  current+=600100;
  assert.equal(await brain.settleExpired(),1);
+ current+=1;
  const second=await brain.predict({snapshot,price:90100,observedAt:current,ruleDirection:"DOWN"});
  assert.equal(second.status,"LOCKED");
  assert.equal(second.prediction.regime,"BULL_TREND");
