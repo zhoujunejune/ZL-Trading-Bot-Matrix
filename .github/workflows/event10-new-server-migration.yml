@@ -35,7 +35,7 @@ jobs:
           import re
           brain=Path('event10-bot/ai-brain.mjs').read_text()
           test=Path('event10-bot/ai-brain.test.mjs').read_text()
-          assert 'EVENT10_AI_BRAIN_V3_FAILURE_LEARNING' in brain
+          assert 'EVENT10_AI_BRAIN_V4_CONTEXT_AND_CALIBRATION' in brain
           assert 'FAILURE_LESSON' in brain
           assert 'reviewPendingFailures' in brain
           assert 'retrievedFailureLessons' in brain
@@ -140,7 +140,7 @@ jobs:
           if(s.ok!==true||s.enabled!==true||!s.memory||!Array.isArray(s.history)||!s.stats?.rolling||
              !s.memory.failureLearning||s.memory.failureLessonRetrieval!=='FAILED_CASE_FEATURE_SIMILARITY_TOP5'||
              !s.stats.failureLearning)
-            throw Error('EVENT10_AI_V3_FAILURE_LEARNING_STATUS_SCHEMA_INVALID');
+            throw Error('EVENT10_AI_V4_FAILURE_LEARNING_STATUS_SCHEMA_INVALID');
           if(s.realOrderPlaced!==false||s.officialEventContractResultsAvailable!==false)
             throw Error('EVENT10_AI_V2_SAFETY_FLAGS_INVALID');
           console.log('EVENT10_AI_V2_STATUS_OK=true');
