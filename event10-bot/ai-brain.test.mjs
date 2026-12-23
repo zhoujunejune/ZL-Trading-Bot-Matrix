@@ -295,3 +295,45 @@ test("each settled AI failure creates a structured lesson that is recalled and a
  assert.equal(final.accuracyAfterUse,100);
  assert.equal(final.repeatFailureCount,0);
 });
+
+
+test("settlement polling reviews already-settled failures even when no forecast is waiting for settlement",async t=>{
+ const now=1_800_000_000_000;
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-drain-failures-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const prediction={kind:"PREDICTION",id:"queued-failure-1",createdAt:now-1_200_000,
+  expiresAt:now-600_000,direction:"DOWN",confidence:.71,regime:"BEAR_TREND",
+  reason:"短线跌势仍在延续，因此判断未来十分钟继续下跌。",
+  decisiveEvidence:"五分钟和十五分钟均线仍然向下，卖方动能保持。",
+  risk:"反弹可能形成快速反转。",
+  invalidation:"价格重新站回关键均线并连续收稳。",
+  featureVector:{trendScore:-.4,oneMinuteBps:-5,threeMinuteBps:-12,fiveMinuteBps:-20,
+   upFrames:0,downFrames:5,bullVotes:0,bearVotes:3}};
+ const outcome={kind:"OUTCOME",predictionId:prediction.id,observedAt:now-599_000,
+  recordedAt:now-598_900,actual:"UP",correct:false,changePct:.12,
+  source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",officialEventContractResult:false};
+ const file=path.join(dir,"memory.ndjson");
+ fs.writeFileSync(file,[prediction,outcome].map(x=>JSON.stringify(x)).join("\n")+"\n");
+ let reflectionCalls=0;
+ const reflection={errorType:"COUNTERTREND_REVERSAL_MISREAD",
+  marketContext:"空头背景中出现短线反弹并形成向上反转。",
+  rootCause:"过度依赖高周期下跌背景，忽视短周期反转已经获得价格确认。",
+  missedEvidence:"一分钟与三分钟涨幅转正，价格重新站回短周期结构支撑。",
+  correctiveLesson:"空头背景不代表只能做空；出现短周期价格反转时必须重新比较多空证据。",
+  nextTimeChecklist:"检查一分和三分价格变化、关键均线收复情况，以及反弹是否获得成交量确认。",
+  applicabilityTags:["BEAR_TREND","COUNTERTREND"],confidence:.79};
+ const fetcher=async(url,options)=>{
+  assert.ok(url.includes("api.deepseek.com"));
+  reflectionCalls++;
+  return new Response(JSON.stringify({choices:[{finish_reason:"stop",
+    message:{content:JSON.stringify(reflection)}}]}),{status:200});
+ };
+ const brain=createEvent10AIBrain({env:{DEEPSEEK_API_KEY:"test-key",
+  DEEPSEEK_MODEL:"deepseek-v4-pro",EVENT10_AI_JOURNAL_FILE:file},clock:()=>now,fetcher});
+ assert.equal(await brain.settleExpired(),0);
+ assert.equal(reflectionCalls,1);
+ const state=brain.status();
+ assert.equal(state.stats.failureLearning.lessonsStored,1);
+ assert.equal(state.stats.failureLearning.failedPredictionsPendingReview,0);
+ assert.equal(state.stats.failureLearning.lessons[0].errorType,"COUNTERTREND_REVERSAL_MISREAD");
+});
