@@ -313,8 +313,10 @@ test("settlement polling reviews already-settled failures even when no forecast 
  const outcome={kind:"OUTCOME",predictionId:prediction.id,observedAt:now-599_000,
   recordedAt:now-598_900,actual:"UP",correct:false,changePct:.12,
   source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",officialEventContractResult:false};
+ const failedAttempt={kind:"FAILURE_LESSON_ATTEMPT",predictionId:prediction.id,
+  attemptedAt:now-1000,nextRetryAt:now+600000,error:"AI_FAILURE_REVIEW_FIELD_INVALID_nextTimeChecklist"};
  const file=path.join(dir,"memory.ndjson");
- fs.writeFileSync(file,[prediction,outcome].map(x=>JSON.stringify(x)).join("\n")+"\n");
+ fs.writeFileSync(file,[prediction,outcome,failedAttempt].map(x=>JSON.stringify(x)).join("\n")+"\n");
  let reflectionCalls=0;
  const reflection={errorType:"COUNTERTREND_REVERSAL_MISREAD",
   marketContext:"空头背景中出现短线反弹并形成向上反转。",

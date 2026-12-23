@@ -140,7 +140,8 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     if(rows.some(x=>x.kind==="FAILURE_LESSON"&&x.predictionId===p.id))return true;
     const attempts=rows.filter(x=>x.kind==="FAILURE_LESSON_ATTEMPT"&&x.predictionId===p.id);
     const latestAttempt=attempts.at(-1);
-    if(latestAttempt&&latestAttempt.nextRetryAt>clock())return false;
+    const retryableAfterSchemaFix=latestAttempt?.error==="AI_FAILURE_REVIEW_FIELD_INVALID_nextTimeChecklist";
+    if(latestAttempt&&latestAttempt.nextRetryAt>clock()&&!retryableAfterSchemaFix)return false;
     if(attempts.length>=6)return false;
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
     if(!key){append({kind:"FAILURE_LESSON_ATTEMPT",predictionId:p.id,attemptedAt:clock(),
@@ -201,7 +202,8 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         const latestAttempt=attempts.at(-1);
         return o&&o.correct===false&&finite(p.createdAt)&&p.createdAt<asOf&&
           !rows.some(l=>l.kind==="FAILURE_LESSON"&&l.predictionId===p.id)&&
-          attempts.length<6&&(!latestAttempt||latestAttempt.nextRetryAt<=now);
+          attempts.length<6&&(!latestAttempt||latestAttempt.nextRetryAt<=now||
+            latestAttempt.error==="AI_FAILURE_REVIEW_FIELD_INVALID_nextTimeChecklist");
       }).sort((a,b)=>a.createdAt-b.createdAt).slice(0,limit);
     let reviewed=0;
     for(const p of pending){if(await reviewFailure(p,outcomes.get(p.id)))reviewed++;}
