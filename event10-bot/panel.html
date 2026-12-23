@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0c1421"><title>海派事件合约 · BTC 10分钟纯规则信号</title>
+<meta name="theme-color" content="#0c1421"><title>海派事件合约 · BTC 10分钟AI主脑</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,"PingFang SC",sans-serif}
 *{box-sizing:border-box}
@@ -34,7 +34,7 @@ th{color:#a9c6e7}
 @media(max-width:700px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}button.primary{width:100%}}
 </style></head><body><main>
 <nav aria-label="应用导航"><a href="/app/">海派事件合约 App</a><a href="/event10/" class="active" aria-current="page">十分钟信号详情</a></nav>
-<h1>海派事件合约 · BTC 十分钟纯规则信号</h1>
+<h1>海派事件合约 · BTC 十分钟AI主脑</h1>
 <p class="sub">BTCUSDT · V40 反弹识别优化 · 12秒扫描 · 最多3条/10分钟</p>
 <div class="notice">
 <strong>仅做信号，不会执行交易。</strong>
@@ -52,7 +52,7 @@ V32频率优先：利用已收盘3分钟、5分钟价格变化与短中长周期
  </div>
  <div id="quickReason" class="signal-reason">综合六周期K线及实时价格；早期反转、重复信号、数据过期或每10分钟已达3条时不发新信号。</div>
  <p class="sub">后台每12秒检查实时指数价；滚动10分钟最多3条（手动自动共用）。同向信号至少相隔120秒，且须有新2分钟已收盘K线；每条均在600秒后核验。</p>
- <p class="sub" id="quickTimestamp">方向由原规则给出；不调用AI，也不会再因AI超时取消信号。</p>
+ <p class="sub" id="quickTimestamp">规则方向独立运行；AI主脑另行判断，不受规则是否发信号限制。</p>
 <p class="sub" id="feedFreshness" aria-live="polite">正在核实1/2/5/10/15/30分钟K线和实时指数报价…</p>
 </div>
 <p class="sub">自动每12秒扫描；防止同一行情12秒连发3条。滚动10分钟最多3条，每条独立锁定指数代理价并在600秒后核验。</p>
@@ -61,7 +61,7 @@ V32频率优先：利用已收盘3分钟、5分钟价格变化与短中长周期
 <div class="row"><h2>完整分析详情（本轮 / 最近一轮）</h2><span class="status" id="phase">未开始</span></div>
 <div class="grid">
 <div class="metric"><small>信号锁定指数价（非订单Strike）</small><strong id="openPrice">—</strong></div>
-<div class="metric"><small>最终规则方向</small><strong id="direction">—</strong></div>
+<div class="metric"><small>规则引擎方向</small><strong id="direction">—</strong></div>
 <div class="metric"><small>距参考期限</small><strong id="remaining">—</strong></div>
 <div class="metric"><small>信号后10分钟指数价</small><strong id="closePrice">—</strong></div>
 </div>
@@ -73,7 +73,21 @@ V32频率优先：利用已收盘3分钟、5分钟价格变化与短中长周期
 <div class="metric"><small>公开行情验证结果</small><strong id="result">—</strong></div>
 </div>
 <p class="sub" id="reason">等待行情检查。</p>
-<p class="sub" id="aiStatus" aria-live="polite">AI 调用：已停止，纯规则判断。</p>
+<p class="sub" id="aiStatus" aria-live="polite">AI主脑状态读取中…</p>
+<div class="card" id="aiBrainCard" style="margin:12px 0;padding:14px;background:#f7fbff">
+ <div class="row"><h2>AI 独立主决策</h2><span class="status" id="aiBrainState">等待预测</span></div>
+ <div class="grid">
+  <div class="metric"><small>AI方向</small><strong id="aiBrainDirection">—</strong></div>
+  <div class="metric"><small>模型置信度</small><strong id="aiBrainConfidence">—</strong></div>
+  <div class="metric"><small>已结算样本</small><strong id="aiBrainSamples">0</strong></div>
+  <div class="metric"><small>AI代理准确率</small><strong id="aiBrainAccuracy">—</strong></div>
+  <div class="metric"><small>方向覆盖率</small><strong id="aiBrainCoverage">—</strong></div>
+  <div class="metric"><small>同轮规则准确率</small><strong id="aiRuleAccuracy">—</strong></div>
+ </div>
+ <p class="sub" id="aiBrainReason">等待AI独立分析。</p>
+ <p class="sub" id="aiBrainEvidence">多空证据与风险尚未生成。</p>
+ <p class="sub">AI预测与规则信号分开记录；准确率仅按BTCUSDT公开指数代理涨跌核验，不是事件合约官方结算或真实收益。WAIT计入覆盖率，不计入方向准确率。</p>
+</div>
 <div id="analysisDetail" class="sub" style="padding:10px 2px"></div>
 <div class="row" style="margin-top:12px"><h2>本轮辅助行情数据覆盖情况</h2><button type="button" class="secondary" id="checkDataSources">检查实时数据接口</button></div>
 <p id="featureSummary" class="sub">采用币安已收盘1/5/15/30分钟K线，按真实1分钟K线合成2/10分钟；多周期趋势综合评分，当前指数价实时参与判断。</p>
@@ -244,6 +258,21 @@ const isCurrentStrategyRecord=s=>!!s&&(
  s.strategyVersion===SIGNAL_VERSION||
  s.decisionReviewVersion===SIGNAL_VERSION||
  s.ruleChecks?.strategyVersion===SIGNAL_VERSION);
+function renderAIBrain(ai){
+ const latest=ai?.latest,stats=ai?.stats||{};
+ const direction=latest?.direction||"WAIT";
+ $("aiBrainDirection").textContent=direction==="UP"?"看涨 UP":direction==="DOWN"?"看跌 DOWN":"观望 WAIT";
+ $("aiBrainDirection").className=direction==="UP"?"good":direction==="DOWN"?"bad":"yellow";
+ $("aiBrainConfidence").textContent=Number.isFinite(latest?.confidence)?(latest.confidence*100).toFixed(1)+"%":"—";
+ $("aiBrainSamples").textContent=String(stats.decided??0)+" / "+String(stats.settled??0);
+ $("aiBrainAccuracy").textContent=typeof stats.accuracyPct==="number"?stats.accuracyPct.toFixed(1)+"%":"样本不足";
+ $("aiBrainCoverage").textContent=typeof stats.coveragePct==="number"?stats.coveragePct.toFixed(1)+"%":"—";
+ $("aiRuleAccuracy").textContent=typeof stats.ruleAccuracyPct==="number"?stats.ruleAccuracyPct.toFixed(1)+"%":"样本不足";
+ $("aiBrainState").textContent=latest?.status==="LOCKED"?"已锁定":latest?.status||"等待预测";
+ $("aiBrainReason").textContent=latest?.reason||"AI尚未完成第一轮独立预测。";
+ $("aiBrainEvidence").textContent=latest?"看涨依据："+(latest.upCase||"—")+"；看跌依据："+(latest.downCase||"—")+"；风险："+(latest.risk||"—")+"；失效条件："+(latest.invalidation||"—"):"多空证据尚未生成。";
+ $("aiStatus").textContent=ai?.configured?"DeepSeek独立主脑已配置；按10分钟周期自主判断，规则引擎仅作对照。":"DeepSeek凭据尚未在事件合约服务确认；AI会安全降级为WAIT。";
+}
 function display(d){
  const audit=d.scanDiagnostics?.lastHour;
  const names={trend5m:"5分钟趋势",trend1m:"1分钟趋势",momentum:"3分钟动量",structure:"K线形态",volume:"成交量",rsi:"RSI范围",persistence15m:"15分钟趋势",bounceGuard:"反弹风险",FILTERED_NO_EDGE:"多项筛选",V17_MIN_SIGNAL_GAP:"10分钟间隔",V16_RECENT_LOSSES_PAUSE:"连续失误暂停",DATA_ERROR:"数据过期"};
@@ -270,6 +299,7 @@ function display(d){
    (recent.checkedAt??recent.openedAt??0)>=(old?.modelFinishedAt??old?.openedAt??0);
  const s=currentActive||(recentIsLatest?recent:(old||recent||null));
  active=currentActive;
+ renderAIBrain(d.aiBrain);
  $("engine").textContent=d.configured?"方向分析已启用":"行情服务暂不可用";
  $("engine").className="status "+(d.configured?"good":"bad");
  $("start").disabled=inflight||!d.configured; // Manual joins background scan
