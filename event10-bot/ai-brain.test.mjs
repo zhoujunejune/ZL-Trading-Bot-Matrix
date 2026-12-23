@@ -148,7 +148,7 @@ test("AI status exposes timestamped history, rolling accuracy, calibration and s
 
 test("learning diagnostics expose Brier calibration, feature agreement and rolling drift without changing the model",async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
- const now=1_800_000_000_000,rows=[];
+ let now=1_800_000_000_000;const rows=[];
  for(let i=0;i<40;i++){
   const id="synthetic-"+i,createdAt=now-(40-i)*600_000;
   rows.push({kind:"PREDICTION",id,createdAt,expiresAt:createdAt+600_000,direction:"UP",confidence:.8,regime:"BULL_TREND",
@@ -218,8 +218,8 @@ test("learning review detects weak accuracy, directional skew and WAIT opportuni
  assert.ok(codes.includes("DIRECTION_SAMPLE_IMBALANCE"));
  assert.ok(codes.includes("WAIT_OPPORTUNITY_COST"));
  assert.equal(review.status,"DEGRADED");
- const nextAt=now+600_001;
- await brain.predict({snapshot:{price:90000},price:90000,observedAt:nextAt,ruleDirection:null});
+ now+=600_001;
+ await brain.predict({snapshot:{price:90000},price:90000,observedAt:now,ruleDirection:null});
  assert.match(sent,/生产表现与退化诊断/);
  assert.match(sent,/LOW_DIRECTION_ACCURACY/);
  assert.match(sent,/最近失败案例/);
