@@ -37,6 +37,7 @@ jobs:
           assert 'import json, subprocess, time, urllib.request' in p
           assert "for tf in ('5m','15m','1h','4h')" in p
           assert 'LIVE_OWNER_SWITCH_IS_ON_ABORT_REDEPLOY' in Path('futures-bot-v1/install_aliyun.sh').read_text()
+          assert 'chown -R zlbot:zlbot /var/lib/zl-futures-bot' in Path('futures-bot-v1/install_aliyun.sh').read_text()
           assert 'PRODUCTION_RELEASE_SHA_VERIFIED=true' in p
           assert 'PRODUCTION_STRATEGY_VERSION_VERIFIED=' in p
           print('BACKEND_SAFE_DEPLOY_GUARDS_PASS')
