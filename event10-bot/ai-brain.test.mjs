@@ -242,7 +242,6 @@ test("each settled AI failure creates a structured lesson that is recalled and a
   rootCause:"过度放大短时回落，把上涨趋势中的正常整理误判为方向反转。",
   missedEvidence:"十五分钟和三十分钟趋势仍然向上，短周期回落尚未破坏关键结构。",
   correctiveLesson:"短周期回落不能单独推翻高周期趋势，必须先确认结构破坏或反转证据。",
-  nextTimeChecklist:"再次做空前检查十五分钟与三十分钟结构、回落是否放量、关键低点是否被有效跌破。",
   applicabilityTags:["BULL_TREND","COUNTERTREND"],confidence:.82};
  const fetcher=async(url,options)=>{
   if(url.includes("api.deepseek.com")){
@@ -278,6 +277,8 @@ test("each settled AI failure creates a structured lesson that is recalled and a
  const lesson=learned.stats.failureLearning.lessons[0];
  assert.equal(lesson.errorType,"TREND_CONTEXT_MISREAD");
  assert.match(lesson.correctiveLesson,/高周期趋势/);
+ assert.match(lesson.nextTimeChecklist,/下次复核/);
+ assert.match(lesson.nextTimeChecklist,/关键结构/);
  settlePrice="90000";
  current+=1;
  const second=await brain.predict({snapshot,price:89900,observedAt:current,ruleDirection:null});
