@@ -67,12 +67,15 @@ function parseFailureReview(raw){
  let v;try{v=JSON.parse(raw);}catch{throw Error("AI_FAILURE_REVIEW_INVALID_JSON");}
  if(!FAILURE_ERROR_TYPES.includes(v?.errorType))throw Error("AI_FAILURE_REVIEW_TYPE_INVALID");
  if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_FAILURE_REVIEW_CONFIDENCE_INVALID");
- for(const k of ["marketContext","rootCause","missedEvidence","correctiveLesson","nextTimeChecklist"])
+ for(const k of ["marketContext","rootCause","missedEvidence","correctiveLesson"])
   if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FAILURE_REVIEW_FIELD_INVALID_"+k);
+ const checklist=typeof v.nextTimeChecklist==="string"&&v.nextTimeChecklist.trim().length>=8?
+  v.nextTimeChecklist:
+  "下次复核："+clamp(v.missedEvidence,96)+"；执行检查："+clamp(v.correctiveLesson,96);
  const tags=Array.isArray(v.applicabilityTags)?v.applicabilityTags.filter(x=>FAILURE_TAGS.includes(x)).slice(0,8):[];
  return {errorType:v.errorType,marketContext:clamp(v.marketContext,240),rootCause:clamp(v.rootCause,320),
   missedEvidence:clamp(v.missedEvidence,240),correctiveLesson:clamp(v.correctiveLesson,320),
-  nextTimeChecklist:clamp(v.nextTimeChecklist,240),applicabilityTags:tags,confidence:round(v.confidence,3)};
+  nextTimeChecklist:clamp(checklist,240),applicabilityTags:tags,confidence:round(v.confidence,3)};
 }
 function relevantFailureLessons(rows,snapshot,asOf,limit=5){
  const vector=featureVector(snapshot),regime=marketRegime(vector);
