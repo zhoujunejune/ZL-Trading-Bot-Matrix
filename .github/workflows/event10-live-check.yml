@@ -12,7 +12,7 @@ permissions:
 jobs:
   live-acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
       - name: Verify live AI configuration, first forecast and App bundle
         env:
@@ -48,7 +48,10 @@ jobs:
           assert ai.get('model')=='deepseek-flash',ai.get('model')
           prediction=ai.get('latest')
           assert prediction is not None,'EVENT10_FIRST_AI_FORECAST_NOT_CREATED'
-          assert prediction.get('status') in ('LOCKED','WAIT_AI_ERROR','WAIT_NO_KEY'),prediction.get('status')
+          print('EVENT10_LIVE_AI_LAST_ERROR='+str(ai.get('lastError') or 'none')[:180])
+          print('EVENT10_LIVE_AI_PREDICTION_CREATED_AT='+str(prediction.get('createdAt')))
+          print('EVENT10_LIVE_AI_PREDICTION_AGE_SECONDS='+str(round((time.time()*1000-prediction.get('createdAt',0))/1000,1)))
+          assert prediction.get('status')=='LOCKED', 'AI_FORECAST_NOT_LOCKED:'+str(prediction.get('status'))+':'+str(ai.get('lastError'))
           assert prediction.get('direction') in ('UP','DOWN','WAIT')
           assert isinstance(prediction.get('confidence'),(int,float))
           print('EVENT10_LIVE_AI_PREDICTION_ERROR='+str(prediction.get('risk','none'))[:180])
