@@ -1,0 +1,87 @@
+name: Perpetual recovery config inspection read only
+on:
+  push:
+    branches: [recovery/perpetual-rollback-audit-20261224]
+    paths: ['.github/workflows/perpetual-recovery-config-inspection.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Inspect only previous runtime configuration and state metadata
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          region='ap-southeast-1'
+          c=Client(api.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+            access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
+            region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          rows=[x for x in (c.list_instances(sw.ListInstancesRequest(region_id=region,page_number=1,page_size=100)).body.to_map().get('Instances') or []) if x.get('PublicIpAddress')=='47.237.135.203']
+          assert len(rows)==1 and rows[0].get('Status')=='Running'
+          remote=r"""#!/bin/bash
+          set -Eeuo pipefail
+          ROOT=/opt/zl-futures-bot/src.previous/futures-bot-v1
+          echo USER_STATE_BEGIN
+          id zlbot; id zl-futures
+          echo USER_STATE_END
+          echo CODE_CONFIG_BEGIN
+          grep -n -E 'STATE_FILE|LIVE_CONTROL_FILE|SYMBOLS=|MODE=|PORT=|RISK_FRACTION|MAX_MARGIN|DAILY_LOSS|LEVERAGE|STRATEGY_VERSION|VERSION=' "$ROOT/bot.py" "$ROOT/live_engine.py" "$ROOT/serve.py" "$ROOT/live_control.py" 2>/dev/null | head -160 || true
+          echo CODE_CONFIG_END
+          echo CURRENT_ENV_FILE_BEGIN
+          if test -r /etc/zl-futures-bot-panel.env; then
+            while IFS= read -r line; do
+              case "$line" in *=*) key=${line%%=*}; case "$key" in *KEY*|*SECRET*|*PASS*|*TOKEN*) echo "$key=[REDACTED]";; *) echo "$line";; esac;; esac
+            done </etc/zl-futures-bot-panel.env
+          else echo ENV_FILE_MISSING; fi
+          echo CURRENT_ENV_FILE_END
+          echo LIVE_SIZING_BEGIN
+          if test -f /var/lib/zl-futures-bot/live-sizing.json; then cat /var/lib/zl-futures-bot/live-sizing.json; else echo MISSING; fi
+          echo LIVE_SIZING_END
+          echo CONTROL_FILES_BEGIN
+          for f in /var/lib/zl-futures-bot/control.json /var/lib/zl-futures-bot/live-control.json; do
+            echo FILE="$f"; stat -c 'SIZE=%s MTIME=%y OWNER=%U:%G MODE=%a' "$f"; cat "$f"
+          done
+          echo CONTROL_FILES_END
+          echo LIVE_LEDGER_FIELDS_BEGIN
+          python3 - <<'PY2'
+          import json
+          p='/var/lib/zl-futures-bot/btcusdc-live-state.json'
+          s=json.load(open(p))
+          print('top_keys',sorted(s.keys()))
+          print('halt',s.get('halt'),'halt_reason',s.get('halt_reason'),'pending',s.get('pending'))
+          print('position_keys',list((s.get('live_positions') or {}).keys()))
+          for key,v in (s.get('live_positions') or {}).items():
+              if not isinstance(v,dict): continue
+              print('position',key,{k:v.get(k) for k in ('symbol','side','positionSide','qty','entry','stop','tp','at','algo_ids','entryCount','avgEntryPrice','quantity') if k in v})
+          PY2
+          echo LIVE_LEDGER_FIELDS_END
+          echo PREVIOUS_VENV_OWNER
+          stat -c '%n %U:%G %a %y' /opt/zl-futures-bot/venv /opt/zl-futures-bot/src.previous
+          """
+          q=c.run_command(sw.RunCommandRequest(region_id=region,instance_id=rows[0]['InstanceId'],
+            name='perpetual-recovery-config-inspect',type='RunShellScript',
+            working_user='root',command_content=remote,timeout=120))
+          invoke=q.body.invoke_id
+          assert invoke
+          for _ in range(70):
+            time.sleep(2)
+            x=c.describe_invocation_result(sw.DescribeInvocationResultRequest(
+              region_id=region,instance_id=rows[0]['InstanceId'],invoke_id=invoke)).body.invocation_result
+            if not x or str(x.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero'):continue
+            out=base64.b64decode(x.output or '').decode('utf8','replace')
+            print(out[-13000:])
+            assert str(x.invocation_status)=='Success' and int(x.exit_code or 0)==0
+            break
+          else:raise RuntimeError('RECOVERY_INSPECTION_UNCONFIRMED')
+          PY
