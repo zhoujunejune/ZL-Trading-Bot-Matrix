@@ -1,0 +1,71 @@
+name: Verify EVENT10 AI ten-minute forecast settlement (read only)
+
+on:
+  push:
+    branches: [deploy/event10-new-aliyun-20261206]
+    paths:
+      - ".github/workflows/event10-settlement-acceptance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  settlement-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Verify a locked AI forecast receives its +600s proxy outcome
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,json,os,time,urllib.request
+          base='https://prediction.47-237-135-203.sslip.io'
+          token=base64.b64encode(('zl:'+os.environ['ZL_PANEL_PASSWORD']).encode()).decode()
+          def status():
+              req=urllib.request.Request(base+'/event10/api/status',headers={
+                  'Authorization':'Basic '+token,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=15) as r:
+                  return json.load(r)
+          s=status()
+          assert s.get('ok') is True
+          ai=s.get('aiBrain') or {}
+          p=ai.get('latest') or {}
+          assert p.get('status')=='LOCKED',('NO_LOCKED_AI_FORECAST',p.get('status'),ai.get('lastError'))
+          target_id=p.get('id')
+          expires_at=int(p.get('expiresAt') or 0)
+          baseline=int((ai.get('stats') or {}).get('settled') or 0)
+          assert target_id and expires_at>int(time.time()*1000)
+          print('EVENT10_SETTLEMENT_TARGET_ID='+target_id)
+          print('EVENT10_SETTLEMENT_DIRECTION='+str(p.get('direction')))
+          print('EVENT10_SETTLEMENT_EXPIRES_AT='+str(expires_at))
+          print('EVENT10_SETTLEMENT_BASELINE_SETTLED='+str(baseline))
+          deadline=time.time()+14*60
+          last=None
+          while time.time()<deadline:
+              s=status()
+              ai=s.get('aiBrain') or {}
+              stats=ai.get('stats') or {}
+              settled=int(stats.get('settled') or 0)
+              latest=ai.get('latest') or {}
+              if latest.get('id')==target_id and latest.get('outcome'):
+                  last=latest.get('outcome')
+                  break
+              if settled>baseline:
+                  last={'settledCount':settled,'latestId':latest.get('id'),
+                        'targetId':target_id,'targetStillLatest':latest.get('id')==target_id}
+                  break
+              time.sleep(3)
+          assert last is not None,'AI_PROXY_OUTCOME_NOT_RECORDED_WITHIN_14_MINUTES'
+          s=status()
+          ai=s.get('aiBrain') or {}
+          stats=ai.get('stats') or {}
+          assert int(stats.get('settled') or 0)>baseline,stats
+          assert ai.get('officialEventContractResultsAvailable') is False
+          assert s.get('autoTradingEnabled') is False and s.get('executionAvailable') is False
+          print('EVENT10_SETTLEMENT_RECORDED=true')
+          print('EVENT10_SETTLED_COUNT='+str(stats.get('settled')))
+          print('EVENT10_SETTLEMENT_AUDIT='+json.dumps(last,ensure_ascii=False))
+          print('EVENT10_SETTLEMENT_IS_PUBLIC_PROXY_ONLY=true')
+          print('EVENT10_AUTO_TRADING_DISABLED=true')
+          PY
