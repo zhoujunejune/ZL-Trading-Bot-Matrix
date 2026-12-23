@@ -87,10 +87,12 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
   async function predict({snapshot,price,observedAt,ruleDirection=null}={}){
     if(!finite(price)||price<=0||!finite(observedAt)||observedAt>clock()+1000)
       return {status:"INVALID_SNAPSHOT"};
-    const windowStart=Math.floor(observedAt/HORIZON_MS)*HORIZON_MS;
-    const existing=rows.find(x=>x.kind==="PREDICTION"&&x.windowStart===windowStart);
-    if(existing)return {status:"ALREADY_LOCKED",prediction:existing};
-    const id="ai10-"+windowStart;
+    const previous=rows.filter(x=>x.kind==="PREDICTION"&&x.createdAt<=observedAt)
+      .sort((x,y)=>y.createdAt-x.createdAt)[0]||null;
+    if(previous&&observedAt-previous.createdAt<HORIZON_MS)
+      return {status:"ALREADY_LOCKED",prediction:previous};
+    const windowStart=observedAt;
+    const id="ai10-"+observedAt;
     const prior=completedCases(rows,observedAt,24),learning=profile(prior);
     const model=String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-reasoner");
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
@@ -172,6 +174,12 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     if(rows.some(x=>x.kind==="RULE_COMPARISON"&&x.predictionId===predictionId))return false;
     append({kind:"RULE_COMPARISON",predictionId,at:clock(),aiDirection:p.direction,ruleDirection});return true;
   }
+  function recordRuleDirection(observedAt,ruleDirection){
+    if(!finite(observedAt)||!["UP","DOWN"].includes(ruleDirection))return false;
+    const p=rows.filter(x=>x.kind==="PREDICTION"&&x.createdAt<=observedAt&&
+      x.expiresAt>=observedAt).sort((x,y)=>y.createdAt-x.createdAt)[0];
+    return p?recordRuleComparison(p.id,ruleDirection):false;
+  }
   function status(){
     const latest=rows.filter(x=>x.kind==="PREDICTION").at(-1)||null;
     const outcome=latest?rows.find(x=>x.kind==="OUTCOME"&&x.predictionId===latest.id)||null:null;
@@ -185,5 +193,5 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         profile:profile(completedCases(rows,clock(),100))},
       officialEventContractResultsAvailable:false,realOrderPlaced:false};
   }
-  return {predict,settleExpired,recordRuleComparison,status};
+  return {predict,settleExpired,recordRuleComparison,recordRuleDirection,status};
 }
