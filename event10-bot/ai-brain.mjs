@@ -94,7 +94,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const windowStart=observedAt;
     const id="ai10-"+observedAt;
     const prior=completedCases(rows,observedAt,24),learning=profile(prior);
-    const model=String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-reasoner");
+    const model=String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-flash");
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
     const base={kind:"PREDICTION",id,windowStart,createdAt:observedAt,expiresAt:observedAt+HORIZON_MS,
       referencePrice:price,referenceSource:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",
@@ -183,7 +183,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
   function status(){
     const latest=rows.filter(x=>x.kind==="PREDICTION").at(-1)||null;
     const outcome=latest?rows.find(x=>x.kind==="OUTCOME"&&x.predictionId===latest.id)||null:null;
-    return {enabled:true,provider:"DeepSeek",model:String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-reasoner"),
+    return {enabled:true,provider:"DeepSeek",model:String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-flash"),
       configured:!!(env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY),busy,lastError,lastCallAt,
       latest:latest?{id:latest.id,direction:latest.direction,confidence:latest.confidence,ruleDirection:latest.ruleDirection??null,
         reason:latest.reason,upCase:latest.upCase,downCase:latest.downCase,
