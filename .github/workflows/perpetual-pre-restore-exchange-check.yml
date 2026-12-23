@@ -55,7 +55,7 @@ jobs:
               amt=float(p.get('positionAmt',0))
               if abs(amt)>0:
                   active.append({'symbol':p.get('symbol'),'positionSide':p.get('positionSide'),
-                    'positionAmt':amt,'entryPrice':p.get('entryPrice'),'markPrice':p.get('markPrice'},
+                    'positionAmt':amt,'entryPrice':p.get('entryPrice'),'markPrice':p.get('markPrice'),
                     'unRealizedProfit':p.get('unRealizedProfit')})
           print('EXCHANGE_ACTIVE_POSITIONS='+json.dumps(active,separators=(',',':')))
           algos=signed('/fapi/v1/algoOpenOrders',{'symbol':'BTCUSDC'})
