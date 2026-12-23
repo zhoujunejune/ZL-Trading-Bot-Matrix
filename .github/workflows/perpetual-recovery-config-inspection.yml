@@ -1,3 +1,4 @@
+# Fresh read-only confirmation after EVENT10-triggered perpetual paper installer incident.
 name: Perpetual recovery config inspection read only
 on:
   push:
