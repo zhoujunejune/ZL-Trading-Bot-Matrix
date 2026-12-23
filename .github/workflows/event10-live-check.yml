@@ -17,7 +17,7 @@ jobs:
       - name: Verify live AI configuration, first forecast and App bundle
         env:
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
-          EXPECTED_APP_SHA: bf5ee9b802194e0515b0c1630433165b7623ba6c
+          EXPECTED_APP_SHA: f5dcf533acd930b0782d782cd646492de59a99f3
         run: |
           python - <<'PY'
           import base64,json,os,time,urllib.request
