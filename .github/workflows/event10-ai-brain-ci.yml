@@ -2,7 +2,7 @@ name: EVENT10 AI Brain CI (no deployment)
 
 on:
   push:
-    branches: [feature/event10-ai-brain-memory-20261223, feature/event10-failure-learning-20261223, feature/event10-final-postmortem-tolerance-20261223]
+    branches: [feature/event10-ai-brain-memory-20261223, feature/event10-failure-learning-20261223, feature/event10-final-postmortem-tolerance-20261223, feature/event10-multitimeframe-calibration-20261223]
     paths:
       - "event10-bot/**"
       - "mobile-app/**"
