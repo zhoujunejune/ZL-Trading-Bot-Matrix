@@ -847,6 +847,7 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
        // V23 validated multi-timeframe direction plus fresh index; no AI or orders.
       // Use the same fresh index quote at rule evaluation time; the full
       // 600-second proxy verification window begins when the signal is recorded.
+      if(rule.direction)aiBrain.recordRuleDirection(decisionAt,rule.direction);
       const aiReview=null;
       const publishAt=decisionAt;
       const publishIndex=filtered.indexQuote;
