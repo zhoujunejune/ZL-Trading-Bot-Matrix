@@ -1,0 +1,95 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {createEvent10AIBrain} from "./ai-brain.mjs";
+
+const answer={direction:"UP",confidence:0.73,reason:"短周期价格动量转强并获得多周期支持。",
+  upCase:"一分钟和五分钟价格结构同步改善，买方主动成交占优。",
+  downCase:"十五分钟背景仍有压力，若短线动量衰减则可能转为下跌。",
+  decisiveEvidence:"最新指数变化为正，短周期均线方向一致且行情时间戳有效。",
+  risk:"短线波动可能快速反转，样本量不足以证明长期优势。",
+  invalidation:"指数跌破快周期结构低点且主动卖出持续增强时判断失效。"};
+function fixture(t,{now=1_800_000_000_000,fetcher}={}){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let clock=now;
+  const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
+    EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
+  return {env,clock:()=>clock,setNow:v=>clock=v,fetcher:fetcher||async(url,options)=>{
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,"deepseek-v4-pro");
+    assert.match(body.messages[0].content,/独立判断UP、DOWN或WAIT/);
+    return new Response(JSON.stringify({choices:[{finish_reason:"stop",
+      message:{content:JSON.stringify(answer)}}],usage:{completion_tokens:400}}),
+      {status:200,headers:{"content-type":"application/json"}});
+  }};
+}
+test("AI independently emits a direction with no rule signal and locks one forecast per 10m window",async t=>{
+  const x=fixture(t),brain=createEvent10AIBrain(x);
+  const result=await brain.predict({snapshot:{price:90000,ema:"up"},price:90000,
+    observedAt:x.clock(),ruleDirection:null});
+  assert.equal(result.status,"LOCKED");
+  assert.equal(result.prediction.direction,"UP");
+  assert.equal(result.prediction.ruleDirection,null);
+  const second=await brain.predict({snapshot:{price:90100},price:90100,
+    observedAt:x.clock()+1000,ruleDirection:"DOWN"});
+  assert.equal(second.status,"ALREADY_LOCKED");
+  assert.equal(brain.status().stats.predictions,1);
+});
+test("missing API credentials safely records WAIT instead of copying rule direction",async t=>{
+  const x=fixture(t);delete x.env.DEEPSEEK_API_KEY;
+  const brain=createEvent10AIBrain(x);
+  const result=await brain.predict({snapshot:{price:90000},price:90000,
+    observedAt:x.clock(),ruleDirection:"UP"});
+  assert.equal(result.prediction.direction,"WAIT");
+  assert.equal(result.prediction.status,"WAIT_NO_KEY");
+});
+test("incomplete AI response records WAIT",async t=>{
+  const x=fixture(t,{fetcher:async()=>new Response(JSON.stringify({choices:[{
+    finish_reason:"length",message:{content:"{}"}}]}),{status:200})});
+  const brain=createEvent10AIBrain(x);
+  const result=await brain.predict({snapshot:{price:90000},price:90000,
+    observedAt:x.clock(),ruleDirection:"DOWN"});
+  assert.equal(result.prediction.direction,"WAIT");
+  assert.equal(result.prediction.status,"WAIT_AI_ERROR");
+});
+test("settlement is frozen at +600s and metrics compare AI and rule on the same proxy outcome",async t=>{
+  let current=1_800_000_000_000;
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
+    EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
+  const fetcher=async(url)=>new Response(JSON.stringify({symbol:"BTCUSDT",time:current,
+    indexPrice:"90100"}),{status:200});
+  const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
+  const prediction=await brain.predict({snapshot:{},price:90000,observedAt:current,ruleDirection:"DOWN"});
+  assert.equal(prediction.prediction.direction,"UP");
+  current+=600_100;
+  assert.equal(await brain.settleExpired(),1);
+  const s=brain.status().stats;
+  assert.equal(s.accuracyPct,100);
+  assert.equal(s.ruleAccuracyPct,0);
+  assert.equal(s.conflictSamples,1);
+  assert.equal(s.conflictAiAccuracyPct,100);
+  assert.equal(await brain.settleExpired(),0);
+});
+test("memory retrieval excludes outcomes observed at or after the current decision",async t=>{
+  let current=1_800_000_000_000;
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"memory.ndjson");
+  const oldPrediction={kind:"PREDICTION",id:"old",windowStart:current-1_200_000,
+    createdAt:current-1_200_000,expiresAt:current-600_000,direction:"DOWN",
+    referencePrice:90000,model:"deepseek-v4-pro"};
+  fs.writeFileSync(file,JSON.stringify(oldPrediction)+"\n"+
+    JSON.stringify({kind:"OUTCOME",predictionId:"old",observedAt:current,actual:"UP",correct:false})+"\n");
+  let sent="";
+  const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",EVENT10_AI_JOURNAL_FILE:file};
+  const fetcher=async(url,options)=>{sent=JSON.parse(options.body).messages[1].content;
+    return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200});};
+  const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
+  await brain.predict({snapshot:{},price:90000,observedAt:current,ruleDirection:null});
+  assert.match(sent,/严格早于本次决策且已结算的记忆：\[\]/);
+});
