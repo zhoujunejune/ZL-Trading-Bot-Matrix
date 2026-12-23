@@ -1,0 +1,116 @@
+name: Perpetual V4.3 restore read only postcheck
+on:
+  push:
+    branches: [recovery/perpetual-rollback-audit-20261224]
+    paths: ['.github/workflows/perpetual-restore-postcheck-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Read local runtime and Binance state; no order writes or service restarts
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          region='ap-southeast-1';instance='bc690db99d43448ea0aed4b55547aafc'
+          c=Client(api.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+            access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
+            region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          remote=r"""#!/usr/bin/env bash
+          set -Eeuo pipefail
+          echo SERVICE_UNIT_BEGIN
+          systemctl show zl-futures-bot-paper.service -p LoadState -p ActiveState -p SubState -p MainPID -p User -p Group -p WorkingDirectory -p ExecStart --no-pager
+          echo SERVICE_UNIT_END
+          echo LOCAL_HEALTH_BEGIN
+          curl -fsS --max-time 10 http://127.0.0.1:10000/healthz
+          echo
+          echo LOCAL_STATUS_BEGIN
+          curl -fsS --max-time 12 http://127.0.0.1:10000/status | python3 -c 'import json,sys; s=json.load(sys.stdin); keys=("app","mode","liveEngineAvailable","liveWorkerRunning","liveWorkerError","liveTradingEnabled","liveControl","liveHalted","pendingOrderUncertain","configuredSymbols","livePositions","liveSignal","liveSizing","strategyVersion","strategy","marketStream","error"); print(json.dumps({k:s.get(k) for k in keys},ensure_ascii=False))'
+          echo LOCAL_STATUS_END
+          echo SOURCE_IDENTITY_BEGIN
+          grep -F 'BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR' /opt/zl-futures-bot/src/futures-bot-v1/mtf_strategy.py
+          grep -n -E 'TP_ONLY_MODE|SECOND_ENTRY_DISTANCE_PCT|THIRD_ENTRY_DISTANCE_PCT|STATE_FILE=' /opt/zl-futures-bot/src/futures-bot-v1/live_engine.py | head -12
+          echo SOURCE_IDENTITY_END
+          echo DATA_OWNER_BEGIN
+          stat -c '%n %U:%G %a %s' /var/lib/zl-futures-bot/btcusdc-live-state.json /var/lib/zl-futures-bot/live-control.json /var/lib/zl-futures-bot/live-sizing.json
+          cat /var/lib/zl-futures-bot/live-sizing.json
+          echo DATA_OWNER_END
+          echo CADDY_BEGIN
+          grep -n -A4 -B2 -E 'handle_path /futures/\*|handle_path /perpetual/\*|reverse_proxy 127.0.0.1:10000|reverse_proxy 127.0.0.1:13022|handle_path /event10/\*' /etc/caddy/Caddyfile
+          echo CADDY_END
+          echo EVENT10_PID_BEGIN
+          for svc in zl-event10-signal.service zl-event10-trade-stream.service; do
+            systemctl show "$svc" -p ActiveState -p MainPID --no-pager
+          done
+          echo EVENT10_PID_END
+          python3 - <<'PY2'
+          import json,time,hmac,hashlib,urllib.parse,urllib.request
+          env={}
+          for line in open('/etc/zl-futures-bot-panel.env'):
+              line=line.strip()
+              if not line or line.startswith('#') or '=' not in line: continue
+              k,v=line.split('=',1);env[k]=v.strip().strip('"').strip("'")
+          key=env.get('BINANCE_API_KEY','');secret=env.get('BINANCE_API_SECRET','')
+          def signed(path,params=None):
+              p=dict(params or {});p['timestamp']=int(time.time()*1000);p['recvWindow']=10000
+              q=urllib.parse.urlencode(p);sig=hmac.new(secret.encode(),q.encode(),hashlib.sha256).hexdigest()
+              req=urllib.request.Request('https://fapi.binance.com'+path+'?'+q+'&signature='+sig,
+                headers={'X-MBX-APIKEY':key,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=18) as r:return json.load(r)
+          pos=signed('/fapi/v2/positionRisk',{'symbol':'BTCUSDC'})
+          active=[{'side':p.get('positionSide'),'qty':p.get('positionAmt'),'entry':p.get('entryPrice')}
+            for p in pos if p.get('symbol')=='BTCUSDC' and abs(float(p.get('positionAmt') or 0))>0]
+          orders=signed('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})
+          print('BINANCE_POSITIONS='+json.dumps(active,separators=(',',':')))
+          print('BINANCE_ALGO_ORDERS='+json.dumps([{k:a.get(k) for k in ('algoId','positionSide','orderType','triggerPrice','quantity','clientAlgoId','algoStatus')} for a in orders],separators=(',',':')))
+          PY2
+          """
+          result=c.run_command(sw.RunCommandRequest(region_id=region,instance_id=instance,
+            name='perpetual-v43-restore-postcheck-readonly',type='RunShellScript',
+            working_user='root',command_content=remote,timeout=150))
+          invoke=result.body.invoke_id;assert invoke
+          for _ in range(80):
+            time.sleep(2)
+            x=c.describe_invocation_result(sw.DescribeInvocationResultRequest(
+              region_id=region,instance_id=instance,invoke_id=invoke)).body.invocation_result
+            if not x or str(x.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero'):continue
+            out=base64.b64decode(x.output or '').decode('utf8','replace')
+            print(out[-22000:])
+            assert str(x.invocation_status)=='Success' and int(x.exit_code or 0)==0
+            break
+          else:raise RuntimeError('POSTCHECK_UNCONFIRMED')
+          PY
+      - name: Verify authenticated public routes only
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,json,os,urllib.request
+          auth=base64.b64encode(('zl:'+os.environ['ZL_PANEL_PASSWORD']).encode()).decode()
+          base='https://prediction.47-237-135-203.sslip.io'
+          def get(path):
+              req=urllib.request.Request(base+path,headers={'Authorization':'Basic '+auth,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=20) as r:return r.read(600000)
+          for route in ('/futures/status','/perpetual/status'):
+              try:
+                  s=json.loads(get(route))
+                  print('PUBLIC_ROUTE',route,json.dumps({k:s.get(k) for k in ('mode','liveEngineAvailable','liveWorkerRunning','liveWorkerError','liveTradingEnabled','liveHalted','pendingOrderUncertain','configuredSymbols','livePositions','liveSizing')},ensure_ascii=False))
+              except Exception as e:
+                  print('PUBLIC_ROUTE_ERROR',route,type(e).__name__,str(e)[:200])
+          try:
+              e=json.loads(get('/event10/api/status'))
+              print('EVENT10_PUBLIC_OK',e.get('ok'))
+          except Exception as exc:
+              print('EVENT10_PUBLIC_ERROR',type(exc).__name__,str(exc)[:180])
+          PY
