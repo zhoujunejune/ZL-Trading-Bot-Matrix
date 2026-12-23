@@ -21,6 +21,8 @@ function fixture(t,{now=1_800_000_000_000,fetcher}={}){
     const body=JSON.parse(options.body);
     assert.equal(body.model,"deepseek-v4-pro");
     assert.match(body.messages[0].content,/独立判断UP、DOWN或WAIT/);
+    assert.deepEqual(body.thinking,{type:"disabled"});
+    assert.equal(body.max_tokens,2048);
     return new Response(JSON.stringify({choices:[{finish_reason:"stop",
       message:{content:JSON.stringify(answer)}}],usage:{completion_tokens:400}}),
       {status:200,headers:{"content-type":"application/json"}});
@@ -100,4 +102,24 @@ test("memory retrieval excludes outcomes observed at or after the current decisi
   const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
   await brain.predict({snapshot:{},price:90000,observedAt:current,ruleDirection:null});
   assert.match(sent,/严格早于本次决策且已结算的记忆：\[\]/);
+});
+
+test("AI retries after a failed attempt cooldown instead of locking out the full ten-minute window",async t=>{
+  let calls=0;
+  const x=fixture(t,{fetcher:async(url,options)=>{
+    calls++;
+    if(calls===1)return new Response(JSON.stringify({choices:[{finish_reason:"length",message:{content:"{}"}}]}),{status:200});
+    return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200});
+  }});
+  const brain=createEvent10AIBrain(x);
+  const first=await brain.predict({snapshot:{price:90000},price:90000,observedAt:x.clock(),ruleDirection:null});
+  assert.equal(first.status,"WAIT_AI_ERROR");
+  x.setNow(x.clock()+30_000);
+  const backoff=await brain.predict({snapshot:{price:90000},price:90000,observedAt:x.clock(),ruleDirection:null});
+  assert.equal(backoff.status,"RETRY_BACKOFF");
+  x.setNow(x.clock()+30_001);
+  const retry=await brain.predict({snapshot:{price:90000},price:90000,observedAt:x.clock(),ruleDirection:null});
+  assert.equal(retry.status,"LOCKED");
+  assert.equal(retry.prediction.direction,"UP");
+  assert.equal(calls,2);
 });
