@@ -1,0 +1,78 @@
+name: EVENT10 AI lock-price read-only production verification
+on:
+  push:
+    branches: [verify/event10-lock-price-readonly-20261224]
+    paths: ['.github/workflows/event10-lock-price-readonly-verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Check committed EVENT10 lock-price renderer
+        run: |
+          node --check mobile-app/app.js
+          python - <<'PY'
+          from pathlib import Path
+          js=Path('mobile-app/app.js').read_text()
+          html=Path('mobile-app/index.html').read_text()
+          for token in ('eAiBrainLockPrice','eAiBrainLockTime','eAiBrainLockSource'):
+              assert token in html,token
+          for token in ('aiLatest?.referencePrice','aiLatest?.lockedAt??aiLatest?.createdAt',
+                        'put("eAiBrainLockPrice"', 'put("eAiBrainLockTime"'):
+              assert token in js,token
+          print('EVENT10_LOCK_PRICE_COMMITTED_RENDERER_OK=true')
+          PY
+      - name: Read-only verify live EVENT10 PWA assets, AI state, and perpetual safety state
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,json,os,urllib.request
+          base='https://prediction.47-237-135-203.sslip.io'
+          password=os.environ.get('ZL_PANEL_PASSWORD','')
+          assert password,'PANEL_PASSWORD_SECRET_MISSING'
+          auth=base64.b64encode(('zl:'+password).encode()).decode()
+          def get(path):
+              req=urllib.request.Request(base+path,headers={
+                  'Authorization':'Basic '+auth,'Cache-Control':'no-store'})
+              with urllib.request.urlopen(req,timeout=20) as r:
+                  return r.status,r.read(500000)
+          _,html=get('/app/')
+          _,js=get('/app/app.js')
+          _,ver_raw=get('/app/version.json')
+          version=json.loads(ver_raw)
+          html=html.decode('utf8','replace')
+          js=js.decode('utf8','replace')
+          assert all(k in html for k in ('eAiBrainLockPrice','eAiBrainLockTime','eAiBrainLockSource'))
+          assert 'aiLatest?.referencePrice' in js and 'eAiBrainLockPrice' in js
+          assert '__ZL_APP_RELEASE_SHA__' not in js
+          print('EVENT10_LOCK_PRICE_LIVE_HTML_OK=true')
+          print('EVENT10_LOCK_PRICE_LIVE_JS_OK=true')
+          print('EVENT10_LIVE_PWA_COMMIT='+str(version.get('commit')))
+          _,status_raw=get('/event10/api/status')
+          status=json.loads(status_raw)
+          assert status.get('ok') is True
+          latest=((status.get('aiBrain') or {}).get('latest') or {})
+          assert latest.get('direction') in ('UP','DOWN'),('AI_DIRECTION_NOT_LOCKED',latest.get('status'))
+          price=latest.get('referencePrice')
+          assert isinstance(price,(int,float)) and price>0,('AI_LOCK_REFERENCE_PRICE_MISSING',price)
+          assert isinstance(latest.get('lockedAt') or latest.get('createdAt'),(int,float))
+          print('EVENT10_AI_LIVE_LOCK_PRICE_AVAILABLE=true')
+          print('EVENT10_AI_LIVE_DIRECTION='+latest['direction'])
+          print('EVENT10_AI_LIVE_LOCK_PRICE='+str(price))
+          print('EVENT10_AI_LIVE_LOCK_TIME='+str(latest.get('lockedAt') or latest.get('createdAt')))
+          _,perp_raw=get('/perpetual/status')
+          perp=json.loads(perp_raw)
+          assert perp.get('mode')=='paper'
+          assert perp.get('liveTradingEnabled') is False
+          assert perp.get('configuredSymbols')==['BTCUSDC']
+          print('PERPETUAL_READ_ONLY_STATUS_OK=true')
+          print('PERPETUAL_MODE=paper')
+          print('PERPETUAL_LIVE_ORDERS=false')
+          print('NO_SERVER_MUTATIONS_PERFORMED=true')
+          PY
