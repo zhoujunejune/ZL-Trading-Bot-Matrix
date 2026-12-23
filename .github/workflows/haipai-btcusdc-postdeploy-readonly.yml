@@ -292,3 +292,4 @@ jobs:
 
 # Run after backend rollout; all production checks are read-only.
 # Manual read-only V4 release acceptance after backend and frontend rollout; Binance state remains read-only.
+# Recovery incident read-only diagnostic trigger 2026-12-23; no server writes.
