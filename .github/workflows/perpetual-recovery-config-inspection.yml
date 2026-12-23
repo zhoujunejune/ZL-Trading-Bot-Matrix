@@ -66,6 +66,14 @@ jobs:
               print('position',key,{k:v.get(k) for k in ('symbol','side','positionSide','qty','entry','stop','tp','at','algo_ids','entryCount','avgEntryPrice','quantity') if k in v})
           PY2
           echo LIVE_LEDGER_FIELDS_END
+          echo TP_ONLY_RUNTIME_ARTIFACT_SEARCH_BEGIN
+          grep -R -a -n -m 2 -E 'futures_live_entry_tp_only|BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY' /opt/zl-futures-bot /usr/local/lib/python3.10 /opt/zl-futures-bot/venv 2>/dev/null | head -100 || true
+          echo PYTHON_BYTECODE_STRINGS_BEGIN
+          find /opt/zl-futures-bot/src.previous -type f -name '*.pyc' -print -exec sh -c 'strings "$1" | grep -E "futures_live_entry_tp_only|BTCUSDC_SCALP_V4_3|live-sizing" | head -10' _ {} \; 2>/dev/null | head -120 || true
+          echo PYTHON_BYTECODE_STRINGS_END
+          echo OPT_ROOT_DIRS_BEGIN
+          find /opt -maxdepth 3 -type d -printf '%p %TY-%Tm-%TdT%TH:%TM:%TS\\n' 2>/dev/null | sort | head -180
+          echo OPT_ROOT_DIRS_END
           echo TP_ONLY_SOURCE_CHECK_BEGIN
           grep -R -n -E 'futures_live_entry_tp_only|live-sizing.json|margin_usdc|strategyVersion|BTCUSDC_SCALP_V4_3' "$ROOT" 2>/dev/null | head -180 || true
           echo TP_ONLY_SOURCE_CHECK_END
