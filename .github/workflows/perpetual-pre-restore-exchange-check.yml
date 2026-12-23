@@ -64,7 +64,7 @@ jobs:
                     'positionAmt':amt,'entryPrice':p.get('entryPrice'),'markPrice':p.get('markPrice'),
                     'unRealizedProfit':p.get('unRealizedProfit')})
           print('EXCHANGE_ACTIVE_POSITIONS='+json.dumps(active,separators=(',',':')))
-          algos=signed('/fapi/v1/algoOpenOrders',{'symbol':'BTCUSDC'})
+          algos=signed('/fapi/v1/openAlgoOrders',{'symbol':'BTCUSDC'})
           print('EXCHANGE_OPEN_ALGO_COUNT='+str(len(algos) if isinstance(algos,list) else -1))
           if isinstance(algos,list):
               for a in algos:
@@ -77,7 +77,7 @@ jobs:
           for k,p in (s.get('live_positions') or {}).items():
               print('LOCAL_TRACKED_POSITION='+json.dumps({'key':k,'symbol':p.get('symbol'),
                 'positionSide':p.get('positionSide'),'side':p.get('side'),'qty':p.get('qty'),
-                'entry':p.get('entry'),'tp':p.get('tp'),'algo_ids':p.get('algo_ids')},separators=(',',':')))
+                'entry':p.get('entry'),'tp':p.get('tp'),'algo_ids':p.get('algo_ids'),'tp_algo_id':p.get('tp_algo_id'),'exit_mode':p.get('exit_mode'),'entry_count':p.get('entry_count')},separators=(',',':')))
           PY2
           """
           q=c.run_command(sw.RunCommandRequest(region_id=region,instance_id=rows[0]['InstanceId'],
