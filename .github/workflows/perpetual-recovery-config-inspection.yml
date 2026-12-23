@@ -66,6 +66,13 @@ jobs:
               print('position',key,{k:v.get(k) for k in ('symbol','side','positionSide','qty','entry','stop','tp','at','algo_ids','entryCount','avgEntryPrice','quantity') if k in v})
           PY2
           echo LIVE_LEDGER_FIELDS_END
+          echo TP_ONLY_SOURCE_CHECK_BEGIN
+          grep -R -n -E 'futures_live_entry_tp_only|live-sizing.json|margin_usdc|strategyVersion|BTCUSDC_SCALP_V4_3' "$ROOT" 2>/dev/null | head -180 || true
+          echo TP_ONLY_SOURCE_CHECK_END
+          echo ENVIRONMENT_FILE_KEYS
+          if test -r /etc/zl-futures-bot-panel.env; then cut -d= -f1 /etc/zl-futures-bot-panel.env | sort -u; fi
+          echo OLD_ENGINE_STATE_FILE_REFERENCES
+          grep -n -E 'STATE_FILE|STATE_FILE=|btc.*live.*state|live-sizing' "$ROOT/bot.py" "$ROOT/live_engine.py" "$ROOT/serve.py" 2>/dev/null | head -100
           echo PREVIOUS_VENV_OWNER
           stat -c '%n %U:%G %a %y' /opt/zl-futures-bot/venv /opt/zl-futures-bot/src.previous
           """
