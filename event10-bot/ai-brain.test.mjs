@@ -269,8 +269,7 @@ test("each settled AI failure creates a structured lesson that is recalled and a
  assert.equal(first.status,"LOCKED");
  assert.equal(first.prediction.direction,"UP");
  current+=600100;
- const settledFirst=await brain.settleExpired();
- assert.equal(settledFirst,1,"settlement debug: "+JSON.stringify(brain.status()));
+ assert.equal(await brain.settleExpired(),1);
  assert.equal(reviewCalls,1);
  const learned=brain.status();
  assert.equal(learned.stats.failureLearning.lessonsStored,1);
@@ -293,6 +292,6 @@ test("each settled AI failure creates a structured lesson that is recalled and a
  const final=brain.status().stats.failureLearning.lessons[0];
  assert.equal(final.settledAfterUse,1);
  assert.equal(final.correctAfterUse,1);
- assert.equal(final.accuracyAfterUsePct,100);
+ assert.equal(final.accuracyAfterUse,100);
  assert.equal(final.repeatFailureCount,0);
 });
