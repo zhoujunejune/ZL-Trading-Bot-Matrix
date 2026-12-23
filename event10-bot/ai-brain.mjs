@@ -17,7 +17,8 @@ function appendJournal(file,row){
   fs.appendFileSync(file,JSON.stringify(row)+"\n",{encoding:"utf8",mode:0o600,flag:"a"});
 }
 function completedCases(rows,asOf,limit=24){
-  const outcomes=new Map(rows.filter(x=>x.kind==="OUTCOME"&&finite(x.observedAt)&&x.observedAt<asOf)
+  const outcomes=new Map(rows.filter(x=>x.kind==="OUTCOME"&&finite(x.observedAt)&&x.observedAt<asOf&&
+    (finite(x.recordedAt)?x.recordedAt<asOf:true))
     .map(x=>[x.predictionId,x]));
   return rows.filter(x=>x.kind==="PREDICTION"&&x.createdAt<asOf&&
     x.expiresAt<asOf&&outcomes.has(x.id))
@@ -156,7 +157,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         const move=(closePrice/p.referencePrice-1)*100;
         const actual=move>0?"UP":move<0?"DOWN":"FLAT";
         const correct=p.direction==="UP"||p.direction==="DOWN"?p.direction===actual:null;
-        append({kind:"OUTCOME",predictionId:p.id,observedAt,closePrice,
+        append({kind:"OUTCOME",predictionId:p.id,observedAt,recordedAt:clock(),closePrice,
           changePct:round(move,6),actual,correct,source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",
           officialEventContractResult:false});
         count++;
@@ -176,7 +177,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const outcome=latest?rows.find(x=>x.kind==="OUTCOME"&&x.predictionId===latest.id)||null:null;
     return {enabled:true,provider:"DeepSeek",model:String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-reasoner"),
       configured:!!(env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY),busy,lastError,lastCallAt,
-      latest:latest?{id:latest.id,direction:latest.direction,confidence:latest.confidence,
+      latest:latest?{id:latest.id,direction:latest.direction,confidence:latest.confidence,ruleDirection:latest.ruleDirection??null,
         reason:latest.reason,upCase:latest.upCase,downCase:latest.downCase,
         decisiveEvidence:latest.decisiveEvidence,risk:latest.risk,invalidation:latest.invalidation,
         createdAt:latest.createdAt,expiresAt:latest.expiresAt,status:latest.status,outcome}:null,
