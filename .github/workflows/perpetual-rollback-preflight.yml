@@ -86,6 +86,27 @@ jobs:
           echo LOCAL_HEALTH_BEGIN
           curl -sS --max-time 5 http://127.0.0.1:13022/status | python3 -c 'import sys,json;d=json.load(sys.stdin); print({k:d.get(k) for k in ("mode","liveTradingEnabled","configuredSymbols","workerRunning","strategyVersion","strategy","leverageConfigured","marginMode")})' || true
           echo LOCAL_HEALTH_END
+          echo SOURCE_BACKUP_GIT_BEGIN
+          if test -d /opt/zl-futures-bot/src.previous/.git; then
+            git -C /opt/zl-futures-bot/src.previous rev-parse HEAD || true
+            git -C /opt/zl-futures-bot/src.previous status --short || true
+            git -C /opt/zl-futures-bot/src.previous remote -v || true
+            git -C /opt/zl-futures-bot/src.previous branch --show-current || true
+          else echo SOURCE_BACKUP_NO_GIT_METADATA; fi
+          echo SOURCE_BACKUP_GIT_END
+          echo ORIGINAL_INSTALLER_UNIT_HINTS_BEGIN
+          grep -n -A55 -B5 'cat >/etc/systemd/system/zl-futures-bot-paper.service' /opt/zl-futures-bot/src.previous/futures-bot-v1/install_aliyun.sh 2>/dev/null || true
+          grep -n -A55 -B5 'cat >/etc/systemd/system/zl-futures-bot-paper.service' /opt/zl-futures-bot/src.previous/futures-bot-v1/install_new_server_paper.sh 2>/dev/null || true
+          echo ORIGINAL_INSTALLER_UNIT_HINTS_END
+          echo UNIT_BACKUPS_BEGIN
+          find /etc/systemd /lib/systemd /opt /root -maxdepth 5 -type f \( -iname '*zl-futures-bot-paper*' -o -iname '*futures*service*' \) -print 2>/dev/null | sort | head -100
+          echo UNIT_BACKUPS_END
+          echo JOURNAL_HINTS_BEGIN
+          journalctl -u zl-futures-bot-paper.service --no-pager -o short-iso --since '2026-12-23 00:00:00' 2>/dev/null | tail -100
+          echo JOURNAL_HINTS_END
+          echo CADDY_FULL_BEGIN
+          cat /etc/caddy/Caddyfile
+          echo CADDY_FULL_END
           """
           response=client.run_command(sw.RunCommandRequest(region_id=region,
             instance_id=iid,name='perpetual-rollback-preflight-read-only',
