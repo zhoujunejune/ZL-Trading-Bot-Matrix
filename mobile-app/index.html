@@ -179,7 +179,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
     <div><b>行情辅助：</b>最新指数报价、盘口买卖挂单、主动成交、指数1分钟K线；失效数据不计入判断。</div>
     <div><b>方向纠偏：</b><span id="eModelCorrection">等待服务器确认具体补丁</span></div>
     <div><b>信号数量：</b>后台12秒扫描，滚动10分钟最多3条；同向间隔至少120秒且有新2分钟已收盘K线。</div>
-    <div><b>执行方式：</b>纯规则方向研究，不调用AI、不自动下单；10分钟后使用公开指数代理价核验。</div>
+    <div><b>执行方式：</b>AI独立方向研究 + 规则对照，不自动下单；10分钟后使用公开指数代理价核验。</div>
    </div>
    <div class="strategy-raw" id="eModelRawVersion">服务端版本尚未确认</div>
   </details>
@@ -196,6 +196,20 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="mini" id="eFreshness">正在核实最近一次行情扫描时间…</div>
   <button class="btn primary full" style="margin-top:13px" type="button" id="manualCheck">立即手动检测信号</button>
   <div class="message" id="manualResult" hidden aria-live="polite"></div>
+  <div class="card" id="eventAiBrainCard" style="margin-top:13px">
+   <div class="card-top"><div class="card-title">AI 独立主决策</div><span class="pill" id="eAiBrainState">等待预测</span></div>
+   <div class="stat-row">
+    <div class="stat"><span class="k">AI方向</span><span class="v small" id="eAiBrainDirection">WAIT</span></div>
+    <div class="stat"><span class="k">置信度</span><span class="v small" id="eAiBrainConfidence">—</span></div>
+    <div class="stat"><span class="k">AI代理准确率</span><span class="v small" id="eAiBrainAccuracy">—</span></div>
+   </div>
+   <div class="kvline"><span class="label">已结算方向样本 / 覆盖率</span><span class="value" id="eAiBrainSamples">0 / —</span></div>
+   <div class="kvline"><span class="label">同轮规则准确率</span><span class="value" id="eAiRuleAccuracy">—</span></div>
+   <div class="kvline"><span class="label">AI/规则冲突样本 · 冲突AI准确率</span><span class="value" id="eAiConflict">0 / 样本不足</span></div>
+   <div class="mini" id="eAiBrainReason">等待AI独立分析。</div>
+   <div class="mini" id="eAiBrainEvidence" style="margin-top:8px">多空证据、风险和失效条件尚未生成。</div>
+   <p class="site-footnote">AI每10分钟独立输出UP/DOWN/WAIT，不依赖规则信号。结果按BTCUSDT公开指数代理核验，不是事件合约官方结算或真实收益；WAIT计入覆盖率。</p>
+  </div>
   <p class="site-footnote">仅提供方向研究，不代替币安事件合约开仓价格或官方结算。闹铃开关与权限请在 App 顶部的提醒管理中设置。</p>
  </div>
  <div class="card section trade-card" id="tradeJournalCard" aria-label="真实交易手动登记">

@@ -88,13 +88,22 @@ jobs:
                       any(getattr(t,'id',None)=='REMOTE' for t in n.targets))
           check=subprocess.run(['bash','-n'],input=remote,text=True,capture_output=True)
           assert check.returncode==0,check.stderr
-          for key in ('MOBILE_AUTH_CHECK_FAILED_PATH','MOBILE_APP_PWA_RELEASED=true',
-                      'MOBILE_APP_ALL_TRADING_WORKERS_UNCHANGED=true','MOBILE_APP_ROLLED_BACK=true'):
-            assert key in remote
-          assert 'systemctl restart zl-prediction-trade' not in remote
-          assert 'systemctl restart zl-event10-deepseek' not in remote
-          assert 'MOBILE_APP_ALL_TRADING_WORKERS_UNCHANGED=true' in remote
-          assert 'MOBILE_APP_UNRELATED_PAPER_DISABLED=true' not in remote
+          for marker in ('id="eventAiBrainCard"','id="eAiBrainDirection"',
+                         'id="eAiBrainConfidence"','id="eAiBrainAccuracy"'):
+            assert marker in html,marker
+          for marker in ('const ai=e.aiBrain||{}','eAiBrainDirection',
+                         'eAiBrainConfidence','eAiBrainEvidence','/event10/api/status'):
+            assert marker in js,marker
+          for marker in ('panel-futures','futuresLiveOn','futuresRealWalletCard'):
+            assert marker in html,marker
+          for marker in ('/futures/status','/futures/api/control','refreshFutures'):
+            assert marker in js,marker
+          deploy_source=(root/'aliyun_deploy.py').read_text()
+          for forbidden in ('Caddyfile','systemctl','/futures','futures-bot','zl-futures','/var/lib/zl-','/opt/zl-futures'):
+            assert forbidden not in deploy_source,forbidden
+          for marker in ('EVENT10_AI_APP_FILES_PUBLISHED=true','MOBILE_APP_ONLY_STATIC_FILES_UPDATED=true',
+                         'EVENT10_AI_APP_ROLLED_BACK=true'):
+            assert marker in remote
           print('MOBILE_APP_CI_TESTS_PASS')
           PY
   deploy-static:
@@ -107,7 +116,7 @@ jobs:
         with: {python-version: '3.11'}
       - name: Install Alibaba SWAS SDK
         run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
-      - name: Deploy only static app; preserve Caddy authentication and trading PIDs
+      - name: Publish Event10 AI UI static files only; no service or proxy operations
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
@@ -124,7 +133,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','AI 研究'),('/app/app.js','APP_VERSION="1.11.0"'),
+          for path,needle in (('/app/','id="eventAiBrainCard"'),('/app/app.js','const ai=e.aiBrain||{}'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
@@ -135,42 +144,26 @@ jobs:
                   assert response.status==200 and needle in body,(path,response.status)
               print('MOBILE_APP_PUBLIC_ASSET_OK',path)
           print('MOBILE_APP_PUBLIC_AUTHENTICATED_TESTS_PASS')
-          import json,time
+          import json
           def get_json(path):
               req=urllib.request.Request(base+path,headers={
                   'Authorization':'Basic '+basic,'Cache-Control':'no-store'})
               with urllib.request.urlopen(req,timeout=20) as response:
                   assert response.status==200
                   return json.load(response)
-          status=get_json('/futures/status')
-          assert status.get('mode')=='live', status.get('mode')
-          assert status.get('liveTradingEnabled') is False
-          control=status.get('liveControl') or {}
-          assert control.get('enabled') is False
-          assert status.get('workerRunning') is True, status.get('workerError')
-          assert status.get('exitMode')=='TP_ONLY_NO_SL', status.get('exitMode')
-          assert status.get('perSymbolPositionLimit')==6, status.get('perSymbolPositionLimit')
-          assert status.get('perDirectionPositionLimit')==3, status.get('perDirectionPositionLimit')
-          assert status.get('maxEntriesPerDirection')==3, status.get('maxEntriesPerDirection')
-          assert status.get('secondEntryDistancePct')==6.5, status.get('secondEntryDistancePct')
-          assert status.get('thirdEntryDistancePct')==8.5, status.get('thirdEntryDistancePct')
-          assert status.get('addEntryDistanceRuleVersion')=='ADVERSE_DISTANCE_PCT_6_5_8_5_V1', status.get('addEntryDistanceRuleVersion')
-          assert status.get('newEntryExitMode')=='TP_ONLY_NO_SL', status.get('newEntryExitMode')
-          assert status.get('existingPositionExitMode')=='TP_ONLY_NO_SL', status.get('existingPositionExitMode')
-          scan=status.get('liveSignal') or {}
-          assert scan.get('symbol')=='BTCUSDC', scan
-          assert scan.get('status') in ('WAIT','SIGNAL'), scan
-          updated=int(scan.get('updatedAt') or 0)
-          assert updated and time.time()-updated < 180, scan
-          print('BTCUSDC_LIVE_SCANNER_OK=true')
-          print('BTCUSDC_SCAN_STATUS='+scan['status'])
-          print('BTCUSDC_SIGNAL_SCAN_UPDATED_AT='+str(updated))
-          # Read-only deployment verification: never write the live switch or submit orders.
-          assert status.get('liveTradingEnabled') is False
-          assert (status.get('liveControl') or {}).get('enabled') is False
-          print('BTCUSDC_LIVE_SWITCH_REMAINS_OFF=true')
-          print('BTCUSDC_CONTROL_ENDPOINT_WRITE_CALLED=false')
-          print('BTCUSDC_REAL_ORDERS_SUBMITTED=false')
+          event_status=get_json('/event10/api/status')
+          ai=event_status.get('aiBrain') or {}
+          assert event_status.get('aiPrimaryDecision') is True
+          assert event_status.get('aiDecisionMode')=='INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
+          assert ai.get('enabled') is True
+          assert ai.get('configured') is True, 'EVENT10_DEEPSEEK_NOT_CONFIGURED'
+          prediction=ai.get('latest') or {}
+          assert prediction and prediction.get('status')=='LOCKED', prediction.get('status')
+          assert prediction.get('direction') in ('UP','DOWN','WAIT')
+          print('EVENT10_LIVE_AI_CONFIGURED=true')
+          print('EVENT10_LIVE_AI_PREDICTION_STATUS='+prediction['status'])
+          print('EVENT10_LIVE_AI_DIRECTION='+prediction['direction'])
+          print('EVENT10_AI_FRONTEND_CARD_PUBLISHED=true')
           PY
 
   report:
@@ -187,10 +180,10 @@ jobs:
         run: |
           if [ "$VERIFY_RESULT" = success ] && [ "$DEPLOY_RESULT" = success ]; then
             state=success
-            description="Current-branch PWA tests and new Alibaba production deployment confirmed"
+            description="EVENT10 AI UI static release and live AI status confirmed"
           else
             state=failure
-            description="Mobile PWA not confirmed: tests=$VERIFY_RESULT deploy=$DEPLOY_RESULT"
+            description="EVENT10 AI UI release not confirmed: tests=$VERIFY_RESULT deploy=$DEPLOY_RESULT"
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$state" -f context="zl-unified-mobile-app-deploy" \

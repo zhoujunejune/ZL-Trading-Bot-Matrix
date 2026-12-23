@@ -16,153 +16,71 @@ REMOTE = r"""#!/usr/bin/env bash
 set -Eeuo pipefail
 APP_SHA="__APP_SHA__"
 APP_DIR=/opt/zl-mobile-app
-CADDY=/etc/caddy/Caddyfile
-test -d "$APP_DIR" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 31; }
-test -f "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 32; }
-grep -Fq 'handle_path /app/*' "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 33; }
-grep -Fq 'root * /opt/zl-mobile-app' "$CADDY" || { echo MOBILE_AUTH_CHECK_FAILED_PATH=/app/; exit 34; }
-# Keep the original EVENT10 routes untouched; ensure only the restored live futures API
-# is routed through /futures/* to the real service on loopback port 10000.
-python3 - "$CADDY" <<'PY'
-from pathlib import Path
-import os, re, shutil, sys, tempfile
-path=Path(sys.argv[1])
-source=path.read_text()
-lines=source.splitlines()
-starts=[i for i,line in enumerate(lines) if line.strip()=="handle_path /futures/* {"]
-if len(starts)>1:
-    raise SystemExit("MOBILE_FUTURES_PROXY_DUPLICATE_ABORT")
-desired=[
-    "  handle_path /futures/* {",
-    "    reverse_proxy 127.0.0.1:10000",
-    "  }",
-]
-changed=False
-if starts:
-    start=starts[0]
-    end=None
-    for i in range(start+1,len(lines)):
-        if lines[i].strip()=="}":
-            end=i
-            break
-    if end is None:
-        raise SystemExit("MOBILE_FUTURES_PROXY_BLOCK_UNCLOSED")
-    current=lines[start:end+1]
-    if [x.strip() for x in current] != [x.strip() for x in desired]:
-        # Replace only the /futures handler; every other site handler remains byte-for-byte.
-        indent=lines[start][:len(lines[start])-len(lines[start].lstrip())]
-        replacement=[indent+desired[0].strip(),indent+"  reverse_proxy 127.0.0.1:10000",indent+"}"]
-        lines=lines[:start]+replacement+lines[end+1:]
-        changed=True
-else:
-    app=next((i for i,line in enumerate(lines) if line.strip()=="handle_path /app/* {"),None)
-    if app is None:
-        raise SystemExit("MOBILE_APP_HANDLER_NOT_FOUND_FOR_FUTURES_PROXY")
-    indent=lines[app][:len(lines[app])-len(lines[app].lstrip())]
-    block=[indent+desired[0].strip(),indent+"  reverse_proxy 127.0.0.1:10000",indent+"}"]
-    lines=lines[:app]+block+lines[app:]
-    changed=True
-if changed:
-    backup=path.with_name("Caddyfile.pre-futures-proxy-repair")
-    if not backup.exists():
-        shutil.copy2(path,backup)
-    fd,tmp=tempfile.mkstemp(prefix=".Caddyfile.futures.",dir=str(path.parent))
-    try:
-        with os.fdopen(fd,"w") as stream:
-            stream.write("\n".join(lines)+"\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(tmp,path.stat().st_mode & 0o777)
-        os.replace(tmp,path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-print("MOBILE_FUTURES_PROXY_PRESENT=true")
-print("MOBILE_FUTURES_PROXY_CHANGED="+str(changed).lower())
-PY
-if grep -Fq 'handle_path /futures/*' "$CADDY" && grep -A2 -F 'handle_path /futures/*' "$CADDY" | grep -Fq 'reverse_proxy 127.0.0.1:10000'; then
-  if ! caddy validate --config "$CADDY"; then
-    BACKUP_CADDY="$CADDY.pre-futures-proxy-repair"
-    if [ -f "$BACKUP_CADDY" ]; then cp -a "$BACKUP_CADDY" "$CADDY"; fi
-    exit 37
-  fi
-  systemctl reload caddy
-  echo MOBILE_FUTURES_PROXY_TARGET=127.0.0.1:10000
-else
-  echo MOBILE_FUTURES_PROXY_VERIFY_FAILED
-  exit 36
-fi
-BEFORE_FUTURES_PID="$(systemctl show -p MainPID --value zl-futures-bot-paper.service 2>/dev/null || true)"
-test -n "$BEFORE_FUTURES_PID" && test "$BEFORE_FUTURES_PID" != "0" || { echo MOBILE_APP_TRADING_WORKER_NOT_ACTIVE; exit 35; }
-STAGE="$(mktemp -d /tmp/zl-mobile-app-stage.XXXXXXXX)"
-BACKUP="$(mktemp -d /opt/.zl-mobile-app-backup.XXXXXXXX)"
-PUBLISHED=false
-rollback() {
+test -d "$APP_DIR" || { echo EVENT10_AI_APP_DIRECTORY_MISSING; exit 31; }
+test -f "$APP_DIR/index.html" && test -f "$APP_DIR/app.js" || { echo EVENT10_AI_APP_CURRENT_ASSETS_MISSING; exit 32; }
+STAGE="$(mktemp -d /tmp/zl-event10-ai-app-stage.XXXXXXXX)"
+BACKUP="$(mktemp -d /tmp/zl-event10-ai-app-backup.XXXXXXXX)"
+cleanup(){ rm -rf "$STAGE" "$BACKUP"; }
+rollback(){
   code="$1"
-  failed_command="$2"
-  echo "MOBILE_APP_FAILURE_EXIT=$code"
-  echo "MOBILE_APP_FAILURE_COMMAND=$failed_command"
-  if [ "$PUBLISHED" = true ]; then
-    cp -a "$BACKUP/." "$APP_DIR/"
-    echo MOBILE_APP_ROLLED_BACK=true
-  fi
-  rm -rf "$STAGE"
+  trap - ERR
+  for f in index.html app.js version.json; do
+    if [ -f "$BACKUP/$f" ]; then
+      cp -a "$BACKUP/$f" "$APP_DIR/.$f.restore"
+      mv -f "$APP_DIR/.$f.restore" "$APP_DIR/$f"
+    fi
+  done
+  cleanup
+  echo EVENT10_AI_APP_ROLLED_BACK=true
   exit "$code"
 }
-trap 'code=$?; failed_command=$BASH_COMMAND; rollback "$code" "$failed_command"' ERR
-for f in index.html app.js manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png; do
+trap 'code=$?; rollback "$code"' ERR
+for f in index.html app.js; do
   curl -fsSL --retry 3 --max-time 45 "https://raw.githubusercontent.com/zhoujunejune/ZL-Trading-Bot-Matrix/$APP_SHA/mobile-app/$f" -o "$STAGE/$f"
 done
 python3 - "$STAGE" "$APP_SHA" <<'PY'
 from pathlib import Path
-import json,re,sys,struct
+import json,re,sys
 root=Path(sys.argv[1]); sha=sys.argv[2]
 assert re.fullmatch(r"[a-f0-9]{40}",sha)
-js=root/"app.js"
-source=js.read_text()
-assert source.count("__ZL_APP_RELEASE_SHA__")==1
-js.write_text(source.replace("__ZL_APP_RELEASE_SHA__",sha))
 html=(root/"index.html").read_text()
-js=js.read_text()
-for marker in ('/app/app.js','/app/manifest.webmanifest','id="panel-futures"',
-               'id="futuresLiveOn"','id="futuresLiveOff"'):
+js=(root/"app.js").read_text()
+for marker in ('id="eventAiBrainCard"','id="eAiBrainDirection"','id="eAiBrainConfidence"','id="eAiBrainAccuracy"'):
     assert marker in html,marker
-assert "/futures/api/control" in js
-manifest=json.loads((root/"manifest.webmanifest").read_text())
-assert manifest.get("scope")=="/app/"
-assert manifest.get("start_url")=="/app/#futures"
-for size in (192,512):
-    raw=(root/f"icon-{size}.png").read_bytes()
-    assert raw[:8]==b"\x89PNG\r\n\x1a\n"
-    assert struct.unpack(">II",raw[16:24])==(size,size)
+for marker in ('const ai=e.aiBrain||{}','eAiBrainDirection','eAiBrainConfidence','eAiBrainEvidence','/event10/api/status'):
+    assert marker in js,marker
+assert "__ZL_APP_RELEASE_SHA__" in js
+js=js.replace("__ZL_APP_RELEASE_SHA__",sha)
+(root/"app.js").write_text(js)
 (root/"version.json").write_text(json.dumps(
     {"commit":sha,"updateType":"web","apkReinstallRequired":False},
     separators=(",",":")))
 assert "__ZL_APP_RELEASE_SHA__" not in js
-print("MOBILE_APP_STATIC_BUNDLE_VALID=true")
+print("EVENT10_AI_APP_BUNDLE_VALID=true")
 PY
-cp -a "$APP_DIR/." "$BACKUP/"
-PUBLISHED=true
-for f in index.html app.js manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png version.json; do
+for f in index.html app.js version.json; do
+  if [ -f "$APP_DIR/$f" ]; then cp -a "$APP_DIR/$f" "$BACKUP/$f"; fi
+done
+for f in index.html app.js version.json; do
   install -o root -g root -m 0644 "$STAGE/$f" "$APP_DIR/.$f.new"
   mv -f "$APP_DIR/.$f.new" "$APP_DIR/$f"
 done
-test "$(systemctl show -p MainPID --value zl-futures-bot-paper.service)" = "$BEFORE_FUTURES_PID"
-test -s "$APP_DIR/index.html" && test -s "$APP_DIR/app.js" && test -s "$APP_DIR/version.json"
-python3 - "$APP_DIR/version.json" "$APP_SHA" <<'PY'
+python3 - "$APP_DIR" "$APP_SHA" <<'PY'
+from pathlib import Path
 import json,sys
-d=json.load(open(sys.argv[1]))
-assert d.get("commit")==sys.argv[2]
-assert d.get("updateType")=="web"
-print("MOBILE_APP_RELEASE_SHA="+d["commit"])
+root=Path(sys.argv[1]); sha=sys.argv[2]
+html=(root/"index.html").read_text(); js=(root/"app.js").read_text()
+assert 'id="eventAiBrainCard"' in html
+assert 'id="eAiBrainDirection"' in html
+assert 'const ai=e.aiBrain||{}' in js
+assert json.loads((root/"version.json").read_text())["commit"]==sha
+print("EVENT10_AI_APP_RELEASE_SHA="+sha)
 PY
-PUBLISHED=false
 trap - ERR
-rm -rf "$STAGE"
-echo MOBILE_AUTH_CHECK_FAILED_PATH=none
-echo MOBILE_APP_PWA_RELEASED=true
-echo MOBILE_APP_ALL_TRADING_WORKERS_UNCHANGED=true
-"""
+cleanup
+echo EVENT10_AI_APP_FILES_PUBLISHED=true
+echo MOBILE_APP_ONLY_STATIC_FILES_UPDATED=true
+
 
 def main():
     sha = os.getenv("GITHUB_SHA", "").lower()
