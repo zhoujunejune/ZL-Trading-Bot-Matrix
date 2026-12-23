@@ -35,7 +35,11 @@ jobs:
           import re
           brain=Path('event10-bot/ai-brain.mjs').read_text()
           test=Path('event10-bot/ai-brain.test.mjs').read_text()
-          assert 'EVENT10_AI_BRAIN_V2' in brain
+          assert 'EVENT10_AI_BRAIN_V3_FAILURE_LEARNING' in brain
+          assert 'FAILURE_LESSON' in brain
+          assert 'reviewPendingFailures' in brain
+          assert 'retrievedFailureLessons' in brain
+          assert 'lessonAssessments' in brain
           assert 'similarCases' in brain
           assert 'confidenceBuckets' in brain
           assert 'learningReview' in brain
@@ -133,8 +137,10 @@ jobs:
           node - "$STAGE/status.json" "$APP_SHA" <<'NODE'
           const fs=require('node:fs');
           const s=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
-          if(s.ok!==true||s.enabled!==true||!s.memory||!Array.isArray(s.history)||!s.stats?.rolling)
-            throw Error('EVENT10_AI_V2_STATUS_SCHEMA_INVALID');
+          if(s.ok!==true||s.enabled!==true||!s.memory||!Array.isArray(s.history)||!s.stats?.rolling||
+             !s.memory.failureLearning||s.memory.failureLessonRetrieval!=='FAILED_CASE_FEATURE_SIMILARITY_TOP5'||
+             !s.stats.failureLearning)
+            throw Error('EVENT10_AI_V3_FAILURE_LEARNING_STATUS_SCHEMA_INVALID');
           if(s.realOrderPlaced!==false||s.officialEventContractResultsAvailable!==false)
             throw Error('EVENT10_AI_V2_SAFETY_FLAGS_INVALID');
           console.log('EVENT10_AI_V2_STATUS_OK=true');
@@ -191,6 +197,9 @@ jobs:
           assert data.get('ok') is True and data.get('enabled') is True
           assert isinstance(data.get('history'),list)
           assert data.get('memory',{}).get('retrieval')=='RECENT_SETTLED_24_PLUS_FEATURE_SIMILARITY_TOP8'
+          assert data.get('memory',{}).get('failureLessonRetrieval')=='FAILED_CASE_FEATURE_SIMILARITY_TOP5'
+          assert data.get('memory',{}).get('failureLearningMode')=='POSTMORTEM_LESSON_MEMORY_AND_SIMILAR_CASE_RECALL'
+          assert isinstance(data.get('stats',{}).get('failureLearning'),dict)
           assert data.get('stats',{}).get('learningReview',{}).get('automaticChanges') is False
           print('EVENT10_PUBLIC_AI_API_OK=true')
           print('EVENT10_PUBLIC_AI_HISTORY='+str(len(data['history'])))

@@ -56,6 +56,59 @@ function similarCases(rows,snapshot,asOf,limit=8){
   .filter(x=>x.similarityPct!==null).sort((a,b)=>b.similarityPct-a.similarityPct||b.createdAt-a.createdAt).slice(0,limit);
 }
 
+
+const FAILURE_ERROR_TYPES=["TREND_CONTEXT_MISREAD","COUNTERTREND_REVERSAL_MISREAD",
+ "MOMENTUM_EXHAUSTION","MULTI_TIMEFRAME_CONFLICT","FALSE_BREAKOUT",
+ "VOLATILITY_REGIME_SHIFT","VOLUME_CONFIRMATION_MISSING","ENTRY_TIMING_MISREAD",
+ "CONFIDENCE_OVERSTATEMENT","OTHER"];
+const FAILURE_TAGS=["BULL_TREND","BEAR_TREND","MIXED","UNKNOWN","COUNTERTREND",
+ "HIGH_VOLATILITY","LOW_VOLATILITY","MOMENTUM_FADE","MULTI_TF_CONFLICT","BREAKOUT"];
+function parseFailureReview(raw){
+ let v;try{v=JSON.parse(raw);}catch{throw Error("AI_FAILURE_REVIEW_INVALID_JSON");}
+ if(!FAILURE_ERROR_TYPES.includes(v?.errorType))throw Error("AI_FAILURE_REVIEW_TYPE_INVALID");
+ if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_FAILURE_REVIEW_CONFIDENCE_INVALID");
+ for(const k of ["marketContext","rootCause","missedEvidence","correctiveLesson","nextTimeChecklist"])
+  if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FAILURE_REVIEW_FIELD_INVALID_"+k);
+ const tags=Array.isArray(v.applicabilityTags)?v.applicabilityTags.filter(x=>FAILURE_TAGS.includes(x)).slice(0,8):[];
+ return {errorType:v.errorType,marketContext:clamp(v.marketContext,240),rootCause:clamp(v.rootCause,320),
+  missedEvidence:clamp(v.missedEvidence,240),correctiveLesson:clamp(v.correctiveLesson,320),
+  nextTimeChecklist:clamp(v.nextTimeChecklist,240),applicabilityTags:tags,confidence:round(v.confidence,3)};
+}
+function relevantFailureLessons(rows,snapshot,asOf,limit=5){
+ const vector=featureVector(snapshot),regime=marketRegime(vector);
+ return rows.filter(x=>x.kind==="FAILURE_LESSON"&&finite(x.createdAt)&&x.createdAt<asOf&&
+  finite(x.outcomeObservedAt)&&x.outcomeObservedAt<asOf)
+  .map(x=>({...x,similarityPct:similarity(vector,x.featureVector,regime,x.regime)}))
+  .filter(x=>x.similarityPct!==null&&x.similarityPct>=45)
+  .sort((a,b)=>b.similarityPct-a.similarityPct||b.createdAt-a.createdAt).slice(0,limit);
+}
+function parseAnswer(raw,requiredLessonIds=[]){
+ let v;try{v=JSON.parse(raw);}catch{throw Error("AI_INVALID_JSON");}
+ if(!validDirection(v?.direction))throw Error("AI_DIRECTION_INVALID");
+ if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_CONFIDENCE_INVALID");
+ for(const k of ["reason","upCase","downCase","decisiveEvidence","risk","invalidation"])
+  if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FIELD_INVALID_"+k);
+ if(!Array.isArray(v.lessonAssessments))throw Error("AI_LESSON_ASSESSMENTS_INVALID");
+ const allowed=new Set(requiredLessonIds),seen=new Set();
+ const lessonAssessments=v.lessonAssessments.map(x=>{
+  if(!x||typeof x.lessonId!=="string"||!allowed.has(x.lessonId)||seen.has(x.lessonId))
+   throw Error("AI_LESSON_ASSESSMENT_ID_INVALID");
+  if(!["APPLIES","PARTIAL","NOT_APPLICABLE"].includes(x.relevance))
+   throw Error("AI_LESSON_RELEVANCE_INVALID");
+  if(!["CHANGED_DIRECTION","CHOSE_WAIT","REDUCED_CONFIDENCE","RETAINED_WITH_NEW_EVIDENCE","NOT_APPLICABLE"].includes(x.effect))
+   throw Error("AI_LESSON_EFFECT_INVALID");
+  if(typeof x.evidenceDifference!=="string"||x.evidenceDifference.trim().length<8)
+   throw Error("AI_LESSON_EVIDENCE_INVALID");
+  seen.add(x.lessonId);
+  return {lessonId:x.lessonId,relevance:x.relevance,effect:x.effect,
+   evidenceDifference:clamp(x.evidenceDifference,220)};
+ });
+ if(seen.size!==allowed.size)throw Error("AI_LESSON_ASSESSMENT_MISSING");
+ return {direction:v.direction,confidence:round(v.confidence,3),reason:clamp(v.reason),
+  upCase:clamp(v.upCase),downCase:clamp(v.downCase),decisiveEvidence:clamp(v.decisiveEvidence),
+  risk:clamp(v.risk),invalidation:clamp(v.invalidation),lessonAssessments};
+}
+
 function profile(cases){
   const decided=cases.filter(x=>x.direction==="UP"||x.direction==="DOWN");
   const metric=a=>{const hits=a.filter(x=>x.correct===true).length;return {samples:a.length,hits,accuracyPct:a.length?round(hits*100/a.length,2):null};};
@@ -76,22 +129,112 @@ function profile(cases){
   return {samples:decided.length,hits,accuracyPct:decided.length?round(hits*100/decided.length,2):null,
     coveragePct:cases.length?round(decided.length*100/cases.length,2):null,byDirection,byRegime,featureDirectionalAgreement};
 }
-function parseAnswer(raw){
-  let v;
-  try{v=JSON.parse(raw);}catch{throw Error("AI_INVALID_JSON");}
-  if(!validDirection(v?.direction))throw Error("AI_DIRECTION_INVALID");
-  if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_CONFIDENCE_INVALID");
-  for(const k of ["reason","upCase","downCase","decisiveEvidence","risk","invalidation"])
-    if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FIELD_INVALID_"+k);
-  return {direction:v.direction,confidence:round(v.confidence,3),reason:clamp(v.reason),
-    upCase:clamp(v.upCase),downCase:clamp(v.downCase),
-    decisiveEvidence:clamp(v.decisiveEvidence),risk:clamp(v.risk),
-    invalidation:clamp(v.invalidation)};
-}
 export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fetch}={}){
   const file=String(env.EVENT10_AI_JOURNAL_FILE||"/var/lib/zl-event10/ai-brain-v1.ndjson");
   let rows=readJournal(file),busy=false,settling=false,lastError=null,lastCallAt=null,lastWriteAt=rows.reduce((max,row)=>{const at=[row.recordedAt,row.lockedAt,row.at,row.createdAt].find(finite);return at?Math.max(max,at):max;},0)||null;
   const append=row=>{appendJournal(file,row);rows.push(row);lastWriteAt=clock();};
+  let reviewingFailures=false;
+  async function reviewFailure(p,o){
+    if(rows.some(x=>x.kind==="FAILURE_LESSON"&&x.predictionId===p.id))return true;
+    const attempts=rows.filter(x=>x.kind==="FAILURE_LESSON_ATTEMPT"&&x.predictionId===p.id);
+    const latestAttempt=attempts.at(-1);
+    if(latestAttempt&&latestAttempt.nextRetryAt>clock())return false;
+    if(attempts.length>=6)return false;
+    const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
+    if(!key){append({kind:"FAILURE_LESSON_ATTEMPT",predictionId:p.id,attemptedAt:clock(),
+      nextRetryAt:clock()+600000,error:"DEEPSEEK_KEY_MISSING"});return false;}
+    if(reviewingFailures)return false;
+    reviewingFailures=true;
+    try{
+      const model=String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-flash");
+      const previous=completedCases(rows,p.createdAt,8);
+      const system="你是BTC十分钟方向预测的失败复盘AI。你的任务是从一笔已经结算的错误预测中提炼可迁移、可检验的经验。必须依据当时快照和预测理由分析，不得使用结算后才出现的信息伪装成当时可知证据。不要简单建议反向，不要把一次失败当成普遍规律。明确区分可观察事实与根因假设。教训必须写成下次遇到相似行情时可执行的检查项。只输出JSON：errorType、marketContext、rootCause、missedEvidence、correctiveLesson、nextTimeChecklist、applicabilityTags、confidence。errorType只能为TREND_CONTEXT_MISREAD、COUNTERTREND_REVERSAL_MISREAD、MOMENTUM_EXHAUSTION、MULTI_TIMEFRAME_CONFLICT、FALSE_BREAKOUT、VOLATILITY_REGIME_SHIFT、VOLUME_CONFIRMATION_MISSING、ENTRY_TIMING_MISREAD、CONFIDENCE_OVERSTATEMENT、OTHER。applicabilityTags只能使用BULL_TREND、BEAR_TREND、MIXED、UNKNOWN、COUNTERTREND、HIGH_VOLATILITY、LOW_VOLATILITY、MOMENTUM_FADE、MULTI_TF_CONFLICT、BREAKOUT。";
+      const body={model,messages:[{role:"system",content:system},{role:"user",content:
+        "失败预测ID："+p.id+
+        "\n方向："+p.direction+"\n置信度："+p.confidence+
+        "\n当时市场环境："+String(p.regime||"UNKNOWN")+
+        "\n当时特征："+JSON.stringify(p.featureVector||featureVector(p.snapshot))+
+        "\n当时完整快照："+JSON.stringify(p.snapshot||{}).slice(0,14000)+
+        "\nAI理由："+String(p.reason||"")+
+        "\n决定性证据："+String(p.decisiveEvidence||"")+
+        "\n上行判断："+String(p.upCase||"")+
+        "\n下行判断："+String(p.downCase||"")+
+        "\n风险与失效条件："+String(p.risk||"")+"；"+String(p.invalidation||"")+
+        "\n十分钟后代理结算："+JSON.stringify({actual:o.actual,changePct:o.changePct,
+         source:o.source,officialEventContractResult:o.officialEventContractResult})+
+        "\n本次预测之前已经结算的参考案例："+JSON.stringify(previous)+
+        "\n请给出最可能的错误归因和下一次复核清单，证据不足时errorType用OTHER并降低confidence。"}],
+        response_format:{type:"json_object"},thinking:{type:"disabled"},max_tokens:1600,temperature:0.1};
+      const response=await fetcher("https://api.deepseek.com/chat/completions",{method:"POST",
+        headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
+        signal:AbortSignal.timeout(25000),body:JSON.stringify(body)});
+      if(!response.ok)throw Error("FAILURE_REVIEW_HTTP_"+response.status);
+      const payload=await response.json(),choice=payload?.choices?.[0];
+      if(choice?.finish_reason!=="stop")throw Error("FAILURE_REVIEW_INCOMPLETE");
+      const lesson=parseFailureReview(choice?.message?.content||"");
+      append({kind:"FAILURE_LESSON",id:"lesson-"+p.id,predictionId:p.id,createdAt:clock(),
+        outcomeObservedAt:o.observedAt,failedDirection:p.direction,actual:o.actual,
+        confidenceAtFailure:p.confidence,regime:p.regime||"UNKNOWN",
+        featureVector:p.featureVector||featureVector(p.snapshot),errorSource:o.source,
+        officialEventContractResult:false,...lesson,status:"ACTIVE_HYPOTHESIS",
+        validation:{applicableExposures:0,correctAfterUse:0,repeatFailures:0}});
+      return true;
+    }catch(e){
+      append({kind:"FAILURE_LESSON_ATTEMPT",predictionId:p.id,attemptedAt:clock(),
+        nextRetryAt:clock()+600000,error:clamp(e?.message,180)});
+      lastError=clamp("FAILURE_REVIEW_"+(e?.message||"UNKNOWN"),180);
+      return false;
+    }finally{reviewingFailures=false;}
+  }
+  async function reviewPendingFailures(asOf=clock(),limit=2){
+    const outcomes=new Map(rows.filter(x=>x.kind==="OUTCOME"&&finite(x.observedAt)&&x.observedAt<asOf&&
+      (!finite(x.recordedAt)||x.recordedAt<asOf)).map(x=>[x.predictionId,x]));
+    const pending=rows.filter(x=>x.kind==="PREDICTION"&&
+      (x.direction==="UP"||x.direction==="DOWN")).filter(p=>{
+        const o=outcomes.get(p.id);
+        return o&&o.correct===false&&finite(p.createdAt)&&p.createdAt<asOf&&
+          !rows.some(l=>l.kind==="FAILURE_LESSON"&&l.predictionId===p.id);
+      }).sort((a,b)=>a.createdAt-b.createdAt).slice(0,limit);
+    let reviewed=0;
+    for(const p of pending){if(await reviewFailure(p,outcomes.get(p.id)))reviewed++;}
+    return reviewed;
+  }
+  const failureLearningStats=(predictions,outcomes)=>{
+    const lessons=rows.filter(x=>x.kind==="FAILURE_LESSON");
+    const pending=predictions.filter(p=>(p.direction==="UP"||p.direction==="DOWN")&&
+      outcomes.get(p.id)?.correct===false&&!lessons.some(l=>l.predictionId===p.id));
+    const summaries=lessons.map(lesson=>{
+      const exposures=predictions.flatMap(p=>(p.retrievedLessonIds||[]).includes(lesson.id)?
+        (p.lessonAssessments||[]).filter(a=>a.lessonId===lesson.id).map(a=>({p,a,o:outcomes.get(p.id)})):[ ]);
+      const applicable=exposures.filter(x=>x.a.relevance==="APPLIES"||x.a.relevance==="PARTIAL");
+      const applied=applicable.filter(x=>x.a.effect!=="NOT_APPLICABLE");
+      const settledApplied=applied.filter(x=>x.o);
+      const correctAfterUse=settledApplied.filter(x=>x.o.correct===true).length;
+      const repeatFailures=settledApplied.filter(x=>x.o.correct===false&&
+        x.p.direction===lesson.failedDirection&&
+        similarity(x.p.featureVector,lesson.featureVector,x.p.regime||"UNKNOWN",lesson.regime||"UNKNOWN")>=60).length;
+      return {id:lesson.id,errorType:lesson.errorType,failedDirection:lesson.failedDirection,
+        regime:lesson.regime,similarityContext:lesson.applicabilityTags,rootCause:lesson.rootCause,
+        correctiveLesson:lesson.correctiveLesson,nextTimeChecklist:lesson.nextTimeChecklist,
+        confidence:lesson.confidence,createdAt:lesson.createdAt,applicableExposures:applicable.length,
+        appliedExposures:applied.length,settledAfterUse:settledApplied.length,
+        correctAfterUse,repeatFailureCount:repeatFailures,
+        accuracyAfterUse:settledApplied.length?round(correctAfterUse*100/settledApplied.length,2):null,
+        repeatFailureRatePct:settledApplied.length?round(repeatFailures*100/settledApplied.length,2):null,
+        validated:settledApplied.length>=5};
+    }).sort((a,b)=>b.createdAt-a.createdAt).slice(0,12);
+    const allApplied=summaries.reduce((n,x)=>n+x.settledAfterUse,0);
+    const correct=summaries.reduce((n,x)=>n+x.correctAfterUse,0);
+    const repeated=summaries.reduce((n,x)=>n+x.repeatFailureCount,0);
+    return {lessonsStored:lessons.length,failedPredictionsPendingReview:pending.length,
+      lessonsWithFollowupSamples:summaries.filter(x=>x.settledAfterUse>0).length,
+      followupSamples:allApplied,correctAfterUse:correct,
+      accuracyAfterLessonUsePct:allApplied?round(correct*100/allApplied,2):null,
+      similarFailureRepeats:repeated,
+      repeatFailureRatePct:allApplied?round(repeated*100/allApplied,2):null,
+      validationRule:"每条经验至少5个适用且已结算的后续样本，才标记validated；这是观察性指标，不证明因果。",
+      lessons:summaries};
+  };
   const stats=()=>{
     const preds=rows.filter(x=>x.kind==="PREDICTION").sort((a,b)=>a.createdAt-b.createdAt);
     const outcomes=new Map(rows.filter(x=>x.kind==="OUTCOME").map(x=>[x.predictionId,x]));
@@ -177,7 +320,9 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       rolling10,failedCases:decided.filter(x=>x.o.correct===false).slice(-8).map(x=>({
         direction:x.p.direction,actual:x.o.actual,confidence:x.p.confidence,regime:x.p.regime||"UNKNOWN",
         changePct:x.o.changePct,reason:clamp(x.p.reason,240),decisiveEvidence:clamp(x.p.decisiveEvidence,180)}))};
+    const failureLearning=failureLearningStats(preds,outcomes);
     return {predictions:preds.length,settled:settled.length,decided:decided.length,wait:preds.filter(x=>x.direction==="WAIT").length,
+      failureLearning,
       accuracyPct,coveragePct:settled.length?round(decided.length*100/settled.length,2):null,
       byDirection,rolling,rolling10,confidenceBuckets,byRegime,waitOpportunityCost:{
         settledSamples:waitSettled.length,meanAbsoluteChangePct:waitMeanAbsChangePct,
@@ -206,16 +351,22 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       // instead of freezing the AI lane for the full ten-minute horizon.
       if(observedAt-previous.createdAt<60_000)return {status:"RETRY_BACKOFF",prediction:previous};
     }
+    await reviewPendingFailures(observedAt,2);
     const windowStart=observedAt;
     const id="ai10-"+observedAt;
     const prior=completedCases(rows,observedAt,24),learning=profile(prior);
     const vector=featureVector(snapshot),regime=marketRegime(vector),similar=similarCases(rows,snapshot,observedAt,8);
+    const lessons=relevantFailureLessons(rows,snapshot,observedAt,5).map(x=>({id:x.id,errorType:x.errorType,
+      failedDirection:x.failedDirection,actual:x.actual,regime:x.regime,similarityPct:x.similarityPct,
+      rootCause:x.rootCause,missedEvidence:x.missedEvidence,correctiveLesson:x.correctiveLesson,
+      nextTimeChecklist:x.nextTimeChecklist,applicabilityTags:x.applicabilityTags,confidence:x.confidence}));
     const model=String(env.EVENT10_AI_MODEL||env.DEEPSEEK_MODEL||"deepseek-flash");
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
     const base={kind:"PREDICTION",id,windowStart,createdAt:observedAt,expiresAt:observedAt+HORIZON_MS,
       referencePrice:price,referenceSource:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",
-      model,promptVersion:"EVENT10_AI_BRAIN_V2",snapshot,ruleDirection,regime,featureVector:vector,
-      memoryCaseIds:prior.map(x=>x.id),similarCaseIds:similar.map(x=>x.id),learning,retrievedSimilarCases:similar};
+      model,promptVersion:"EVENT10_AI_BRAIN_V3_FAILURE_LEARNING",snapshot,ruleDirection,regime,featureVector:vector,
+      memoryCaseIds:prior.map(x=>x.id),similarCaseIds:similar.map(x=>x.id),learning,retrievedSimilarCases:similar,
+      retrievedLessonIds:lessons.map(x=>x.id),retrievedFailureLessons:lessons};
     if(!key){
       const result={...base,direction:"WAIT",confidence:0,reason:"DeepSeek密钥未注入事件合约服务，本轮不生成方向。",
         upCase:"AI服务不可用，不能形成有效看涨判断。",downCase:"AI服务不可用，不能形成有效看跌判断。",
@@ -231,12 +382,13 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         byDirection:performance.byDirection,waitOpportunityCost:performance.waitOpportunityCost,
         calibration:performance.calibration};
       const failedCases=performance.diagnostic.failedCases;
-      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。必须读取历史表现诊断和失败案例，针对反复出现的错误检查证据来源、市场环境和多周期冲突；不能只复述经验。若历史存在方向偏差，禁止把方向频率当成当前行情证据，也不得为了平衡而机械反向。WAIT必须说明缺少哪项确认，并评估观望机会成本；不能为了提高开单频率而强行输出方向。置信度须与历史校准一致，样本不足时降低信心。新经验只作为待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation。每个文本字段用简洁中文，控制在30至80字，不要输出Markdown或额外解释。";
+      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。必须逐条检查本次提供的结构化失败教训：判断当前行情是否真正相似、上次错误机制是否重现、哪些新证据不同；相似且适用时必须在lessonAssessments中记录APPLIES或PARTIAL及采取的决策影响；不适用时说明具体差异。不得机械反向、不得把历史教训当成硬规则；若新证据更强，可以保留原方向，但必须说明证据差异。若同类错误反复出现，必须明确回应此前教训。lessonAssessments必须对提供的每个lessonId恰好返回一条，字段为lessonId、relevance(APPLIES/PARTIAL/NOT_APPLICABLE)、effect(CHANGED_DIRECTION/CHOSE_WAIT/REDUCED_CONFIDENCE/RETAINED_WITH_NEW_EVIDENCE/NOT_APPLICABLE)、evidenceDifference。没有教训时返回空数组。历史表现诊断和失败案例必须考虑，但不能机械反向。WAIT必须说明缺少哪项确认，并评估观望机会成本；不能为了提高开单频率而强行输出方向。置信度须与历史校准一致，样本不足时降低信心。新经验只作为待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation、lessonAssessments。每个文本字段用简洁中文，控制在30至100字，不要输出Markdown或额外解释。";
       const body={model,messages:[{role:"system",content:system},{role:"user",content:
         "决策时间："+new Date(observedAt).toISOString()+"\n独立行情快照："+JSON.stringify(snapshot)+
         "\n规则方向（只作对照，可为空）："+String(ruleDirection||"NO_RULE_SIGNAL")+
         "\n严格早于本次决策且已结算的近期记忆："+JSON.stringify(prior)+
         "\n按行情特征检索的相似案例："+JSON.stringify(similar)+
+        "\n结构化失败教训（必须逐条检查并返回lessonAssessments）："+JSON.stringify(lessons)+
         "\n历史统计："+JSON.stringify(learning)+
         "\n生产表现与退化诊断（必须逐项考虑，但不得机械反向）："+JSON.stringify(learningContext)+
         "\n最近失败案例："+JSON.stringify(failedCases)+
@@ -248,7 +400,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       if(!response.ok)throw Error("DEEPSEEK_HTTP_"+response.status);
       const payload=await response.json(),choice=payload?.choices?.[0];
       if(choice?.finish_reason!=="stop")throw Error("AI_RESPONSE_INCOMPLETE_"+clamp(choice?.finish_reason||"UNKNOWN",32));
-      const answer=parseAnswer(choice?.message?.content||"");
+      const answer=parseAnswer(choice?.message?.content||"",lessons.map(x=>x.id));
       const prediction={...base,...answer,status:"LOCKED",lockedAt:clock(),
         reasoningTokens:payload?.usage?.completion_tokens_details?.reasoning_tokens??null};
       append(prediction);
@@ -289,6 +441,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
           officialEventContractResult:false});
         count++;
       }
+      if(count>0)await reviewPendingFailures(clock()+1,2);
       return count;
     }catch(e){lastError=clamp(e?.message,160);return 0;}
     finally{settling=false;}
@@ -315,7 +468,9 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       lockedAt:p.lockedAt??null,referencePrice:p.referencePrice,referenceSource:p.referenceSource,
       ruleDirection:p.ruleDirection??null,regime:p.regime||"UNKNOWN",status:p.status,model:p.model,
       promptVersion:p.promptVersion,memoryCaseCount:p.memoryCaseIds?.length??0,
-      similarCaseCount:p.similarCaseIds?.length??0,outcome:outcomes.get(p.id)||null}));
+      similarCaseCount:p.similarCaseIds?.length??0,failureLessonCount:p.retrievedLessonIds?.length??0,
+      retrievedLessonIds:p.retrievedLessonIds||[],lessonAssessments:p.lessonAssessments||[],
+      outcome:outcomes.get(p.id)||null}));
     const latestOutcome=latest?outcomes.get(latest.id)||null:null;
     let journalBytes=null;try{journalBytes=fs.statSync(file).size;}catch{}
     const completed=completedCases(rows,clock(),10000),allStats=stats();
@@ -329,15 +484,21 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         createdAt:latest.createdAt,expiresAt:latest.expiresAt,lockedAt:latest.lockedAt??null,
         referencePrice:latest.referencePrice,referenceSource:latest.referenceSource,regime:latest.regime||"UNKNOWN",
         memoryCaseCount:latest.memoryCaseIds?.length??0,similarCaseCount:latest.similarCaseIds?.length??0,
-        status:latest.status,outcome:latestOutcome}:null,
+        failureLessonCount:latest.retrievedLessonIds?.length??0,retrievedLessonIds:latest.retrievedLessonIds||[],
+        lessonAssessments:latest.lessonAssessments||[],status:latest.status,outcome:latestOutcome}:null,
       history,stats:allStats,
       memory:{journalRecords:rows.length,journalBytes,lastWriteAt,settledCases:completed.length,
         recentCasesProvided:24,similarCasesRetrieved:similar.length,
         lastPredictionMemoryCases:latest?.memoryCaseIds?.length??0,
-        lastPredictionSimilarCases:latest?.similarCaseIds?.length??0,pendingSettlementCount:pending.length,
+        lastPredictionSimilarCases:latest?.similarCaseIds?.length??0,
+        failureLessonRetrieval:"FAILED_CASE_FEATURE_SIMILARITY_TOP5",
+        lastPredictionFailureLessons:latest?.retrievedLessonIds?.length??0,
+        failureLearning:allStats.failureLearning,pendingSettlementCount:pending.length,
         oldestPredictionAt:predictions[0]?.createdAt??null,newestPredictionAt:latest?.createdAt??null,
         retrieval:"RECENT_SETTLED_24_PLUS_FEATURE_SIMILARITY_TOP8",profile:profile(completed),
-        learningReview:allStats.learningReview,automaticModelOrPromptChanges:false},
+        learningReview:allStats.learningReview,automaticModelOrPromptChanges:false,
+        failureLearningMode:"POSTMORTEM_LESSON_MEMORY_AND_SIMILAR_CASE_RECALL",
+        learnedFromFailures:allStats.failureLearning.lessonsStored},
       officialEventContractResultsAvailable:false,realOrderPlaced:false};
   }
   return {predict,settleExpired,recordRuleComparison,recordRuleDirection,status};
