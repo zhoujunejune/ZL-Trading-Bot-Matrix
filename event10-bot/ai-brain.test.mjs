@@ -341,3 +341,35 @@ test("settlement polling reviews already-settled failures even when no forecast 
  assert.match(state.stats.failureLearning.lessons[0].missedEvidence,/AI未明确指出/);
  assert.match(state.stats.failureLearning.lessons[0].nextTimeChecklist,/空头背景不代表只能做空/);
 });
+
+
+test("context timeframes are evaluated separately and short-term votes cannot redefine the market regime",async t=>{
+ const x=fixture(t),brain=createEvent10AIBrain(x);
+ const snapshot={ruleEvidence:{trendScore:.2,
+  spotPriceAction:{oneMinuteBps:5,threeMinuteBps:8,fiveMinuteBps:12},
+  timeframes:{"1m":{available:true,trend:"UP"},"2m":{available:true,trend:"UP"},
+   "5m":{available:true,trend:"UP"},"10m":{available:true,trend:"DOWN"},
+   "15m":{available:true,trend:"DOWN"},"30m":{available:true,trend:"DOWN"}},
+  emaEntry:{"1m":{ema9AccelerationBps:-1},"2m":{ema9SlopeBps:-.5}},
+  microstructure:{votes:{aggressiveFlow:"UP",orderBook:"UP",indexKlines:"DOWN"}},
+  entryHorizons:{ranges:{"60m":{position:.2},"24h":{position:.4}}}}};
+ const result=await brain.predict({snapshot,price:90000,observedAt:x.clock(),ruleDirection:null});
+ const v=result.prediction.featureVector;
+ assert.equal(result.prediction.regime,"BEAR_TREND");
+ assert.equal(v.fastUpFrames,3);
+ assert.equal(v.contextDownFrames,3);
+ assert.equal(v.fastVsContextConflict,1);
+ assert.equal(v.bullMomentumFadeCandidate,1);
+ assert.equal(v.momentumDivergenceBps,-7);
+});
+
+test("legacy feature records retain regime fallback while prompt receives calibration buckets and evidence hierarchy",async t=>{
+ const x=fixture(t),brain=createEvent10AIBrain(x);
+ const snapshot={ruleEvidence:{trendScore:.1,spotPriceAction:{oneMinuteBps:1,threeMinuteBps:2,fiveMinuteBps:3},
+  timeframes:{"1m":{available:true,trend:"UP"},"2m":{available:true,trend:"UP"},
+   "5m":{available:true,trend:"UP"},"15m":{available:true,trend:"UP"},"30m":{available:true,trend:"UP"}}}};
+ const result=await brain.predict({snapshot,price:90000,observedAt:x.clock(),ruleDirection:null});
+ assert.equal(result.prediction.regime,"BULL_TREND");
+ const journal=fs.readFileSync(x.env.EVENT10_AI_JOURNAL_FILE,"utf8");
+ assert.match(journal,/EVENT10_AI_BRAIN_V4_CONTEXT_AND_CALIBRATION/);
+});

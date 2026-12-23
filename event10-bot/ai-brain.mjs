@@ -29,22 +29,58 @@ function completedCases(rows,asOf,limit=24){
 }
 function featureVector(snapshot={}){
  const e=snapshot?.ruleEvidence||{},p=e.spotPriceAction||{},ranges=e.entryHorizons?.ranges||{};
- const tf=e.timeframes||{},votes=e.microstructure?.votes||{},trends=Object.values(tf).filter(x=>x?.available===true);
- const values={trendScore:e.trendScore,oneMinuteBps:p.oneMinuteBps,threeMinuteBps:p.threeMinuteBps,
-  fiveMinuteBps:p.fiveMinuteBps,hourPosition:ranges["60m"]?.position,dayPosition:ranges["24h"]?.position,
-  upFrames:trends.filter(x=>x.trend==="UP").length,downFrames:trends.filter(x=>x.trend==="DOWN").length,
-  bullVotes:Object.values(votes).filter(x=>x==="UP").length,bearVotes:Object.values(votes).filter(x=>x==="DOWN").length};
+ const tf=e.timeframes||{},votes=e.microstructure?.votes||{};
+ const fast=["1m","2m","5m"],context=["10m","15m","30m"];
+ const trend=k=>tf[k]?.available===true?tf[k].trend:null;
+ const count=(keys,side)=>keys.filter(k=>trend(k)===side).length;
+ const fastUp=count(fast,"UP"),fastDown=count(fast,"DOWN");
+ const contextUp=count(context,"UP"),contextDown=count(context,"DOWN");
+ const fastKnown=fast.filter(k=>trend(k)==="UP"||trend(k)==="DOWN").length;
+ const contextKnown=context.filter(k=>trend(k)==="UP"||trend(k)==="DOWN").length;
+ const fastNet=fastUp-fastDown,contextNet=contextUp-contextDown;
+ const one=p.oneMinuteBps,three=p.threeMinuteBps,five=p.fiveMinuteBps;
+ const ema1=e.emaEntry?.["1m"]||{},ema2=e.emaEntry?.["2m"]||{};
+ const fadeUp=finite(one)&&finite(five)&&five>0&&one<five;
+ const fadeDown=finite(one)&&finite(five)&&five<0&&one>five;
+ const values={
+  trendScore:e.trendScore,oneMinuteBps:one,threeMinuteBps:three,fiveMinuteBps:five,
+  hourPosition:ranges["60m"]?.position,dayPosition:ranges["24h"]?.position,
+  upFrames:count(["1m","2m","5m","10m","15m","30m"],"UP"),
+  downFrames:count(["1m","2m","5m","10m","15m","30m"],"DOWN"),
+  fastFramesAvailable:fastKnown,contextFramesAvailable:contextKnown,
+  fastUpFrames:fastUp,fastDownFrames:fastDown,contextUpFrames:contextUp,contextDownFrames:contextDown,
+  netFastFrames:fastNet,netContextFrames:contextNet,
+  fastVsContextConflict:fastKnown>0&&contextKnown>0&&fastNet!==0&&contextNet!==0&&fastNet*contextNet<0?1:0,
+  momentumDivergenceBps:finite(one)&&finite(five)?round(one-five,5):null,
+  bullMomentumFadeCandidate:fadeUp?1:0,bearMomentumFadeCandidate:fadeDown?1:0,
+  ema1AccelerationBps:ema1.ema9AccelerationBps,ema2SlopeBps:ema2.ema9SlopeBps,
+  bullVotes:Object.values(votes).filter(x=>x==="UP").length,
+  bearVotes:Object.values(votes).filter(x=>x==="DOWN").length
+ };
  return Object.fromEntries(Object.entries(values).map(([k,v])=>[k,finite(v)?round(v,5):null]));
 }
 function marketRegime(v){
- if(!v)return "UNKNOWN";const up=Number(v.upFrames)||0,down=Number(v.downFrames)||0;
- if(up+down<3)return "UNKNOWN";if(up-down>=2)return "BULL_TREND";
- if(down-up>=2)return "BEAR_TREND";return "MIXED";
+ if(!v)return "UNKNOWN";
+ // 10m/15m/30m form the context layer; fast 1m/2m/5m signals cannot outvote it.
+ if(finite(v.contextFramesAvailable)&&v.contextFramesAvailable>=2){
+  const up=Number(v.contextUpFrames)||0,down=Number(v.contextDownFrames)||0;
+  if(up-down>=2)return "BULL_TREND";
+  if(down-up>=2)return "BEAR_TREND";
+  return "MIXED";
+ }
+ // Backward compatibility for historical journal records without context fields.
+ const up=Number(v.upFrames)||0,down=Number(v.downFrames)||0;
+ if(up+down<3)return "UNKNOWN";
+ if(up-down>=2)return "BULL_TREND";
+ if(down-up>=2)return "BEAR_TREND";
+ return "MIXED";
 }
 function similarity(a,b,ra,rb){
  if(!a||!b)return null;
  const scales={trendScore:1,oneMinuteBps:20,threeMinuteBps:30,fiveMinuteBps:50,
-  hourPosition:1,dayPosition:1,upFrames:6,downFrames:6,bullVotes:4,bearVotes:4};
+  hourPosition:1,dayPosition:1,upFrames:6,downFrames:6,bullVotes:4,bearVotes:4,
+  netFastFrames:6,netContextFrames:6,fastVsContextConflict:1,
+  momentumDivergenceBps:50,ema1AccelerationBps:4,ema2SlopeBps:4};
  let total=0,count=0;
  for(const [k,scale] of Object.entries(scales))if(finite(a[k])&&finite(b[k])){total+=Math.min(1,Math.abs(a[k]-b[k])/scale);count++;}
  if(!count)return null;
@@ -384,7 +420,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
     const base={kind:"PREDICTION",id,windowStart,createdAt:observedAt,expiresAt:observedAt+HORIZON_MS,
       referencePrice:price,referenceSource:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY",
-      model,promptVersion:"EVENT10_AI_BRAIN_V3_FAILURE_LEARNING",snapshot,ruleDirection,regime,featureVector:vector,
+      model,promptVersion:"EVENT10_AI_BRAIN_V4_CONTEXT_AND_CALIBRATION",snapshot,ruleDirection,regime,featureVector:vector,
       memoryCaseIds:prior.map(x=>x.id),similarCaseIds:similar.map(x=>x.id),learning,retrievedSimilarCases:similar,
       retrievedLessonIds:lessons.map(x=>x.id),retrievedFailureLessons:lessons};
     if(!key){
@@ -399,12 +435,16 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     try{
       const performance=stats();
       const learningContext={review:performance.learningReview,rolling:performance.rolling,
-        byDirection:performance.byDirection,waitOpportunityCost:performance.waitOpportunityCost,
-        calibration:performance.calibration};
+        byDirection:performance.byDirection,byRegime:performance.byRegime,
+        confidenceBuckets:performance.confidenceBuckets,
+        recentVsPrevious20:performance.recentVsPrevious20,
+        featureDirectionalAgreement:performance.featureDirectionalAgreement,
+        waitOpportunityCost:performance.waitOpportunityCost,calibration:performance.calibration};
       const failedCases=performance.diagnostic.failedCases;
-      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只用决策时刻及之前的数据和已结算记忆，严禁未来信息。比较多空两边，说明证据、风险和失效条件。历史案例只是描述性记忆，不是模型权重训练。必须逐条检查本次提供的结构化失败教训：判断当前行情是否真正相似、上次错误机制是否重现、哪些新证据不同；相似且适用时必须在lessonAssessments中记录APPLIES或PARTIAL及采取的决策影响；不适用时说明具体差异。不得机械反向、不得把历史教训当成硬规则；若新证据更强，可以保留原方向，但必须说明证据差异。若同类错误反复出现，必须明确回应此前教训。lessonAssessments必须对提供的每个lessonId恰好返回一条，字段为lessonId、relevance(APPLIES/PARTIAL/NOT_APPLICABLE)、effect(CHANGED_DIRECTION/CHOSE_WAIT/REDUCED_CONFIDENCE/RETAINED_WITH_NEW_EVIDENCE/NOT_APPLICABLE)、evidenceDifference。没有教训时返回空数组。历史表现诊断和失败案例必须考虑，但不能机械反向。WAIT必须说明缺少哪项确认，并评估观望机会成本；不能为了提高开单频率而强行输出方向。置信度须与历史校准一致，样本不足时降低信心。新经验只作为待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation、lessonAssessments。每个文本字段用简洁中文，控制在30至100字，不要输出Markdown或额外解释。";
+      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只使用决策时刻及之前的行情、已结算记忆和特征，严禁未来信息。\n【多周期证据顺序】先检查数据新鲜度和闭合K线，再分别评估1m/2m/5m短周期与10m/15m/30m背景周期。背景周期用于判断主环境，短周期用于判断入场时机；短周期票数不得简单覆盖背景周期。若两组相反，必须明确标记为多周期冲突，判断是趋势内回撤、反弹，还是已出现结构性反转，不能只凭某一根短K线定方向。\n【动能衰竭与反转】比较1m、3m、5m动量变化、EMA斜率/加速度、最近闭合K线结构、区间位置及主动成交/盘口证据。下跌加速不等于还会继续跌；卖压减弱、价格不再创新低或买方流量转强时，必须认真评估反弹/做多。上涨动能衰减时同理评估回落/做空。动能衰竭候选特征只是提示，不是自动反向信号，必须结合至少两类独立证据。\n【方向决策】同时建立UP和DOWN证据清单，核对支持证据、反证、失效点和未来600秒触发条件。允许在上涨背景里寻找高质量做空，也允许在下跌背景里寻找高质量做多，但逆势方向必须有明确的短周期结构转折证据。证据冲突尚未解决或数据不足才WAIT；WAIT要说出缺失的具体确认项，不得为了提高频率强行开单。\n【置信度校准】必须参考历史置信度分桶、近期滚动准确率、市场环境分组及Brier校准；优先参考与当前方向和环境相近且样本足够的组。样本少于8的分桶只作弱参考，不得假装稳定。历史平均置信度明显高于实际准确率时主动下调置信度；不能把语言确定性当预测优势。\n历史案例只是描述性记忆，不是模型权重训练。必须逐条检查结构化失败教训：判断当前是否真正相似、错误机制是否重现、哪些新证据不同；相似且适用时在lessonAssessments记录APPLIES或PARTIAL及决策影响；不适用时说明具体差异。不得机械反向，不得把单条教训当硬规则；同类错误重复出现时必须明确回应。lessonAssessments对每个lessonId恰好返回一条，字段为lessonId、relevance(APPLIES/PARTIAL/NOT_APPLICABLE)、effect(CHANGED_DIRECTION/CHOSE_WAIT/REDUCED_CONFIDENCE/RETAINED_WITH_NEW_EVIDENCE/NOT_APPLICABLE)、evidenceDifference。没有教训时返回空数组。新经验只作待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation、lessonAssessments。每个文本字段用简洁中文，控制在30至100字，不要输出Markdown或额外解释。";
       const body={model,messages:[{role:"system",content:system},{role:"user",content:
         "决策时间："+new Date(observedAt).toISOString()+"\n独立行情快照："+JSON.stringify(snapshot)+
+        "\n多周期结构化特征（背景周期与短周期分开统计，冲突/动能衰竭仅为诊断候选）："+JSON.stringify(vector)+
         "\n规则方向（只作对照，可为空）："+String(ruleDirection||"NO_RULE_SIGNAL")+
         "\n严格早于本次决策且已结算的近期记忆："+JSON.stringify(prior)+
         "\n按行情特征检索的相似案例："+JSON.stringify(similar)+
