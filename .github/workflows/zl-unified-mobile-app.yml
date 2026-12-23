@@ -152,7 +152,8 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','id="panel-event10ai"'),('/app/app.js','fetch("/event10/api/ai"'),
+          for path,needle in (('/app/','id="panel-event10ai"'),('/app/','id="panel-futures"'),
+                              ('/app/app.js','fetch("/event10/api/ai"'),('/app/app.js','/futures/api/control'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
@@ -171,6 +172,14 @@ jobs:
               with urllib.request.urlopen(req,timeout=20) as response:
                   assert response.status==200
                   return json.load(response)
+          event_ai=get_json('/event10/api/ai')
+          assert event_ai.get('ok') is True and event_ai.get('enabled') is True
+          assert isinstance(event_ai.get('history'),list)
+          assert isinstance(event_ai.get('stats'),dict) and isinstance(event_ai.get('memory'),dict)
+          print('EVENT10_PUBLIC_AI_API_OK=true')
+          print('EVENT10_PUBLIC_AI_HISTORY_COUNT='+str(len(event_ai['history'])))
+          print('EVENT10_PUBLIC_AI_MEMORY_RECORDS='+str(event_ai['memory'].get('journalRecords')))
+          print('EVENT10_PUBLIC_AI_SETTLED_CASES='+str(event_ai['memory'].get('settledCases')))
           event_status=get_json('/event10/api/status')
           ai=event_status.get('aiBrain') or {}
           assert event_status.get('aiPrimaryDecision') is True
