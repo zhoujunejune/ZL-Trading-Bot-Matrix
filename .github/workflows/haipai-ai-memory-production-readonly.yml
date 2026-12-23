@@ -269,6 +269,33 @@ jobs:
                       'exceptionType':type(exc).__name__
                   },ensure_ascii=False,sort_keys=True))
           PY5
+          echo '===LATEST_ANALYSIS_MEMORY_EVIDENCE_READONLY==='
+          python3 - <<'PY6'
+          import json, pathlib, sqlite3
+          db=pathlib.Path('/var/lib/zl-futures-bot/ai-trading-memory.sqlite3')
+          con=sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True,timeout=5)
+          con.row_factory=sqlite3.Row
+          try:
+              row=con.execute("SELECT d.created_at_ms,d.candidate_side,d.action,d.confidence,d.status,d.evidence_json,d.response_json,d.context_json FROM ai_decisions d ORDER BY d.created_at_ms DESC LIMIT 1").fetchone()
+              if not row:
+                  print('LATEST_ANALYSIS_EVIDENCE=NO_DECISION')
+              else:
+                  context=json.loads(row['context_json'] or '{}')
+                  response=json.loads(row['response_json'] or '{}')
+                  evidence=json.loads(row['evidence_json'] or '[]')
+                  similar=context.get('similarHistoricalCases') or []
+                  print('LATEST_ANALYSIS_EVIDENCE='+json.dumps({
+                      'createdAtMs':row['created_at_ms'],'candidateSide':row['candidate_side'],
+                      'action':row['action'],'confidence':row['confidence'],'status':row['status'],
+                      'retrievedSimilarCaseCount':len(similar),
+                      'retrievedCaseIds':[x.get('eventId') for x in similar[:5] if isinstance(x,dict)],
+                      'savedEvidenceCount':len(evidence) if isinstance(evidence,list) else None,
+                      'responseSupportingCaseIds':response.get('supporting_case_ids') if isinstance(response,dict) else None,
+                      'rationalePresent':bool(response.get('rationale')) if isinstance(response,dict) else False
+                  },ensure_ascii=False,sort_keys=True))
+          finally:
+              con.close()
+          PY6
           echo '===RECENT_AI_WORKER_LOGS==='
           journalctl -u zl-futures-bot-paper.service -n 180 --no-pager -o cat 2>/dev/null | grep -Ei 'ai_memory|deepseek|ai-trading-memory' | tail -n 30
           """
