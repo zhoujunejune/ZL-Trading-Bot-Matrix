@@ -64,11 +64,11 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 .message{padding:12px;border:1px solid #dcecf8;border-radius:13px;background:#f1f8ff;font-size:12px;color:#52748e;margin-top:10px;line-height:1.65}
 .section-panel{display:none}.section-panel.active{display:block}
 .tabs{position:fixed;bottom:0;left:0;right:0;background:#ffffffed;backdrop-filter:blur(15px);border-top:1px solid #dbeaf4;padding:8px 11px calc(9px + env(safe-area-inset-bottom));z-index:10}
-.tabs-inner{max-width:760px;margin:auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
+.tabs-inner{max-width:760px;margin:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
 .tab{border:0;border-radius:14px;background:transparent;color:#7089a4;padding:8px 2px;display:flex;flex-direction:column;gap:3px;align-items:center;font-size:11px;font-weight:680}
 .tab svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.tab.selected{background:#d8edff;color:#147ecb}
 .hero{position:relative;text-align:center;min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:26px 12px 20px;overflow:hidden}
-.hero-mascot{position:absolute;width:66px;height:66px;border-radius:20px;object-fit:cover;opacity:.93;bottom:11px;left:4px;border:2px solid #fff}
+.hero-mascot{position:static;display:block;width:42px;height:42px;flex:0 0 auto;margin:5px auto 0;border-radius:13px;object-fit:cover;opacity:.82;border:2px solid #fff;pointer-events:none}
 .hero-radar{width:66px;height:66px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin-bottom:4px;background:#e4f3ff;border:2px solid #bddffa;color:#279be4}
 .hero-radar svg{width:41px;height:41px;fill:none;stroke:currentColor;stroke-width:1.6}.hero-title{font-size:28px;line-height:1.25;font-weight:830;letter-spacing:-.03em}
 .hero-note{font-size:12px;color:var(--sub);padding:0 18px}.hero-sublabel{color:#6b8ca7;font-size:11px}
@@ -78,6 +78,8 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 .price-strip b{font-size:13px}.price-strip small{color:var(--sub);font-size:11px}.price-strip .status-text{font-size:12px;color:var(--green);font-weight:700}
 .details{margin-top:13px;border-top:1px solid var(--line);padding-top:11px}.details summary{cursor:pointer;color:#407cac;font-size:12px;font-weight:680;list-style:none}
 .details summary:after{content:"  ﹀"}.details[open] summary:after{content:"  ﹀"}
+.ai-history-detail{white-space:pre-line;overflow-wrap:anywhere;line-height:1.7;padding-top:8px}
+@media(max-width:430px){.tab{font-size:10px;padding:7px 1px}.tab svg{width:19px;height:19px}}
 .quick-link{color:var(--accent);font-size:12px;font-weight:700}.home-records .record:nth-child(n+3){display:none}
 .trade-card{border:1px solid #dcecf8}
 .trade-main{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:13px}
@@ -381,8 +383,51 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <p class="site-footnote">永续机器人独立记账；不会把模拟盈亏显示成真实账户收益。</p>
  </div>
 </section>
+<section id="panel-event10ai" class="section-panel" aria-label="事件合约AI研究">
+ <h1 class="hi">事件合约 AI</h1><p class="desc">BTC 十分钟独立预测 · 独立记忆与复盘 · 不读取永续 AI 数据</p>
+ <div class="card">
+  <div class="card-top"><div class="card-title">事件合约 AI 主脑状态</div><span class="pill" id="event10AiState">读取中</span></div>
+  <div class="kvline"><span class="label">模型 / Provider</span><span class="value" id="event10AiModel">—</span></div>
+  <div class="kvline"><span class="label">API 配置</span><span class="value" id="event10AiConfigured">—</span></div>
+  <div class="kvline"><span class="label">最新独立判断</span><span class="value" id="event10AiDirection">—</span></div>
+  <div class="kvline"><span class="label">置信度 / 状态</span><span class="value" id="event10AiConfidence">—</span></div>
+  <div class="kvline"><span class="label">分析时间</span><span class="value" id="event10AiAnalysisTime">—</span></div>
+  <div class="kvline"><span class="label">预测窗口 / 参考价</span><span class="value" id="event10AiWindow">—</span></div>
+  <div class="message" id="event10AiReason">等待事件合约 AI 数据。</div>
+ </div>
+ <div class="card">
+  <div class="card-title">AI 独立预测成绩 · BTCUSDT 指数代理核验</div>
+  <div class="stat-row">
+   <div class="stat"><span class="k">累计准确率</span><span class="v" id="event10AiAccuracy">—</span></div>
+   <div class="stat"><span class="k">已结算 / 方向预测</span><span class="v" id="event10AiSettled">—</span></div>
+   <div class="stat"><span class="k">方向覆盖率</span><span class="v" id="event10AiCoverage">—</span></div>
+  </div>
+  <div class="kvline"><span class="label">看涨 UP 准确率</span><span class="value" id="event10AiUp">—</span></div>
+  <div class="kvline"><span class="label">看跌 DOWN 准确率</span><span class="value" id="event10AiDown">—</span></div>
+  <div class="kvline"><span class="label">最近20 / 50 / 100轮</span><span class="value" id="event10AiRolling">—</span></div>
+  <div class="kvline"><span class="label">置信度 Brier / ECE</span><span class="value" id="event10AiCalibration">—</span></div>
+  <div class="kvline"><span class="label">规则对照准确率</span><span class="value" id="event10AiRuleAccuracy">—</span></div>
+  <div class="mini" id="event10AiRegimes">市场环境分组：等待数据。</div>
+  <p class="site-footnote">这是公开指数代理方向准确率，不是币安事件合约官方结算胜率，也不代表真实交易收益。WAIT计入覆盖率，不计入方向准确率。</p>
+ </div>
+ <div class="card">
+  <div class="card-title">事件合约 AI 长期记忆与复盘</div>
+  <div class="kvline"><span class="label">持久化日志记录 / 大小</span><span class="value" id="event10AiJournal">—</span></div>
+  <div class="kvline"><span class="label">已结算记忆案例</span><span class="value" id="event10AiSettledMemory">—</span></div>
+  <div class="kvline"><span class="label">最近调用近期 / 相似案例</span><span class="value" id="event10AiMemoryUsed">—</span></div>
+  <div class="kvline"><span class="label">最近记忆写入</span><span class="value" id="event10AiLastWrite">—</span></div>
+  <div class="kvline"><span class="label">待结算预测</span><span class="value" id="event10AiPending">—</span></div>
+  <div class="message" id="event10AiReview">等待复盘评估。</div>
+  <p class="site-footnote">这里只读取事件合约自己的 AI 记忆与评估接口；不会读取永续机器人的 AI 记忆、成交或控制接口。</p>
+ </div>
+ <div class="card" id="event10AiHistoryCard">
+  <div class="card-title">最近20轮事件合约 AI 分析</div>
+  <div id="event10AiHistoryList" class="records"><div class="mini">等待事件合约 AI 历史…</div></div>
+ </div>
+ <button class="btn primary full" id="event10AiRefresh" type="button">刷新事件合约 AI 数据</button>
+</section>
 <section id="panel-ai" class="section-panel" aria-label="AI研究">
- <h1 class="hi">AI 研究</h1><p class="desc">DeepSeek · BTCUSDC 永续影子分析 · 只研究，不控制交易</p>
+ <h1 class="hi">永续 AI 研究</h1><p class="desc">DeepSeek · BTCUSDC 永续影子分析 · 只研究，不控制交易</p>
  <div class="card">
   <div class="card-top"><div class="card-title">AI 运行状态</div><span class="pill" id="aiWorkerState">读取中</span></div>
   <div class="kvline"><span class="label">AI 研究 Worker</span><span class="value" id="aiWorkerDetail">正在检查</span></div>
@@ -478,7 +523,8 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
 <nav class="tabs" aria-label="底部导航"><div class="tabs-inner">
  <button class="tab selected" data-go="event10" type="button" aria-label="十分钟信号"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12l5-5m-5 0v5h5"/></svg>信号</button>
  <button class="tab" data-go="futures" type="button" aria-label="BTCUSDC永续"><svg viewBox="0 0 24 24"><path d="M4 17l5-5 4 3 7-9"/><path d="M14 6h6v6"/></svg>永续</button>
- <button class="tab" data-go="ai" type="button" aria-label="AI研究"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9a6 6 0 0 0-6-6Z"/><path d="M9 9h.01M15 9h.01M9 19h6m-3-4v4"/></svg>AI研究</button>
+ <button class="tab" data-go="event10ai" type="button" aria-label="事件合约AI研究"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9a6 6 0 0 0-6-6Z"/><path d="M9 9h.01M15 9h.01M9 19h6m-3-4v4"/></svg>事件AI</button>
+ <button class="tab" data-go="ai" type="button" aria-label="永续AI研究"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9a6 6 0 0 0-6-6Z"/><path d="M9 9h.01M15 9h.01M9 19h6m-3-4v4"/></svg>永续AI</button>
  <button class="tab" data-go="stats" type="button" aria-label="统计"><svg viewBox="0 0 24 24"><path d="M4 20V11m5 9V5m5 15v-8m5 8V8"/><path d="M2 21h20"/></svg>统计</button>
  <button class="tab" data-go="records" type="button" aria-label="记录"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></svg>记录</button>
  <button class="tab" data-go="more" type="button" aria-label="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>设置</button>

@@ -4,7 +4,6 @@ on:
     branches: [hotfix/haipai-tp4130-production-20261212]
     paths:
       - 'mobile-app/**'
-      - 'futures-bot-v1/**'
       - '.github/workflows/zl-unified-mobile-app.yml'
   workflow_dispatch:
 permissions:
@@ -23,26 +22,37 @@ jobs:
         with: {node-version: '22'}
       - uses: actions/setup-python@v5
         with: {python-version: '3.11'}
-      - name: Install backend test dependencies
-        run: python -m pip install -r futures-bot-v1/requirements.txt
       - name: Validate app JS, service worker, install metadata and deploy shell
         run: |
           node --check mobile-app/app.js
-          python -m compileall -q futures-bot-v1
-          (cd futures-bot-v1 && python -m unittest discover -v -p 'test_*.py')
-          node --test mobile-app/futures-paper-ui.test.mjs mobile-app/genius-position.test.mjs mobile-app/manual-real-trade-counter.test.mjs
+          node --test mobile-app/futures-paper-ui.test.mjs mobile-app/genius-position.test.mjs mobile-app/manual-real-trade-counter.test.mjs mobile-app/event10-ai-history-ui.test.mjs
           node --check mobile-app/sw.js
           python -m py_compile mobile-app/aliyun_deploy.py
           python - <<'PY'
-          import ast,json,subprocess
+          import ast,json,subprocess,os
           from pathlib import Path
+          baseline='797cdb6de8790a159b6eb42dc41154920b5b19f9'
+          changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
+          allowed={'mobile-app/index.html','mobile-app/app.js','mobile-app/event10-ai-history-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
+          assert changed==allowed,(changed,allowed)
+          assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
+          base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
+          base_js=subprocess.check_output(['git','show',baseline+':mobile-app/app.js'],text=True)
+          html=(Path('mobile-app/index.html')).read_text()
+          js=(Path('mobile-app/app.js')).read_text()
+          def section(source,marker):
+            start=source.index(marker);end=source.index('</section>',start)+len('</section>')
+            return source[start:end]
+          assert section(base_html,'<section id="panel-futures"')==section(html,'<section id="panel-futures"')
+          def function_slice(source,start_marker,end_marker):
+            a=source.index(start_marker);b=source.index(end_marker,a);return source[a:b]
+          assert function_slice(base_js,'// BTCUSDC futures module.','function navigate(page){')==function_slice(js,'// BTCUSDC futures module.','function navigate(page){')
+          assert function_slice(base_js,'// AI research panel: read-only summary endpoint; no trading controls or order calls.','// User-declared actual trade tally')==function_slice(js,'// AI research panel: read-only summary endpoint; no trading controls or order calls.','// User-declared actual trade tally')
           root=Path('mobile-app')
           m=json.loads((root/'manifest.webmanifest').read_text())
           assert m['scope']=='/app/' and m['display']=='standalone'
           assert {192,512}=={int(i['sizes'].split('x')[0]) for i in m['icons']}
           assert all('/app/' in i['src'] for i in m['icons'])
-          html=(root/'index.html').read_text()
-          js=(root/'app.js').read_text()
           assert '/app/manifest.webmanifest' in html
           assert '/app/app.js' in html
           for name in ('panel-futures','panel-more','futuresLiveOn','futuresRealWalletCard'):
@@ -88,6 +98,13 @@ jobs:
                       any(getattr(t,'id',None)=='REMOTE' for t in n.targets))
           check=subprocess.run(['bash','-n'],input=remote,text=True,capture_output=True)
           assert check.returncode==0,check.stderr
+          assert 'id="panel-event10ai"' in html and 'data-go="event10ai"' in html
+          assert 'data-go="ai"' in html and '>永续AI</button>' in html
+          mascot=re.search(r'\.hero-mascot\{([^}]+)\}',html)
+          assert mascot and 'position:static' in mascot.group(1)
+          for marker in ('function renderStableEventAiHistory','aiHistorySignature','event10AiHistorySignature',
+                         'fetch("/event10/api/ai"','if(signature===state[signatureField])return;'):
+            assert marker in js,marker
           for marker in ('id="eventAiBrainCard"','id="eAiBrainDirection"',
                          'id="eAiBrainConfidence"','id="eAiBrainAccuracy"'):
             assert marker in html,marker
@@ -133,7 +150,7 @@ jobs:
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','id="eventAiBrainCard"'),('/app/app.js','const ai=e.aiBrain||{}'),
+          for path,needle in (('/app/','id="panel-event10ai"'),('/app/app.js','fetch("/event10/api/ai"'),
                               ('/app/manifest.webmanifest','"standalone"'),
                               ('/app/icon.svg','data:image/png;base64,'),
                               ('/app/version.json','"updateType":"web"'),
@@ -144,6 +161,7 @@ jobs:
                   assert response.status==200 and needle in body,(path,response.status)
               print('MOBILE_APP_PUBLIC_ASSET_OK',path)
           print('MOBILE_APP_PUBLIC_AUTHENTICATED_TESTS_PASS')
+          print('EVENT10_AI_UI_DISTINCT_FROM_FUTURES_AI=true')
           import json
           def get_json(path):
               req=urllib.request.Request(base+path,headers={
