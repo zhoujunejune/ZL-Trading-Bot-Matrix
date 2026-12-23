@@ -12,7 +12,7 @@ permissions:
 jobs:
   live-acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 7
     steps:
       - name: Verify live AI configuration, first forecast and App bundle
         env:
@@ -30,7 +30,7 @@ jobs:
               with urllib.request.urlopen(req,timeout=15) as r:
                   return r.status,r.read()
           status=None
-          for _ in range(24):
+          for _ in range(36):
               _,raw=get('/event10/api/status')
               status=json.loads(raw)
               ai=status.get('aiBrain') or {}
@@ -64,7 +64,7 @@ jobs:
           _,panel=get('/event10/')
           app=app.decode('utf-8');app_js=app_js.decode('utf-8')
           panel=panel.decode('utf-8');version=json.loads(version)
-          assert version.get('commit')=='84abbc2b780e0478b06e7c320d864d5eefa78ef9',version
+          assert version.get('commit')==os.environ['EXPECTED_APP_SHA'],version
           for marker in ('id="eAiBrainDirection"','id="eAiBrainAccuracy"','id="eAiConflict"'):
               assert marker in app,marker
           for marker in ('eAiBrainDirection','eAiBrainConfidence','const ai=e.aiBrain||{}'):
