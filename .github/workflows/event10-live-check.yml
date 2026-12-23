@@ -82,7 +82,6 @@ jobs:
           print('EVENT10_MOBILE_AI_CARD_OK=true')
           print('EVENT10_CONTROL_PANEL_AI_CARD_OK=true')
           # Follow this exact frozen prediction through its ten-minute proxy settlement.
-          baseline_settled=int((ai.get('stats') or {}).get('settled') or 0)
           target_id=prediction['id']
           expires_at=int(prediction.get('expiresAt') or 0)
           assert expires_at>int(time.time()*1000), 'AI_FORECAST_ALREADY_EXPIRED'
@@ -94,28 +93,28 @@ jobs:
               _,raw=get('/event10/api/status')
               current=json.loads(raw)
               current_ai=current.get('aiBrain') or {}
-              current_stats=current_ai.get('stats') or {}
               latest=current_ai.get('latest') or {}
               if latest.get('id')==target_id and latest.get('outcome') is not None:
                   settlement=latest['outcome']
                   break
-              if int(current_stats.get('settled') or 0)>baseline_settled:
-                  settlement={'targetId':target_id,'settledCount':current_stats.get('settled'),
-                              'latestId':latest.get('id'),'latestMayHaveAdvanced':latest.get('id')!=target_id}
-                  break
-              time.sleep(3)
-          assert settlement is not None, 'AI_PROXY_OUTCOME_NOT_RECORDED_WITHIN_14_MINUTES'
+              time.sleep(1)
+          assert settlement is not None, 'EXACT_AI_PROXY_OUTCOME_NOT_RECORDED_WITHIN_14_MINUTES'
           _,raw=get('/event10/api/status')
           final_status=json.loads(raw)
           final_ai=final_status.get('aiBrain') or {}
           final_stats=final_ai.get('stats') or {}
-          assert int(final_stats.get('settled') or 0)>baseline_settled,final_stats
+          assert (final_ai.get('latest') or {}).get('id')==target_id, 'LATEST_AI_FORECAST_ADVANCED_BEFORE_TARGET_OUTCOME'
+          assert (final_ai.get('latest') or {}).get('outcome') is not None, 'TARGET_AI_OUTCOME_MISSING'
+          assert (final_ai.get('latest') or {}).get('outcome')==settlement
           assert final_ai.get('officialEventContractResultsAvailable') is False
           assert final_status.get('autoTradingEnabled') is False
           assert final_status.get('executionAvailable') is False
           print('EVENT10_SETTLEMENT_RECORDED=true')
           print('EVENT10_SETTLED_COUNT='+str(final_stats.get('settled')))
           print('EVENT10_SETTLEMENT_AUDIT='+json.dumps(settlement,ensure_ascii=False))
+          print('EVENT10_SETTLEMENT_ACTUAL='+str(settlement.get('actual')))
+          print('EVENT10_SETTLEMENT_CHANGE_PCT='+str(settlement.get('changePct')))
+          print('EVENT10_SETTLEMENT_SOURCE='+str(settlement.get('source')))
           print('EVENT10_SETTLEMENT_IS_PUBLIC_PROXY_ONLY=true')
           print('EVENT10_AUTO_TRADING_DISABLED=true')
           PY
