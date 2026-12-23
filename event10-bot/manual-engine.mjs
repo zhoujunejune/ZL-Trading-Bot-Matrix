@@ -578,8 +578,8 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
     const h=latest();
     const ledgerStats=signalLedger.list(1,0).stats;
     return {ok:true,bot:"EVENT10", mode:"MIDRANGE_REBOUND_V40_12S_TRIPLE_SIGNAL_TPLUS600_PROXY_ONLY",
-      providerModel:"PURE_SIGNAL_V40_MIDRANGE_REBOUND",
-      directionCalibrationPatch:"V40R3_EXTREME_BEAR_EXHAUSTION_20261116",aiMandatory:false,
+      providerModel:"DEEPSEEK_INDEPENDENT_AI_BRAIN",ruleBaselineModel:"PURE_SIGNAL_V40_MIDRANGE_REBOUND",
+      directionCalibrationPatch:"V40R3_EXTREME_BEAR_EXHAUSTION_20261116",aiMandatory:true,aiPrimaryDecision:true,
       aiReviewConfigured:aiBrain.status().configured,aiReviewModel:aiBrain.status().model,aiLearningMode:"INDEPENDENT_PERSISTENT_MEMORY",
       aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M",aiBrain:aiBrain.status(),
       aiReviewStats:{...aiStats},aiInProgress:null,
@@ -606,7 +606,7 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
       lastTimeframeAnalysis:lastCheck?.evidence?.timeframes||null,
       lastTrendScore:lastCheck?.evidence?.trendScore??null,
       decisionReviewVersion:RULE_VERSION,explanationLanguage:"zh-CN",
-      thinkingMode:"disabled",reasoningEffort:null,
+      thinkingMode:"provider_default",reasoningEffort:null,
       lastReasoningObserved:null,lastReasoningTokenCount:null,
       lastFeatureCoverage:lastCheck?.featureAvailability||h?.featureAvailability||null,lastDataProbe,lastCheck,
       active:h&&["ANALYZING","PREDICTED"].includes(h.status)&&clock()<h.expiresAt?h:null,
