@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const HORIZON_MS=600_000;
-const validDirection=x=>["UP","DOWN","WAIT"].includes(x);
+const validDirection=x=>x==="UP"||x==="DOWN";
 const clamp=(v,n=1200)=>String(v??"").slice(0,n);
 const finite=n=>Number.isFinite(n);
 const round=(n,d=5)=>finite(n)?Number(n.toFixed(d)):null;
@@ -58,6 +58,37 @@ function featureVector(snapshot={}){
   bearVotes:Object.values(votes).filter(x=>x==="DOWN").length
  };
  return Object.fromEntries(Object.entries(values).map(([k,v])=>[k,finite(v)?round(v,5):null]));
+}
+function forcedDirection(snapshot={},ruleDirection=null,history=[]){
+ const v=featureVector(snapshot),p=snapshot?.ruleEvidence?.spotPriceAction||{};
+ let score=0,parts=[];
+ const context=(Number(v.contextUpFrames)||0)-(Number(v.contextDownFrames)||0);
+ const fast=(Number(v.fastUpFrames)||0)-(Number(v.fastDownFrames)||0);
+ if(context){score+=context*2.4;parts.push("背景周期"+(context>0?"偏多":"偏空"));}
+ if(fast){score+=fast*.8;parts.push("短周期"+(fast>0?"偏多":"偏空"));}
+ for(const [k,w] of [["oneMinuteBps",.035],["threeMinuteBps",.045],["fiveMinuteBps",.025]])
+  if(finite(p[k])){score+=Math.max(-3,Math.min(3,p[k]*w));if(Math.abs(p[k])>=1)parts.push(k+"动量"+(p[k]>0?"向上":"向下"));}
+ score+=(Number(v.bullVotes)||0)*.35-(Number(v.bearVotes)||0)*.35;
+ if(finite(v.trendScore))score+=Math.max(-2,Math.min(2,v.trendScore*2));
+ let side=score>0?"UP":score<0?"DOWN":null,source="MULTI_FACTOR_FORCED_FALLBACK";
+ if(!side&&["UP","DOWN"].includes(ruleDirection)){side=ruleDirection;source="RULE_DIRECTION_EMERGENCY_FALLBACK";}
+ if(!side){
+  const wins={UP:0,DOWN:0},n={UP:0,DOWN:0};
+  for(const x of history.filter(x=>["UP","DOWN"].includes(x.direction)).slice(-30)){
+   if(!x.outcome||typeof x.outcome.correct!=="boolean")continue;n[x.direction]++;if(x.outcome.correct)wins[x.direction]++;
+  }
+  if(n.UP>=3||n.DOWN>=3){side=wins.UP/Math.max(1,n.UP)>=wins.DOWN/Math.max(1,n.DOWN)?"UP":"DOWN";source="HISTORICAL_SIDE_TIEBREAK";}
+ }
+ if(!side){side="UP";source="DETERMINISTIC_TIEBREAK_LOW_CONFIDENCE";}
+ const confidence=source==="DETERMINISTIC_TIEBREAK_LOW_CONFIDENCE"?.05:
+  source==="RULE_DIRECTION_EMERGENCY_FALLBACK"?.12:Math.max(.08,Math.min(.35,.08+Math.min(1,Math.abs(score)/5)*.27));
+ return {direction:side,confidence:round(confidence,3),source,
+  reason:"系统强制输出"+(side==="UP"?"看涨":"看跌")+"；"+(parts.join("、")||"当前方向证据不足")+"。本轮未完成可靠AI判断，置信度已下调。",
+  upCase:"上行证据："+(parts.join("、")||"缺少明确上行确认")+"；该方向仅为强制输出。",
+  downCase:"下行风险需持续监控，若背景周期与短周期转向下行应及时复核。",
+  decisiveEvidence:"方向回退来源："+source+"；综合特征分="+round(score,3)+"。",
+  risk:"模型服务或方向证据不足，强制方向可能增加错误预测。",
+  invalidation:"下一轮取得有效AI分析后重新比较多空证据。"};
 }
 function marketRegime(v){
  if(!v)return "UNKNOWN";
@@ -424,10 +455,8 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       memoryCaseIds:prior.map(x=>x.id),similarCaseIds:similar.map(x=>x.id),learning,retrievedSimilarCases:similar,
       retrievedLessonIds:lessons.map(x=>x.id),retrievedFailureLessons:lessons};
     if(!key){
-      const result={...base,direction:"WAIT",confidence:0,reason:"DeepSeek密钥未注入事件合约服务，本轮不生成方向。",
-        upCase:"AI服务不可用，不能形成有效看涨判断。",downCase:"AI服务不可用，不能形成有效看跌判断。",
-        decisiveEvidence:"当前预测标记为WAIT，不将规则方向冒充AI结论。",
-        risk:"服务凭据缺失，方向判断不可用。",invalidation:"配置安全凭据并重新启动后再分析。",status:"WAIT_NO_KEY"};
+      const fallback=forcedDirection(snapshot,ruleDirection,rows.filter(x=>x.kind==="PREDICTION").map(p=>({...p,outcome:rows.find(o=>o.kind==="OUTCOME"&&o.predictionId===p.id)})));
+      const result={...base,...fallback,status:"FORCED_DIRECTION_NO_KEY",forcedDirection:true};
       append(result);lastError="DEEPSEEK_KEY_NOT_CONFIGURED";return {status:result.status,prediction:result};
     }
     if(busy)return {status:"BUSY"};
@@ -441,7 +470,7 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         featureDirectionalAgreement:performance.featureDirectionalAgreement,
         waitOpportunityCost:performance.waitOpportunityCost,calibration:performance.calibration};
       const failedCases=performance.diagnostic.failedCases;
-      const system="你是BTC十分钟事件合约的独立方向研究AI。必须独立判断UP、DOWN或WAIT，不得把规则引擎方向当成前提；规则方向只作对照，无规则信号也必须独立判断。只使用决策时刻及之前的行情、已结算记忆和特征，严禁未来信息。\n【多周期证据顺序】先检查数据新鲜度和闭合K线，再分别评估1m/2m/5m短周期与10m/15m/30m背景周期。背景周期用于判断主环境，短周期用于判断入场时机；短周期票数不得简单覆盖背景周期。若两组相反，必须明确标记为多周期冲突，判断是趋势内回撤、反弹，还是已出现结构性反转，不能只凭某一根短K线定方向。\n【动能衰竭与反转】比较1m、3m、5m动量变化、EMA斜率/加速度、最近闭合K线结构、区间位置及主动成交/盘口证据。下跌加速不等于还会继续跌；卖压减弱、价格不再创新低或买方流量转强时，必须认真评估反弹/做多。上涨动能衰减时同理评估回落/做空。动能衰竭候选特征只是提示，不是自动反向信号，必须结合至少两类独立证据。\n【方向决策】同时建立UP和DOWN证据清单，核对支持证据、反证、失效点和未来600秒触发条件。允许在上涨背景里寻找高质量做空，也允许在下跌背景里寻找高质量做多，但逆势方向必须有明确的短周期结构转折证据。证据冲突尚未解决或数据不足才WAIT；WAIT要说出缺失的具体确认项，不得为了提高频率强行开单。\n【置信度校准】必须参考历史置信度分桶、近期滚动准确率、市场环境分组及Brier校准；优先参考与当前方向和环境相近且样本足够的组。样本少于8的分桶只作弱参考，不得假装稳定。历史平均置信度明显高于实际准确率时主动下调置信度；不能把语言确定性当预测优势。\n历史案例只是描述性记忆，不是模型权重训练。必须逐条检查结构化失败教训：判断当前是否真正相似、错误机制是否重现、哪些新证据不同；相似且适用时在lessonAssessments记录APPLIES或PARTIAL及决策影响；不适用时说明具体差异。不得机械反向，不得把单条教训当硬规则；同类错误重复出现时必须明确回应。lessonAssessments对每个lessonId恰好返回一条，字段为lessonId、relevance(APPLIES/PARTIAL/NOT_APPLICABLE)、effect(CHANGED_DIRECTION/CHOSE_WAIT/REDUCED_CONFIDENCE/RETAINED_WITH_NEW_EVIDENCE/NOT_APPLICABLE)、evidenceDifference。没有教训时返回空数组。新经验只作待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN/WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation、lessonAssessments。每个文本字段用简洁中文，控制在30至100字，不要输出Markdown或额外解释。";
+      const system="你是BTC十分钟事件合约的独立方向研究AI。每轮必须在UP和DOWN中二选一，绝对禁止输出WAIT、HOLD、SKIP或空方向；规则引擎方向只作对照，不得作为正常判断前提。即使证据冲突，也必须比较多空证据并选出相对更可能的一边，同时显著降低置信度、写明风险。只使用决策时刻及之前的行情、已结算记忆和特征，严禁未来信息。\n【多周期证据顺序】先检查数据新鲜度和闭合K线，再分别评估1m/2m/5m短周期与10m/15m/30m背景周期。背景周期用于判断主环境，短周期用于判断入场时机；短周期票数不得简单覆盖背景周期。若两组相反，必须明确标记为多周期冲突，判断是趋势内回撤、反弹，还是已出现结构性反转，不能只凭某一根短K线定方向。\n【动能衰竭与反转】比较1m、3m、5m动量变化、EMA斜率/加速度、最近闭合K线结构、区间位置及主动成交/盘口证据。下跌加速不等于还会继续跌；卖压减弱、价格不再创新低或买方流量转强时，必须认真评估反弹/做多。上涨动能衰减时同理评估回落/做空。动能衰竭候选特征只是提示，不是自动反向信号，必须结合至少两类独立证据。\n【方向决策】同时建立UP和DOWN证据清单，核对支持证据、反证、失效点和未来600秒触发条件。允许在上涨背景里寻找高质量做空，也允许在下跌背景里寻找高质量做多，但逆势方向必须有明确的短周期结构转折证据。即使证据冲突或数据不足也必须输出相对占优的UP或DOWN，不得输出WAIT；若没有清晰优势，选择证据较强的一侧并将置信度降至0.05至0.25，明确说明这是低优势强制方向。\n【置信度校准】必须参考历史置信度分桶、近期滚动准确率、市场环境分组及Brier校准；优先参考与当前方向和环境相近且样本足够的组。样本少于8的分桶只作弱参考，不得假装稳定。历史平均置信度明显高于实际准确率时主动下调置信度；不能把语言确定性当预测优势。\n历史案例只是描述性记忆，不是模型权重训练。必须逐条检查结构化失败教训：判断当前是否真正相似、错误机制是否重现、哪些新证据不同；相似且适用时在lessonAssessments记录APPLIES或PARTIAL及决策影响；不适用时说明具体差异。不得机械反向，不得把单条教训当硬规则；同类错误重复出现时必须明确回应。lessonAssessments对每个lessonId恰好返回一条，字段为lessonId、relevance(APPLIES/PARTIAL/NOT_APPLICABLE)、effect(CHANGED_DIRECTION/REDUCED_CONFIDENCE/RETAINED_WITH_NEW_EVIDENCE/NOT_APPLICABLE)、evidenceDifference。没有教训时返回空数组。新经验只作待验证假设，不得宣称已经证明有效。不得声称官方结算或盈利。只输出一个JSON对象，字段为direction(UP/DOWN，禁止WAIT)、confidence(0到1)、reason、upCase、downCase、decisiveEvidence、risk、invalidation、lessonAssessments。每个文本字段用简洁中文，控制在30至100字，不要输出Markdown或额外解释。";
       const body={model,messages:[{role:"system",content:system},{role:"user",content:
         "决策时间："+new Date(observedAt).toISOString()+"\n独立行情快照："+JSON.stringify(snapshot)+
         "\n多周期结构化特征（背景周期与短周期分开统计，冲突/动能衰竭仅为诊断候选）："+JSON.stringify(vector)+
@@ -469,12 +498,9 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
       lastError=null;return {status:"LOCKED",prediction};
     }catch(e){
       lastError=clamp(e?.name==="TimeoutError"?"DEEPSEEK_TIMEOUT":e?.message,160);
-      const fallback={...base,direction:"WAIT",confidence:0,status:"WAIT_AI_ERROR",
-        reason:"AI本轮未能完整完成分析，因此不输出猜测方向。",
-        upCase:"AI分析未完成，不能确认看涨证据。",
-        downCase:"AI分析未完成，不能确认看跌证据。",
-        decisiveEvidence:"本轮模型调用失败，WAIT为安全降级结果。",
-        risk:lastError,invalidation:"模型服务恢复并在后续周期重新完成分析。"};
+      const directional=forcedDirection(snapshot,ruleDirection,rows.filter(x=>x.kind==="PREDICTION").map(p=>({...p,outcome:rows.find(o=>o.kind==="OUTCOME"&&o.predictionId===p.id)})));
+      const fallback={...base,...directional,status:"FORCED_DIRECTION_AI_ERROR",forcedDirection:true,
+        risk:"AI调用失败："+lastError+"；"+directional.risk};
       append(fallback);return {status:fallback.status,prediction:fallback};
     }finally{busy=false;}
   }
