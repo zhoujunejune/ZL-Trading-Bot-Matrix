@@ -35,6 +35,15 @@ jobs:
           mkdir -p /tmp/pwa-restore
           git show f4dade9181364b253541f97612e2f8d9a647e074:mobile-app/app.js > /tmp/pwa-restore/app.js
           git show f4dade9181364b253541f97612e2f8d9a647e074:mobile-app/index.html > /tmp/pwa-restore/index.html
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/pwa-restore/app.js')
+          marker='const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__";'
+          release='const APP_DEPLOY_SHA="f4dade9181364b253541f97612e2f8d9a647e074";'
+          source=p.read_text()
+          assert source.count(marker)==1, 'APP_DEPLOY_SHA_PLACEHOLDER_MISSING_OR_DUPLICATED'
+          p.write_text(source.replace(marker,release))
+          PY
           node --check /tmp/pwa-restore/app.js
           python - <<'PY'
           from pathlib import Path
@@ -44,6 +53,9 @@ jobs:
           assert 'id="panel-event10ai"' in h
           assert '/futures/status' in j
           assert '/event10/api/ai' in j
+          assert 'const APP_DEPLOY_SHA="f4dade9181364b253541f97612e2f8d9a647e074";' in j
+          assert '__ZL_APP_RELEASE_SHA__' not in j
+          print('APP_RELEASE_SHA_INJECTED=true')
           print('PERPETUAL_PANEL_PRESENT=true')
           print('EVENT10_PANEL_PRESENT=true')
           print('STATIC_PAYLOAD_VALID=true')
@@ -91,7 +103,14 @@ jobs:
           assert 'id="panel-event10ai"' in h
           assert '/futures/status' in j
           assert '/event10/api/ai' in j
+          marker='const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__";'
+          assert j.count(marker)==1, 'REMOTE_APP_DEPLOY_SHA_PLACEHOLDER_MISSING_OR_DUPLICATED'
+          j=j.replace(marker, f'const APP_DEPLOY_SHA="{sha}";')
+          assert f'const APP_DEPLOY_SHA="{sha}";' in j
+          assert marker not in j
+          (p/'app.js').write_text(j)
           (p/'version.json').write_text(json.dumps({'commit':sha,'updateType':'web','apkReinstallRequired':False},separators=(',',':')))
+          print('APP_RELEASE_SHA_INJECTED=true')
           print('PWA_PAYLOAD_VALID=true')
           PY2
           for f in index.html app.js version.json; do [ ! -f "$APP/$f" ] || cp -a "$APP/$f" "$BACKUP/$f"; done
@@ -103,7 +122,10 @@ jobs:
           h=(p/'index.html').read_text();j=(p/'app.js').read_text()
           assert 'id="panel-futures"' in h and 'id="panel-event10ai"' in h
           assert '/futures/status' in j and '/event10/api/ai' in j
+          assert f'const APP_DEPLOY_SHA="{sha}";' in j
+          assert '__ZL_APP_RELEASE_SHA__' not in j
           assert json.loads((p/'version.json').read_text())['commit']==sha
+          print('APP_RELEASE_SHA_VERIFIED=true')
           print('PWA_RESTORE_SHA='+sha)
           PY2
           trap - ERR
@@ -151,7 +173,7 @@ jobs:
           headers={'Authorization':'Basic '+auth,'Cache-Control':'no-cache'}
           for path,markers in [
             ('/app/',['id="panel-futures"','id="panel-event10ai"']),
-            ('/app/app.js',['/futures/status','/event10/api/ai']),
+            ('/app/app.js',['/futures/status','/event10/api/ai','const APP_DEPLOY_SHA="f4dade9181364b253541f97612e2f8d9a647e074";']),
             ('/app/version.json',['f4dade9181364b253541f97612e2f8d9a647e074'])]:
               req=urllib.request.Request(base+path,headers=headers)
               with urllib.request.urlopen(req,timeout=20) as res:
