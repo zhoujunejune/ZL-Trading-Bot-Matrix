@@ -61,8 +61,9 @@ test("settlement is frozen at +600s and metrics compare AI and rule on the same 
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
     EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
-  const fetcher=async(url)=>new Response(JSON.stringify({symbol:"BTCUSDT",time:current,
-    indexPrice:"90100"}),{status:200});
+  const fetcher=async(url,options)=>url.includes("api.deepseek.com")?
+    new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]}),{status:200}):
+    new Response(JSON.stringify({symbol:"BTCUSDT",time:current,indexPrice:"90100"}),{status:200});
   const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
   const prediction=await brain.predict({snapshot:{},price:90000,observedAt:current,ruleDirection:"DOWN"});
   assert.equal(prediction.prediction.direction,"UP");
