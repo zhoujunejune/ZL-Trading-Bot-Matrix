@@ -116,13 +116,13 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         "\n规则方向（只作对照，可为空）："+String(ruleDirection||"NO_RULE_SIGNAL")+
         "\n严格早于本次决策且已结算的记忆："+JSON.stringify(prior)+
         "\n历史统计："+JSON.stringify(learning)+"\n请给出未来600秒方向判断。"}],
-        response_format:{type:"json_object"},max_tokens:1800,temperature:0.2};
+        response_format:{type:"json_object"},max_tokens:8192,temperature:0.2};
       const response=await fetcher("https://api.deepseek.com/chat/completions",{method:"POST",
         headers:{"Authorization":"Bearer "+key,"Content-Type":"application/json"},
         signal:AbortSignal.timeout(35000),body:JSON.stringify(body)});
       if(!response.ok)throw Error("DEEPSEEK_HTTP_"+response.status);
       const payload=await response.json(),choice=payload?.choices?.[0];
-      if(choice?.finish_reason!=="stop")throw Error("AI_RESPONSE_INCOMPLETE");
+      if(choice?.finish_reason!=="stop")throw Error("AI_RESPONSE_INCOMPLETE_"+clamp(choice?.finish_reason||"UNKNOWN",32));
       const answer=parseAnswer(choice?.message?.content||"");
       const prediction={...base,...answer,status:"LOCKED",lockedAt:clock(),
         reasoningTokens:payload?.usage?.completion_tokens_details?.reasoning_tokens??null};
