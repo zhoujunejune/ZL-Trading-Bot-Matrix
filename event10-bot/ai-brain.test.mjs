@@ -145,6 +145,27 @@ test("AI status exposes timestamped history, rolling accuracy, calibration and s
  assert.equal(status.memory.automaticModelOrPromptChanges,false);
 });
 
+
+test("learning diagnostics expose Brier calibration, feature agreement and rolling drift without changing the model",async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const now=1_800_000_000_000,rows=[];
+ for(let i=0;i<40;i++){
+  const id="synthetic-"+i,createdAt=now-(40-i)*600_000;
+  rows.push({kind:"PREDICTION",id,createdAt,expiresAt:createdAt+600_000,direction:"UP",confidence:.8,regime:"BULL_TREND",
+   featureVector:{oneMinuteBps:5,threeMinuteBps:10,fiveMinuteBps:15,trendScore:.5,upFrames:5,downFrames:0,bullVotes:3,bearVotes:0}});
+  const correct=i<20;
+  rows.push({kind:"OUTCOME",predictionId:id,observedAt:createdAt+600100,recordedAt:createdAt+600200,
+   actual:correct?"UP":"DOWN",correct,changePct:correct?.1:-.1,source:"BINANCE_BTCUSDT_PUBLIC_INDEX_PROXY"});
+ }
+ const file=path.join(dir,"memory.ndjson");fs.writeFileSync(file,rows.map(x=>JSON.stringify(x)).join("\n")+"\n");
+ const brain=createEvent10AIBrain({env:{EVENT10_AI_JOURNAL_FILE:file},clock:()=>now}),stats=brain.status().stats;
+ assert.equal(stats.calibration.samples,40);assert.equal(stats.calibration.brierScore,.34);
+ assert.equal(stats.calibration.expectedCalibrationErrorPct,30);assert.equal(stats.recentVsPrevious20.deltaAccuracyPct,-100);
+ assert.equal(stats.featureDirectionalAgreement.oneMinuteBps.agreementPct,50);
+ assert.ok(stats.learningReview.recommendations.some(x=>x.code==="ROLLING_ACCURACY_DRIFT"));
+ assert.equal(brain.status().memory.automaticModelOrPromptChanges,false);
+});
+
 test("AI retries after a failed attempt cooldown instead of locking out the full ten-minute window",async t=>{
   let calls=0;
   const x=fixture(t,{fetcher:async(url,options)=>{

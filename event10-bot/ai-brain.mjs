@@ -58,15 +58,23 @@ function similarCases(rows,snapshot,asOf,limit=8){
 
 function profile(cases){
   const decided=cases.filter(x=>x.direction==="UP"||x.direction==="DOWN");
+  const metric=a=>{const hits=a.filter(x=>x.correct===true).length;return {samples:a.length,hits,accuracyPct:a.length?round(hits*100/a.length,2):null};};
+  const byDirection={},groups={};
+  for(const side of ["UP","DOWN"])byDirection[side]=metric(decided.filter(x=>x.direction===side));
+  for(const x of decided)(groups[x.regime||"UNKNOWN"]??=[]).push(x);
+  const byRegime=Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,{...metric(v),
+    byDirection:Object.fromEntries(["UP","DOWN"].map(side=>[side,metric(v.filter(x=>x.direction===side))]))}]));
+  const keys=["oneMinuteBps","threeMinuteBps","fiveMinuteBps","trendScore","netFrames","netVotes"];
+  const featureDirectionalAgreement=Object.fromEntries(keys.map(key=>{
+    const a=decided.map(x=>({x,v:key==="netFrames"?(x.featureVector?.upFrames??0)-(x.featureVector?.downFrames??0):
+      key==="netVotes"?(x.featureVector?.bullVotes??0)-(x.featureVector?.bearVotes??0):x.featureVector?.[key]}))
+      .filter(z=>finite(z.v)&&z.v!==0);
+    const hits=a.filter(z=>(z.v>0)===(z.x.actual==="UP")).length;
+    return [key,{samples:a.length,matches:hits,agreementPct:a.length?round(hits*100/a.length,2):null}];
+  }));
   const hits=decided.filter(x=>x.correct===true).length;
-  const byDirection={};
-  for(const side of ["UP","DOWN"]){
-    const a=decided.filter(x=>x.direction===side);
-    byDirection[side]={samples:a.length,hits:a.filter(x=>x.correct===true).length,
-      accuracyPct:a.length?round(a.filter(x=>x.correct===true).length*100/a.length,2):null};
-  }
   return {samples:decided.length,hits,accuracyPct:decided.length?round(hits*100/decided.length,2):null,
-    coveragePct:cases.length?round(decided.length*100/cases.length,2):null,byDirection};
+    coveragePct:cases.length?round(decided.length*100/cases.length,2):null,byDirection,byRegime,featureDirectionalAgreement};
 }
 function parseAnswer(raw){
   let v;
@@ -102,7 +110,29 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
        averageConfidencePct:a.length?round(a.reduce((n,x)=>n+x.p.confidence,0)*100/a.length,2):null};});
     const rolling={};for(const n of [20,50,100])rolling[String(n)]=metric(settled.slice(-n));
     const regimes={};for(const x of decided)(regimes[x.p.regime||"UNKNOWN"]??=[]).push(x);
-    const byRegime=Object.fromEntries(Object.entries(regimes).map(([k,v])=>[k,metric(v)]));
+    const byRegime=Object.fromEntries(Object.entries(regimes).map(([k,v])=>[k,{...metric(v),
+      byDirection:Object.fromEntries(["UP","DOWN"].map(side=>[side,metric(v.filter(x=>x.p.direction===side))]))}]));
+    const calibrationRows=decided.filter(x=>x.o.actual==="UP"||x.o.actual==="DOWN");
+    const brierValues=calibrationRows.filter(x=>finite(x.p.confidence)).map(x=>{
+      const pUp=x.p.direction==="UP"?x.p.confidence:1-x.p.confidence;
+      return (pUp-(x.o.actual==="UP"?1:0))**2;
+    });
+    const brierScore=brierValues.length?round(brierValues.reduce((a,b)=>a+b,0)/brierValues.length,5):null;
+    const expectedCalibrationError=decided.length?round(confidenceBuckets.reduce((sum,b)=>{
+      if(!b.samples||b.accuracyPct===null||b.averageConfidencePct===null)return sum;
+      return sum+(b.samples/decided.length)*Math.abs(b.averageConfidencePct-b.accuracyPct);
+    },0),2):null;
+    const previous20=metric(decided.slice(-40,-20)),recent20=metric(decided.slice(-20));
+    const recentVsPrevious20=previous20.decided>=20&&recent20.decided>=20?
+      {previous:previous20,recent:recent20,deltaAccuracyPct:round(recent20.accuracyPct-previous20.accuracyPct,2)}:null;
+    const keys=["oneMinuteBps","threeMinuteBps","fiveMinuteBps","trendScore","netFrames","netVotes"];
+    const featureDirectionalAgreement=Object.fromEntries(keys.map(key=>{
+      const a=decided.map(x=>({x,v:key==="netFrames"?(x.p.featureVector?.upFrames??0)-(x.p.featureVector?.downFrames??0):
+        key==="netVotes"?(x.p.featureVector?.bullVotes??0)-(x.p.featureVector?.bearVotes??0):x.p.featureVector?.[key]}))
+        .filter(z=>finite(z.v)&&z.v!==0);
+      const hits=a.filter(z=>(z.v>0)===(z.x.o.actual==="UP")).length;
+      return [key,{samples:a.length,matches:hits,agreementPct:a.length?round(hits*100/a.length,2):null}];
+    }));
     const ruleRows=rows.filter(x=>x.kind==="RULE_COMPARISON"&&x.ruleDirection);
     const comparable=ruleRows.map(r=>({r,o:outcomes.get(r.predictionId)})).filter(x=>x.o);
     const ruleDecided=comparable.filter(x=>["UP","DOWN"].includes(x.r.ruleDirection));
@@ -116,11 +146,13 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     const high=confidenceBuckets.filter(x=>x.label==="80-90"||x.label==="90-100");
     const highN=high.reduce((n,x)=>n+x.samples,0),highHits=high.reduce((n,x)=>n+x.hits,0);
     if(highN>=10&&highHits/highN<.6)recommendations.push({code:"HIGH_CONFIDENCE_MIS_CALIBRATION",priority:"HIGH",message:"高置信度样本准确率低于60%，建议复核置信度校准；不自动修改模型参数。"});
-    if(settled.length>=30&&!recommendations.length)recommendations.push({code:"NO_ACTIONABLE_DRIFT",priority:"LOW",message:"当前未发现达到阈值的明显偏差，继续观察滚动样本。"});
+    if(recentVsPrevious20&&Math.abs(recentVsPrevious20.deltaAccuracyPct)>=20) recommendations.push({code:"ROLLING_ACCURACY_DRIFT",priority:"HIGH",message:"最近20轮与此前20轮准确率变化达到20个百分点，建议按市场环境和多空方向复核近期错误。"});
+     if(settled.length>=30&&!recommendations.length)recommendations.push({code:"NO_ACTIONABLE_DRIFT",priority:"LOW",message:"当前未发现达到阈值的明显偏差，继续观察滚动样本。"});
     const hits=decided.filter(x=>x.o.correct===true).length;
     return {predictions:preds.length,settled:settled.length,decided:decided.length,wait:preds.filter(x=>x.direction==="WAIT").length,
       accuracyPct:decided.length?round(hits*100/decided.length,2):null,
       coveragePct:settled.length?round(decided.length*100/settled.length,2):null,byDirection,rolling,confidenceBuckets,byRegime,
+       calibration:{samples:brierValues.length,brierScore,expectedCalibrationErrorPct:expectedCalibrationError},recentVsPrevious20,featureDirectionalAgreement,
       up:byDirection.UP,down:byDirection.DOWN,ruleComparisons:ruleRows.length,ruleSettled:ruleDecided.length,
       ruleAccuracyPct:ruleDecided.length?round(ruleHits*100/ruleDecided.length,2):null,
       agreeSamples:ruleRows.filter(x=>x.aiDirection===x.ruleDirection).length,
