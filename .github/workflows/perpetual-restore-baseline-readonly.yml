@@ -1,0 +1,91 @@
+name: Perpetual restore precise baseline read only
+on:
+  push:
+    branches: [recovery/perpetual-rollback-audit-20261224]
+    paths: ['.github/workflows/perpetual-restore-baseline-readonly.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Read original service identity and exact predeployment source config
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          r='ap-southeast-1'
+          c=Client(api.Config(access_key_id=os.environ['ALIBABA_CLOUD_ACCESS_KEY_ID'],
+            access_key_secret=os.environ['ALIBABA_CLOUD_ACCESS_KEY_SECRET'],
+            region_id=r,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          items=[x for x in (c.list_instances(sw.ListInstancesRequest(region_id=r,page_number=1,page_size=100)).body.to_map().get('Instances') or []) if x.get('PublicIpAddress')=='47.237.135.203']
+          assert len(items)==1 and items[0].get('Status')=='Running'
+          iid=items[0]['InstanceId']
+          remote=r"""#!/bin/bash
+          set -Eeuo pipefail
+          echo UID_MAP_BEGIN
+          getent passwd 996 || true
+          getent group 996 || true
+          id zlbot 2>/dev/null || true
+          id zl-futures 2>/dev/null || true
+          echo UID_MAP_END
+          echo PREVIOUS_INSTALLER_BEGIN
+          sed -n '1,180p' /opt/zl-futures-bot/src.previous/futures-bot-v1/install_aliyun.sh 2>/dev/null || true
+          echo PREVIOUS_INSTALLER_END
+          echo PREVIOUS_LIVE_CONTROL_BEGIN
+          sed -n '1,100p' /opt/zl-futures-bot/src.previous/futures-bot-v1/live_control.py 2>/dev/null || true
+          echo PREVIOUS_LIVE_CONTROL_END
+          echo PREVIOUS_SERVE_STARTUP_BEGIN
+          grep -n -A42 -B10 -E 'def worker|paper_control_http_ready|def main\(' /opt/zl-futures-bot/src.previous/futures-bot-v1/serve.py 2>/dev/null | tail -110 || true
+          echo PREVIOUS_SERVE_STARTUP_END
+          echo ORIGINAL_LIVE_STATE_KEYS_BEGIN
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ('btcusdc-live-state.json','live-state.json','live-control.json','control.json','futures-state.json'):
+              p=Path('/var/lib/zl-futures-bot')/name
+              if not p.exists(): continue
+              try:
+                  d=json.loads(p.read_text())
+                  if not isinstance(d,dict): print(name,'type',type(d).__name__); continue
+                  print(name,'keys',sorted(d.keys()))
+                  for k in ('halt','pending','live_positions','positions','enabled','revision','entry_enabled','emergency_stop','leverage','risk_fraction','max_margin_fraction'):
+                      if k in d:
+                          v=d[k]
+                          if k in ('live_positions','positions') and isinstance(v,dict):
+                              print(name,k,'keys',list(v.keys()))
+                          elif k=='pending' and isinstance(v,dict):
+                              print(name,k,{x:v.get(x) for x in ('symbol','positionSide','clientId','at')})
+                          else: print(name,k,v)
+              except Exception as e: print(name,'read_error',type(e).__name__)
+          PY
+          echo ORIGINAL_LIVE_STATE_KEYS_END
+          echo CURRENT_UNIT_FILE_BEGIN
+          cat /etc/systemd/system/zl-futures-bot-paper.service
+          echo CURRENT_UNIT_FILE_END
+          """
+          q=c.run_command(sw.RunCommandRequest(region_id=r,instance_id=iid,
+            name='perpetual-restore-baseline-readonly',type='RunShellScript',
+            working_user='root',command_content=remote,timeout=180))
+          invoke=q.body.invoke_id
+          assert invoke
+          for _ in range(75):
+            time.sleep(2)
+            z=c.describe_invocation_result(sw.DescribeInvocationResultRequest(
+              region_id=r,instance_id=iid,invoke_id=invoke)).body.invocation_result
+            if not z or str(z.invocation_status) not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero'): continue
+            out=base64.b64decode(z.output or '').decode('utf8','replace')
+            print(out[-22000:])
+            assert str(z.invocation_status)=='Success' and int(z.exit_code or 0)==0
+            break
+          else: raise RuntimeError('READ_ONLY_RESULT_UNCONFIRMED')
+          PY
