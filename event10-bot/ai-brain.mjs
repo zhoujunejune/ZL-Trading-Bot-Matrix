@@ -138,8 +138,6 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         {signal:AbortSignal.timeout(2500),headers:{Accept:"application/json"}});
       if(!r.ok)throw Error("AI_PROXY_SETTLEMENT_HTTP_"+r.status);
       const v=await r.json(),observedAt=Number(v?.time),closePrice=Number(v?.indexPrice);
-      if(v?.symbol!=="BTCUSDT"||!finite(observedAt)||!finite(closePrice)||closePrice<=0||
-        observedAt<x.expiresAt||observedAt> x.expiresAt+15000||clock()-observedAt>5000){} // validated per record below
       let count=0;
       for(const p of pending){
         if(v?.symbol!=="BTCUSDT"||!finite(observedAt)||!finite(closePrice)||closePrice<=0||
