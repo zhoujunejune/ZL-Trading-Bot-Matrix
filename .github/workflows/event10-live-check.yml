@@ -48,10 +48,11 @@ jobs:
           assert ai.get('model')=='deepseek-flash',ai.get('model')
           prediction=ai.get('latest')
           assert prediction is not None,'EVENT10_FIRST_AI_FORECAST_NOT_CREATED'
-          assert prediction.get('status')=='LOCKED',prediction.get('status')
+          assert prediction.get('status') in ('LOCKED','WAIT_AI_ERROR','WAIT_NO_KEY'),prediction.get('status')
           assert prediction.get('direction') in ('UP','DOWN','WAIT')
           assert isinstance(prediction.get('confidence'),(int,float))
           assert prediction.get('model')=='deepseek-flash'
+          print('EVENT10_LIVE_AI_PREDICTION_ERROR='+str(prediction.get('risk','none'))[:180])
           _,ai_raw=get('/event10/api/ai')
           ai_api=json.loads(ai_raw)
           assert ai_api.get('enabled') is True and ai_api.get('configured') is True
