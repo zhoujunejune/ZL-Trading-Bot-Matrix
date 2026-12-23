@@ -10,7 +10,7 @@ const answer={direction:"UP",confidence:0.73,reason:"短周期价格动量转强
   downCase:"十五分钟背景仍有压力，若短线动量衰减则可能转为下跌。",
   decisiveEvidence:"最新指数变化为正，短周期均线方向一致且行情时间戳有效。",
   risk:"短线波动可能快速反转，样本量不足以证明长期优势。",
-  invalidation:"指数跌破快周期结构低点且主动卖出持续增强时判断失效。"};
+  invalidation:"指数跌破快周期结构低点且主动卖出持续增强时判断失效。",lessonAssessments:[]};
 function fixture(t,{now=1_800_000_000_000,fetcher}={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -224,4 +224,74 @@ test("learning review detects weak accuracy, directional skew and WAIT opportuni
  assert.match(sent,/LOW_DIRECTION_ACCURACY/);
  assert.match(sent,/最近失败案例/);
  assert.equal(brain.status().memory.automaticModelOrPromptChanges,false);
+});
+
+
+test("each settled AI failure creates a structured lesson that is recalled and assessed on a similar next decision",async t=>{
+ let current=1_800_000_000_000,settlePrice="89900",reviewCalls=0,forecastPrompts=[];
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"event10-ai-failure-learning-"));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const env={DEEPSEEK_API_KEY:"test-key",DEEPSEEK_MODEL:"deepseek-v4-pro",
+  EVENT10_AI_JOURNAL_FILE:path.join(dir,"memory.ndjson")};
+ const snapshot={ruleEvidence:{trendScore:.5,
+  spotPriceAction:{oneMinuteBps:4,threeMinuteBps:10,fiveMinuteBps:15},
+  timeframes:{"1m":{available:true,trend:"UP"},"2m":{available:true,trend:"UP"},
+   "5m":{available:true,trend:"UP"},"15m":{available:true,trend:"UP"},
+   "30m":{available:true,trend:"UP"}}}};
+ const reflection={errorType:"TREND_CONTEXT_MISREAD",marketContext:"多周期上涨环境中出现短线动能减弱。",
+  rootCause:"过度放大短时回落，把上涨趋势中的正常整理误判为方向反转。",
+  missedEvidence:"十五分钟和三十分钟趋势仍然向上，短周期回落尚未破坏关键结构。",
+  correctiveLesson:"短周期回落不能单独推翻高周期趋势，必须先确认结构破坏或反转证据。",
+  nextTimeChecklist:"再次做空前检查十五分钟与三十分钟结构、回落是否放量、关键低点是否被有效跌破。",
+  applicabilityTags:["BULL_TREND","COUNTERTREND"],confidence:.82};
+ const fetcher=async(url,options)=>{
+  if(url.includes("api.deepseek.com")){
+   const body=JSON.parse(options.body);
+   if(body.messages[0].content.includes("失败复盘AI")){
+    reviewCalls++;
+    return new Response(JSON.stringify({choices:[{finish_reason:"stop",
+      message:{content:JSON.stringify(reflection)}}]}),{status:200});
+   }
+   const user=body.messages[1].content;
+   forecastPrompts.push(user);
+   const line=user.split("\n").find(x=>x.startsWith("结构化失败教训（必须逐条检查并返回lessonAssessments）："));
+   const lessons=line?JSON.parse(line.slice(line.indexOf("：")+1)):[];
+   const responseAnswer={...answer,lessonAssessments:lessons.map(x=>({lessonId:x.id,
+    relevance:"APPLIES",effect:"REDUCED_CONFIDENCE",
+    evidenceDifference:"当前多周期趋势仍向上，已额外检查短线回落是否造成关键结构破坏。"}))};
+   return new Response(JSON.stringify({choices:[{finish_reason:"stop",
+    message:{content:JSON.stringify(responseAnswer)}}]}),{status:200});
+  }
+  return new Response(JSON.stringify({symbol:"BTCUSDT",time:current,indexPrice:settlePrice}),{status:200});
+ };
+ const brain=createEvent10AIBrain({env,clock:()=>current,fetcher});
+ const first=await brain.predict({snapshot,price:90000,observedAt:current,ruleDirection:null});
+ assert.equal(first.status,"LOCKED");
+ assert.equal(first.prediction.direction,"UP");
+ current+=600100;
+ assert.equal(await brain.settleExpired(),1);
+ assert.equal(reviewCalls,1);
+ const learned=brain.status();
+ assert.equal(learned.stats.failureLearning.lessonsStored,1);
+ assert.equal(learned.stats.failureLearning.failedPredictionsPendingReview,0);
+ assert.equal(learned.memory.failureLessonRetrieval,"FAILED_CASE_FEATURE_SIMILARITY_TOP5");
+ const lesson=learned.stats.failureLearning.lessons[0];
+ assert.equal(lesson.errorType,"TREND_CONTEXT_MISREAD");
+ assert.match(lesson.correctiveLesson,/高周期趋势/);
+ settlePrice="90000";
+ current+=1;
+ const second=await brain.predict({snapshot,price:89900,observedAt:current,ruleDirection:null});
+ assert.equal(second.status,"LOCKED");
+ assert.equal(second.prediction.retrievedLessonIds.length,1);
+ assert.equal(second.prediction.lessonAssessments.length,1);
+ assert.equal(second.prediction.lessonAssessments[0].relevance,"APPLIES");
+ assert.equal(second.prediction.lessonAssessments[0].effect,"REDUCED_CONFIDENCE");
+ assert.match(forecastPrompts.at(-1),/短周期回落不能单独推翻高周期趋势/);
+ current+=600100;
+ assert.equal(await brain.settleExpired(),1);
+ const final=brain.status().stats.failureLearning.lessons[0];
+ assert.equal(final.settledAfterUse,1);
+ assert.equal(final.correctAfterUse,1);
+ assert.equal(final.accuracyAfterUsePct,100);
+ assert.equal(final.repeatFailureCount,0);
 });
