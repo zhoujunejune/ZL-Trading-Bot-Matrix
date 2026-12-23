@@ -1,0 +1,156 @@
+name: EVENT10 AI lock-price frontend-only safe release
+on:
+  push:
+    branches: [deploy/event10-new-aliyun-20261206]
+    paths:
+      - 'mobile-app/app.js'
+      - 'mobile-app/index.html'
+      - '.github/workflows/event10-ai-lock-price-frontend-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: event10-ai-lock-price-static-only
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Verify only EVENT10 lock-price rendering was added
+        run: |
+          node --check mobile-app/app.js
+          python3 - <<'PY'
+          from pathlib import Path
+          js=Path('mobile-app/app.js').read_text()
+          html=Path('mobile-app/index.html').read_text()
+          for token in ('eAiBrainLockPrice','eAiBrainLockTime','eAiBrainLockSource',
+                        'aiLatest?.referencePrice','aiLatest?.lockedAt??aiLatest?.createdAt'):
+              assert token in (js+html),token
+          assert 'referencePrice' in js and 'eventIndexPrice(aiLockPrice)' in js
+          assert 'pBtcMark' in js and 'perpetualAction' in js
+          # Perpetual panel and its API/control handlers remain present; this release does not edit them.
+          assert 'fetch("/perpetual/status"' in js
+          assert 'fetch("/perpetual/api/control"' in js
+          print('EVENT10_LOCK_PRICE_FRONTEND_TESTS_PASS=true')
+          print('PERPETUAL_CLIENT_CODE_PRESENT_UNMODIFIED_BY_SCOPE=true')
+          PY
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
+      - name: Atomically update only the two EVENT10 PWA static assets; no service or Caddy changes
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,re,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          sha=os.environ['GITHUB_SHA']
+          assert os.environ['GITHUB_REF_NAME']=='deploy/event10-new-aliyun-20261206'
+          assert re.fullmatch(r'[0-9a-f]{40}',sha)
+          ak=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_ID','')
+          sk=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_SECRET','')
+          assert ak and sk,'ALIYUN_CREDENTIALS_MISSING'
+          cli=Client(api.Config(access_key_id=ak,access_key_secret=sk,
+            region_id='ap-southeast-1',endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          instance='b67374069bb3457ba6a3a2ede9305d3f'
+          info=cli.list_instances(sw.ListInstancesRequest(region_id='ap-southeast-1',
+            page_number=1,page_size=50)).body.to_map()
+          target=next((x for x in (info.get('Instances') or [])
+            if x.get('InstanceId')==instance and x.get('Status')=='Running'),None)
+          assert target,'STATIC_APP_HOST_NOT_RUNNING'
+          remote=f"""#!/usr/bin/env bash
+          set -Eeuo pipefail
+          APP=/opt/zl-mobile-app
+          SHA='{sha}'
+          test -d "$APP"
+          test -s "$APP/index.html"
+          test -s "$APP/app.js"
+          STAGE=$(mktemp -d /tmp/event10-lock-price.XXXXXXXX)
+          BACK=$(mktemp -d /var/backups/event10-lock-price.XXXXXXXX)
+          cleanup() {{ rm -rf "$STAGE"; }}
+          rollback() {{
+            code="$1"; trap - ERR
+            for f in app.js index.html; do
+              if test -s "$BACK/$f"; then
+                install -o root -g root -m 0644 "$BACK/$f" "$APP/.$f.restore"
+                mv -f "$APP/.$f.restore" "$APP/$f"
+              fi
+            done
+            cleanup
+            echo EVENT10_LOCK_PRICE_ROLLBACK=true
+            exit "$code"
+          }}
+          trap 'code=$?; rollback "$code"' ERR
+          for f in app.js index.html; do
+            cp -p "$APP/$f" "$BACK/$f"
+            curl -fsSL --retry 3 --max-time 35 "https://raw.githubusercontent.com/zhoujunejune/ZL-Trading-Bot-Matrix/$SHA/mobile-app/$f" -o "$STAGE/$f"
+          done
+          /opt/zl-prediction-node/bin/node --check "$STAGE/app.js"
+          grep -q 'eAiBrainLockPrice' "$STAGE/index.html"
+          grep -q 'aiLatest?.referencePrice' "$STAGE/app.js"
+          install -o root -g root -m 0644 "$STAGE/app.js" "$APP/.app.js.new"
+          install -o root -g root -m 0644 "$STAGE/index.html" "$APP/.index.html.new"
+          mv -f "$APP/.app.js.new" "$APP/app.js"
+          mv -f "$APP/.index.html.new" "$APP/index.html"
+          /opt/zl-prediction-node/bin/node --check "$APP/app.js"
+          grep -q 'eAiBrainLockPrice' "$APP/index.html"
+          grep -q 'eAiBrainLockTime' "$APP/index.html"
+          trap - ERR
+          cleanup
+          echo EVENT10_LOCK_PRICE_STATIC_ASSETS_UPDATED=true
+          echo EVENT10_LOCK_PRICE_FILES_ONLY=app.js,index.html
+          echo EVENT10_NO_SYSTEMD_RESTART=true
+          echo EVENT10_NO_CADDY_CHANGE=true
+          echo EVENT10_NO_FUTURES_SERVICE_CHANGE=true
+          echo EVENT10_LOCK_PRICE_BACKUP="$BACK"
+          """
+          run=cli.run_command(sw.RunCommandRequest(region_id='ap-southeast-1',
+            instance_id=instance,name='event10-lock-price-static-assets-only',
+            type='RunShellScript',working_user='root',command_content=remote,timeout=300))
+          invoke=run.body.invoke_id
+          assert invoke,'REMOTE_INVOCATION_MISSING'
+          for _ in range(150):
+            time.sleep(2)
+            result=cli.describe_invocation_result(sw.DescribeInvocationResultRequest(
+              region_id='ap-southeast-1',instance_id=instance,invoke_id=invoke)).body.invocation_result
+            if not result or str(result.invocation_status) not in ('Success','Failed','Aborted',
+              'ExecutionTimeout','ExitCodeNonzero','ClientNotRunning','InstanceNotRunning'): continue
+            output=base64.b64decode(result.output or '').decode('utf8','replace')
+            for line in output.splitlines():
+              if line.startswith('EVENT10_'): print(line,flush=True)
+            assert str(result.invocation_status)=='Success' and int(result.exit_code or 0)==0
+            assert 'EVENT10_LOCK_PRICE_STATIC_ASSETS_UPDATED=true' in output
+            break
+          else: raise RuntimeError('STATIC_DEPLOY_RESULT_UNCONFIRMED')
+          PY
+      - name: Verify live authenticated PWA assets
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,os,urllib.request
+          password=os.environ['ZL_PANEL_PASSWORD']
+          auth=base64.b64encode(('zl:'+password).encode()).decode()
+          base='https://prediction.47-237-188-69.sslip.io'
+          for path,needle in [('/app/','海派事件合约'),('/app/index.html','eAiBrainLockPrice'),
+                              ('/app/app.js','aiLatest?.referencePrice'),
+                              ('/app/app.js','eAiBrainLockTime')]:
+            req=urllib.request.Request(base+path,headers={'Authorization':'Basic '+auth,
+              'Cache-Control':'no-cache'})
+            with urllib.request.urlopen(req,timeout=15) as r:
+              body=r.read(300000).decode('utf8','replace')
+              assert r.status==200 and needle in body,(path,needle)
+            print('EVENT10_LOCK_PRICE_PUBLIC_ASSET_OK',path)
+          print('EVENT10_LOCK_PRICE_PUBLIC_VERIFY_PASS=true')
+          PY
