@@ -44,6 +44,12 @@ install -d -m 0750 -o zlbot -g zlbot /var/lib/zl-futures-bot
 for state_file in /var/lib/zl-futures-bot/live-control.json /var/lib/zl-futures-bot/live-state.json /var/lib/zl-futures-bot/btcusdc-live-state.json; do
   if [ -f "$state_file" ]; then chown zlbot:zlbot "$state_file"; chmod 0600 "$state_file"; fi
 done
+
+# The isolated PAPER installer may have recursively changed ownership of this dedicated
+# bot data directory to zl-futures. The canonical live service runs as zlbot; restore
+# ownership of existing bot state/control/SQLite files without changing their contents
+# or permission bits. This includes the existing position ledger and AI/reconciliation DBs.
+chown -R zlbot:zlbot /var/lib/zl-futures-bot
 install -d -m 0755 /opt/zl-futures-bot
 # One-time retained copy before migrating old single paper position to multi-symbol.
 if [ -s /var/lib/zl-futures-bot/state.json ] && [ ! -e /var/lib/zl-futures-bot/state.before-multipair-v1.json ]; then
