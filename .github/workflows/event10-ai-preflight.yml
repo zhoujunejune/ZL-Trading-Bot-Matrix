@@ -48,6 +48,14 @@ jobs:
           if [ -r "$f" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_MODEL[[:space:]]*=' "$f"; then echo EVENT10_DEEPSEEK_MODEL_PRESENT=true; else echo EVENT10_DEEPSEEK_MODEL_PRESENT=false; fi
           if systemctl cat zl-futures-bot-paper.service >/dev/null 2>&1; then echo EVENT10_PERPETUAL_SERVICE_EXISTS=true; else echo EVENT10_PERPETUAL_SERVICE_EXISTS=false; fi
           if systemctl is-active --quiet zl-futures-bot-paper.service; then echo EVENT10_PERPETUAL_SERVICE_ACTIVE=true; else echo EVENT10_PERPETUAL_SERVICE_ACTIVE=false; fi
+          pid=$(systemctl show zl-futures-bot-paper.service -p MainPID --value 2>/dev/null || true)
+          if [ "${pid:-0}" -gt 1 ] && [ -r "/proc/$pid/environ" ]; then
+            model=$(tr '\\0' '\\n' < "/proc/$pid/environ" | sed -n 's/^DEEPSEEK_MODEL=//p' | head -n1)
+            if [ -n "$model" ]; then echo "EVENT10_PERPETUAL_RUNTIME_MODEL=$model"; else echo EVENT10_PERPETUAL_RUNTIME_MODEL=UNSET; fi
+            if tr '\\0' '\\n' < "/proc/$pid/environ" | grep -q '^DEEPSEEK_API_KEY=.'; then echo EVENT10_PERPETUAL_RUNTIME_KEY_PRESENT=true; else echo EVENT10_PERPETUAL_RUNTIME_KEY_PRESENT=false; fi
+          else
+            echo EVENT10_PERPETUAL_RUNTIME_ENV_UNAVAILABLE=true
+          fi
           """
           result=client.run_command(sw.RunCommandRequest(region_id=region,instance_id=instance,
               name='event10-readonly-deepseek-preflight',type='RunShellScript',
