@@ -413,6 +413,14 @@ class TradingMemoryTests(unittest.TestCase):
             validation = json.loads(row[0])
             self.assertAlmostEqual(validation["aiActionDirectionalChangePct"], 0.980392, places=5)
             self.assertIn("not trade PnL", validation["metricDefinition"])
+            evaluation = memory.summary()["validationByHorizon"]["15m"]
+            self.assertEqual(evaluation["candidateSignal"]["sampledCount"], 1)
+            self.assertEqual(evaluation["aiActionableDecision"]["sampledCount"], 1)
+            self.assertEqual(evaluation["aiActionableDecision"]["positiveCount"], 1)
+            self.assertFalse(evaluation["realizedTradePnlIntegrated"])
+            self.assertEqual(
+                evaluation["metricDefinition"],
+                "forward mark-price movement only; not realized trade PnL")
         finally:
             conn.close()
 
