@@ -215,6 +215,60 @@ jobs:
               except Exception as exc:
                   print('DEEPSEEK_SAME_CONTEXT_PROBE_ERROR='+type(exc).__name__+':'+str(exc)[:160])
           PY4
+          echo '===EXACT_PRODUCTION_CODE_DEEPSEEK_PROBE_NO_DB_WRITE==='
+          python3 - <<'PY5'
+          import json, os, pathlib, sqlite3, subprocess, sys, urllib.error, urllib.request
+          pid=subprocess.check_output(['systemctl','show','zl-futures-bot-paper.service','-p','MainPID','--value'],text=True).strip()
+          env={}
+          for item in pathlib.Path('/proc/'+pid+'/environ').read_bytes().split(b'\\0'):
+              if b'=' in item:
+                  k,v=item.split(b'=',1)
+                  env[k.decode('utf-8','replace')]=v.decode('utf-8','replace')
+          key=env.get('DEEPSEEK_API_KEY','')
+          db=pathlib.Path('/var/lib/zl-futures-bot/ai-trading-memory.sqlite3')
+          con=sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True,timeout=5)
+          con.row_factory=sqlite3.Row
+          try:
+              row=con.execute("SELECT context_json,model FROM ai_decisions WHERE status='API_ERROR' ORDER BY created_at_ms DESC LIMIT 1").fetchone()
+          finally:
+              con.close()
+          if not key or not row:
+              print('EXACT_PRODUCTION_PROBE_SKIPPED='+('NO_SERVICE_KEY' if not key else 'NO_API_ERROR_CONTEXT'))
+          else:
+              sys.path.insert(0, '/opt/zl-futures-bot/futures-bot-v1')
+              candidates=[pathlib.Path('/opt/zl-futures-bot/futures-bot-v1'),pathlib.Path('/srv/zl-futures-bot/futures-bot-v1'),pathlib.Path.cwd()]
+              module_path=next((p for p in candidates if (p/'ai_trading_memory.py').is_file()),None)
+              if module_path is None:
+                  for root in (pathlib.Path('/opt'),pathlib.Path('/srv')):
+                      found=list(root.glob('**/ai_trading_memory.py'))[:1]
+                      if found:
+                          module_path=found[0].parent
+                          break
+              if module_path is None:
+                  print('EXACT_PRODUCTION_PROBE_ERROR=MODULE_NOT_FOUND')
+                  raise SystemExit(8)
+              sys.path.insert(0,str(module_path))
+              from ai_trading_memory import TradingMemory
+              memory=TradingMemory.__new__(TradingMemory)
+              memory.api_key=key
+              memory.model=row['model']
+              memory.opener=urllib.request.urlopen
+              try:
+                  result=memory._call_deepseek(json.loads(row['context_json']))
+                  print('EXACT_PRODUCTION_CODE_PROBE='+json.dumps({
+                      'ok':True,'action':result.get('action'),
+                      'confidence':result.get('confidence'),
+                      'rationaleLength':len(result.get('rationale') or ''),
+                      'supportingCaseCount':len(result.get('supporting_case_ids') or []),
+                      'riskFlagCount':len(result.get('risk_flags') or []),
+                      'invalidationCount':len(result.get('invalidation_conditions') or [])
+                  },ensure_ascii=False,sort_keys=True))
+              except Exception as exc:
+                  print('EXACT_PRODUCTION_CODE_PROBE='+json.dumps({
+                      'ok':False,'errorCode':str(exc)[:120],
+                      'exceptionType':type(exc).__name__
+                  },ensure_ascii=False,sort_keys=True))
+          PY5
           echo '===RECENT_AI_WORKER_LOGS==='
           journalctl -u zl-futures-bot-paper.service -n 180 --no-pager -o cat 2>/dev/null | grep -Ei 'ai_memory|deepseek|ai-trading-memory' | tail -n 30
           """
