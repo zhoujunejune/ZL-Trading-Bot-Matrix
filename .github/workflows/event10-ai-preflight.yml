@@ -1,0 +1,71 @@
+name: EVENT10 shared DeepSeek environment preflight (read only)
+
+on:
+  push:
+    branches: [feature/event10-ai-brain-memory-20261223]
+    paths:
+      - ".github/workflows/event10-ai-preflight.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.1.0
+      - name: Read-only check shared DeepSeek environment on EVENT10 target
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import base64,os,time
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as sw
+          from alibabacloud_tea_openapi import models as api
+          region='ap-southeast-1'
+          instance='bc690db99d43448ea0aed4b55547aafc'
+          ip='47.237.135.203'
+          ak=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_ID','')
+          sk=os.environ.get('ALIBABA_CLOUD_ACCESS_KEY_SECRET','')
+          assert ak and sk,'ALIYUN_READONLY_PREFLIGHT_CREDENTIALS_MISSING'
+          client=Client(api.Config(access_key_id=ak,access_key_secret=sk,
+              region_id=region,endpoint='swas.ap-southeast-1.aliyuncs.com'))
+          data=client.list_instances(sw.ListInstancesRequest(page_number=1,page_size=50)).body.to_map()
+          target=next((x for x in data.get('Instances',[]) if x.get('InstanceId')==instance and
+                       x.get('PublicIpAddress')==ip and x.get('Status')=='Running'),None)
+          assert target,'EVENT10_TARGET_INSTANCE_NOT_RUNNING_OR_MISMATCHED'
+          command=r"""set -eu
+          f=/etc/zl-futures-bot-panel.env
+          if [ -r "$f" ]; then echo EVENT10_SHARED_ENV_FILE_READABLE=true; else echo EVENT10_SHARED_ENV_FILE_READABLE=false; fi
+          if [ -r "$f" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_API_KEY[[:space:]]*=[[:space:]]*[^[:space:]#]+' "$f"; then echo EVENT10_DEEPSEEK_KEY_PRESENT=true; else echo EVENT10_DEEPSEEK_KEY_PRESENT=false; fi
+          if [ -r "$f" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?DEEPSEEK_MODEL[[:space:]]*=' "$f"; then echo EVENT10_DEEPSEEK_MODEL_PRESENT=true; else echo EVENT10_DEEPSEEK_MODEL_PRESENT=false; fi
+          if systemctl cat zl-futures-bot-paper.service >/dev/null 2>&1; then echo EVENT10_PERPETUAL_SERVICE_EXISTS=true; else echo EVENT10_PERPETUAL_SERVICE_EXISTS=false; fi
+          if systemctl is-active --quiet zl-futures-bot-paper.service; then echo EVENT10_PERPETUAL_SERVICE_ACTIVE=true; else echo EVENT10_PERPETUAL_SERVICE_ACTIVE=false; fi
+          """
+          result=client.run_command(sw.RunCommandRequest(region_id=region,instance_id=instance,
+              name='event10-readonly-deepseek-preflight',type='RunShellScript',
+              working_user='root',command_content=command,timeout=60))
+          invoke=result.body.invoke_id
+          assert invoke,'EVENT10_PREFLIGHT_INVOKE_ID_MISSING'
+          for _ in range(40):
+              time.sleep(3)
+              item=client.describe_invocation_result(sw.DescribeInvocationResultRequest(
+                  region_id=region,instance_id=instance,invoke_id=invoke)).body.invocation_result
+              if not item:continue
+              status=str(item.invocation_status)
+              if status not in ('Success','Failed','Aborted','ExecutionTimeout','ExitCodeNonzero',
+                                'ClientNotRunning','InstanceNotRunning'):continue
+              raw=base64.b64decode(item.output or '').decode('utf-8','replace')
+              for line in raw.splitlines():
+                  if line.startswith('EVENT10_'):print(line)
+              assert status=='Success' and int(item.exit_code or 0)==0,'EVENT10_PREFLIGHT_COMMAND_FAILED'
+              break
+          else:raise RuntimeError('EVENT10_PREFLIGHT_RESULT_UNCONFIRMED')
+          PY
