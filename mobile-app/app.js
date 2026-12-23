@@ -335,6 +335,7 @@ function event(e,ledger){
  put("eAiBrainAccuracy",typeof aiStats.accuracyPct==="number"?aiStats.accuracyPct.toFixed(1)+"%":"样本不足");
  put("eAiBrainSamples",(aiStats.decided??0)+" / "+(aiStats.coveragePct==null?"—":aiStats.coveragePct.toFixed(1)+"%"));
  put("eAiRuleAccuracy",typeof aiStats.ruleAccuracyPct==="number"?aiStats.ruleAccuracyPct.toFixed(1)+"%":"样本不足");
+ put("eAiConflict",(aiStats.conflictSamples??0)+" / "+(typeof aiStats.conflictAiAccuracyPct==="number"?aiStats.conflictAiAccuracyPct.toFixed(1)+"%":"样本不足"));
  put("eAiBrainReason",aiLatest?.reason||"AI尚未完成独立预测。");
  put("eAiBrainEvidence",aiLatest?"规则方向："+(aiLatest.ruleDirection||ruleDirection||"无")+"；看涨依据："+(aiLatest.upCase||"—")+"；看跌依据："+(aiLatest.downCase||"—")+"；风险："+(aiLatest.risk||"—")+"；失效条件："+(aiLatest.invalidation||"—"):"AI预测尚未生成，当前不以规则方向冒充AI结论。");
  put("eReason",aiLatest?.reason||(s?.direction?(s?.reason||"规则方向已确认；AI主脑预测尚未完成。"):"等待AI主脑独立分析。"));
