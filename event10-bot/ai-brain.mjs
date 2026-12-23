@@ -67,15 +67,21 @@ function parseFailureReview(raw){
  let v;try{v=JSON.parse(raw);}catch{throw Error("AI_FAILURE_REVIEW_INVALID_JSON");}
  if(!FAILURE_ERROR_TYPES.includes(v?.errorType))throw Error("AI_FAILURE_REVIEW_TYPE_INVALID");
  if(!finite(v.confidence)||v.confidence<0||v.confidence>1)throw Error("AI_FAILURE_REVIEW_CONFIDENCE_INVALID");
- for(const k of ["marketContext","rootCause","missedEvidence","correctiveLesson"])
+ for(const k of ["rootCause","correctiveLesson"])
   if(typeof v[k]!=="string"||v[k].trim().length<8)throw Error("AI_FAILURE_REVIEW_FIELD_INVALID_"+k);
+ const fallbackFields=[];
+ const marketContext=typeof v.marketContext==="string"&&v.marketContext.trim().length>=8?
+  v.marketContext:(fallbackFields.push("marketContext"),"当时市场环境描述缺失，需依据保存的预测快照重新核对。");
+ const missedEvidence=typeof v.missedEvidence==="string"&&v.missedEvidence.trim().length>=8?
+  v.missedEvidence:(fallbackFields.push("missedEvidence"),
+   "AI未明确指出具体遗漏证据；下次需对照原始快照检查多周期方向、价格结构、量价动能及反向证据。");
  const checklist=typeof v.nextTimeChecklist==="string"&&v.nextTimeChecklist.trim().length>=8?
-  v.nextTimeChecklist:
-  "下次复核："+clamp(v.missedEvidence,96)+"；执行检查："+clamp(v.correctiveLesson,96);
+  v.nextTimeChecklist:(fallbackFields.push("nextTimeChecklist"),
+   "下次复核："+clamp(missedEvidence,96)+"；执行检查："+clamp(v.correctiveLesson,96));
  const tags=Array.isArray(v.applicabilityTags)?v.applicabilityTags.filter(x=>FAILURE_TAGS.includes(x)).slice(0,8):[];
- return {errorType:v.errorType,marketContext:clamp(v.marketContext,240),rootCause:clamp(v.rootCause,320),
-  missedEvidence:clamp(v.missedEvidence,240),correctiveLesson:clamp(v.correctiveLesson,320),
-  nextTimeChecklist:clamp(checklist,240),applicabilityTags:tags,confidence:round(v.confidence,3)};
+ return {errorType:v.errorType,marketContext:clamp(marketContext,240),rootCause:clamp(v.rootCause,320),
+  missedEvidence:clamp(missedEvidence,240),correctiveLesson:clamp(v.correctiveLesson,320),
+  nextTimeChecklist:clamp(checklist,240),applicabilityTags:tags,confidence:round(v.confidence,3),fallbackFields};
 }
 function relevantFailureLessons(rows,snapshot,asOf,limit=5){
  const vector=featureVector(snapshot),regime=marketRegime(vector);
@@ -140,7 +146,8 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
     if(rows.some(x=>x.kind==="FAILURE_LESSON"&&x.predictionId===p.id))return true;
     const attempts=rows.filter(x=>x.kind==="FAILURE_LESSON_ATTEMPT"&&x.predictionId===p.id);
     const latestAttempt=attempts.at(-1);
-    const retryableAfterSchemaFix=latestAttempt?.error==="AI_FAILURE_REVIEW_FIELD_INVALID_nextTimeChecklist";
+    const retryableAfterSchemaFix=String(latestAttempt?.error||"").startsWith("AI_FAILURE_REVIEW_FIELD_INVALID_")&&
+      ["nextTimeChecklist","missedEvidence","marketContext"].some(k=>latestAttempt.error.endsWith(k));
     if(latestAttempt&&latestAttempt.nextRetryAt>clock()&&!retryableAfterSchemaFix)return false;
     if(attempts.length>=6)return false;
     const key=env.EVENT10_AI_API_KEY||env.DEEPSEEK_API_KEY;
@@ -203,7 +210,8 @@ export function createEvent10AIBrain({env=process.env,clock=Date.now,fetcher=fet
         return o&&o.correct===false&&finite(p.createdAt)&&p.createdAt<asOf&&
           !rows.some(l=>l.kind==="FAILURE_LESSON"&&l.predictionId===p.id)&&
           attempts.length<6&&(!latestAttempt||latestAttempt.nextRetryAt<=now||
-            latestAttempt.error==="AI_FAILURE_REVIEW_FIELD_INVALID_nextTimeChecklist");
+            String(latestAttempt.error||"").startsWith("AI_FAILURE_REVIEW_FIELD_INVALID_")&&
+            ["nextTimeChecklist","missedEvidence","marketContext"].some(k=>latestAttempt.error.endsWith(k)));
       }).sort((a,b)=>a.createdAt-b.createdAt).slice(0,limit);
     let reviewed=0;
     for(const p of pending){if(await reviewFailure(p,outcomes.get(p.id)))reviewed++;}
