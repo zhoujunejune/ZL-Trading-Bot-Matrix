@@ -39,7 +39,7 @@ if ! id zl-event10 >/dev/null 2>&1; then useradd --system --home-dir /nonexisten
 install -d -o root -g zl-event10 -m 0750 /opt/zl-event10
 install -d -o zl-event10 -g zl-event10 -m 0750 /var/lib/zl-event10 /var/lib/zl-event10-stream
 
-FILES="server.mjs manual-engine.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs v7-reversal-review.mjs panel.html readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs v23-reversal-quality.test.mjs v7-reversal-review.test.mjs alert-watch.test.mjs microstructure-signals.test.mjs"
+FILES="server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs v7-reversal-review.mjs panel.html readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs v23-reversal-quality.test.mjs v7-reversal-review.test.mjs alert-watch.test.mjs microstructure-signals.test.mjs ai-brain.test.mjs"
 for f in $FILES; do
   curl -fsSL --retry 3 --max-time 35 "https://raw.githubusercontent.com/zhoujunejune/pikpakzl/$APP_SHA/event10-bot/$f" -o "$STAGE/$f"
   install -o root -g zl-event10 -m 0640 "$STAGE/$f" "/opt/zl-event10/$f"
@@ -83,20 +83,21 @@ echo EVENT10_MOBILE_APP_STATIC_INSTALLED=true
 echo EVENT10_CODE_FILES_INSTALLED=true
 
 NODE=/usr/bin/node
-for f in server.mjs manual-engine.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
+for f in server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
   "$NODE" --check "/opt/zl-event10/$f"
 done
-"$NODE" --test /opt/zl-event10/v23-reversal-quality.test.mjs /opt/zl-event10/alert-watch.test.mjs /opt/zl-event10/microstructure-signals.test.mjs
+"$NODE" --test /opt/zl-event10/v23-reversal-quality.test.mjs /opt/zl-event10/alert-watch.test.mjs /opt/zl-event10/microstructure-signals.test.mjs /opt/zl-event10/ai-brain.test.mjs
 echo EVENT10_CODE_AND_TESTS_OK=true
 
 cat >/etc/systemd/system/zl-event10-signal.service <<'EOF'
 [Unit]
-Description=Haipai BTC 10-minute Event Contract Signal Engine (rule-only)
+Description=Haipai BTC 10-minute Event Contract AI Research Brain and Rule Baseline
 After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
 User=zl-event10
+EnvironmentFile=-/etc/zl-futures-bot-panel.env
 Group=zl-event10
 Environment=NODE_ENV=production
 Environment=EVENT10_PORT=13020
@@ -199,8 +200,8 @@ import json,sys
 s=json.load(open(sys.argv[1]))
 assert s.get('autoTradingEnabled') is False
 assert s.get('executionAvailable') is False
-assert s.get('modelCalls') == 0
-assert s.get('thinkingMode') == 'disabled'
+assert s.get('aiDecisionMode') == 'INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
+assert s.get('aiBrain',{}).get('enabled') is True
 assert s.get('decisionReviewVersion') == 'EVENT10_MIDRANGE_REBOUND_CALIBRATION_V40_20261115'
 assert s.get('autoSignalEnabled') is True
 print('EVENT10_RULE_ONLY_RUNTIME_OK=true')

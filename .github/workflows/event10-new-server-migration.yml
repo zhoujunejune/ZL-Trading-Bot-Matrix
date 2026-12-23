@@ -27,28 +27,31 @@ jobs:
           node-version: "22"
       - name: Verify pure-rule EVENT10 code and regression tests
         run: |
-          for f in server.mjs manual-engine.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
+          for f in server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
             node --check "event10-bot/$f"
           done
-          node --test event10-bot/v23-reversal-quality.test.mjs event10-bot/alert-watch.test.mjs event10-bot/microstructure-signals.test.mjs
-      - name: Verify no AI or order-execution path
+          node --test event10-bot/v23-reversal-quality.test.mjs event10-bot/alert-watch.test.mjs event10-bot/microstructure-signals.test.mjs event10-bot/ai-brain.test.mjs
+      - name: Verify independent AI brain and no order-execution path
         run: |
           python3 - <<'PY'
           from pathlib import Path
           s=Path('event10-bot/manual-engine.mjs').read_text()
-          assert 'providerModel:"PURE_SIGNAL_V40_MIDRANGE_REBOUND"' in s
-          assert 'import {reviewAiDirection' not in s
-          assert 'reviewAiDirection(' not in s
-          assert 'buildLearningProfile(' not in s
-          assert 'thinkingMode:"disabled"' in s
-          assert 'aiMandatory:false' in s
+          assert 'import {createEvent10AIBrain}' in s
+          assert 'aiBrain.predict(' in s
+          assert 'aiBrain.settleExpired()' in s
+          assert 'aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M"' in s
+          assert 'aiPrimaryDecision:true' in s
           assert 'autoTradingEnabled:false' in s
           assert 'executionAvailable:false' in s
+          brain=Path('event10-bot/ai-brain.mjs').read_text()
+          assert 'DEEPSEEK_API_KEY' in brain and 'DEEPSEEK_MODEL' in brain
+          assert 'WAIT_AI_ERROR' in brain and 'WAIT_NO_KEY' in brain
           server=Path('event10-bot/server.mjs').read_text()
           assert 'NO_EVENT_CONTRACT_ORDER_API' in server
+          assert 'pathname==="/api/ai"' in server
           for forbidden in ('/fapi/v1/order','/papi/v1/order','/api/v3/order','BINANCE_API_SECRET','place-order-bundle'):
               assert forbidden not in server
-          print('EVENT10_PURE_RULE_NO_AI_NO_ORDER_GUARDS_PASS=true')
+          print('EVENT10_INDEPENDENT_AI_NO_ORDER_GUARDS_PASS=true')
           PY
 
   deploy:
@@ -149,10 +152,12 @@ jobs:
               except Exception as e:last=e;time.sleep(5)
           else:raise RuntimeError('EVENT10_PUBLIC_HTTPS_API_NOT_READY: '+str(last))
           assert s.get('decisionReviewVersion')=='EVENT10_MIDRANGE_REBOUND_CALIBRATION_V40_20261115'
-          assert s.get('providerModel')=='PURE_SIGNAL_V40_MIDRANGE_REBOUND'
+          assert s.get('providerModel')=='DEEPSEEK_INDEPENDENT_AI_BRAIN'
+          assert s.get('aiDecisionMode')=='INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
+          assert s.get('aiBrain',{}).get('enabled') is True
           assert s.get('autoSignalEnabled') is True
           assert s.get('autoTradingEnabled') is False and s.get('executionAvailable') is False
-          assert s.get('modelCalls')==0 and s.get('thinkingMode')=='disabled'
+          assert s.get('aiPrimaryDecision') is True
           signals=get('/event10/api/signals?limit=5&offset=0')
           assert signals.get('ok') is True and signals.get('autoTradingEnabled') is False
           page=urllib.request.urlopen(urllib.request.Request(base+'/event10/',headers={'Authorization':'Basic '+token}),timeout=20).read().decode()
@@ -167,7 +172,7 @@ jobs:
           assert 'id="panel-event10"' in app and 'id="panel-stats"' in app
           assert 'id="panel-perpetual"' in app and 'data-go="perpetual"' in app
           assert 'id="perpetualFrame"' not in app and 'src="/perpetual/"' not in app
-          for marker in ['id="pUsdtWallet"','id="pUsdcWallet"','id="pWalletTotal"','id="pPaperBalance"','id="pPositions"','id="pTrades"','id="pPause"','id="pResume"']:
+          for marker in ['id="pUsdtWallet"','id="pUsdcWallet"','id="pWalletTotal"','id="pPaperBalance"','id="pPositions"','id="pTrades"','id="pPause"','id="pResume"','id="eAiBrainDirection"','id="eAiBrainAccuracy"']:
             assert marker in app,marker
           assert '/app/app.js' in app and 'refreshEvent10Only' in appjs and '/event10/api/status' in appjs
           assert 'refreshPerpetualPanel' in appjs and 'fetch("/perpetual/status"' in appjs
@@ -177,6 +182,7 @@ jobs:
           print('EVENT10_MOBILE_APP_REVISION='+version['commit'])
           print('EVENT10_PUBLIC_HTTPS_OK=true')
           print('EVENT10_STRATEGY_VERSION='+s['decisionReviewVersion'])
+          print('EVENT10_AI_MODE='+s['aiDecisionMode'])
           print('EVENT10_SIGNAL_API_OK=true')
           print('EVENT10_AUTO_TRADING_DISABLED=true')
           print('EVENT10_PANEL_HTML_OK=true')

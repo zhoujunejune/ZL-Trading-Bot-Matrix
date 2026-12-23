@@ -165,6 +165,9 @@ export function serve(engine,{port=Number(process.env.EVENT10_PORT||13020),host=
           caveat:"Only receipts successfully uploaded by connected Android clients. Missing receipt does not prove no notification."});
       }catch{return send(503,{ok:false,error:"RECEIPT_HEALTH_UNAVAILABLE"});}
     }
+    if(pathname==="/api/ai"){
+      return send(200,{ok:true,...engine.ai()});
+    }
     if(pathname==="/api/status"){
       const state=engine.status();
       return send(200,{...state,lastSession:chineseDisplay.overlay(state.lastSession),

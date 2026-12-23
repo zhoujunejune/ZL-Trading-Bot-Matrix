@@ -1,0 +1,58 @@
+name: EVENT10 AI Brain CI (no deployment)
+
+on:
+  push:
+    branches: [feature/event10-ai-brain-memory-20261223]
+    paths:
+      - "event10-bot/**"
+      - "mobile-app/**"
+      - ".github/workflows/event10-ai-brain-ci.yml"
+  pull_request:
+    branches: [deploy/event10-new-aliyun-20261206]
+    paths:
+      - "event10-bot/**"
+      - "mobile-app/**"
+      - ".github/workflows/event10-ai-brain-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax checks
+        run: |
+          for f in server.mjs manual-engine.mjs ai-brain.mjs pure-signal.mjs pure-signal-v19.mjs multi-timeframe-trend.mjs readonly-candles.mjs microstructure-signals.mjs market-enrichment.mjs price-structure.mjs chinese-display.mjs trade-stream-collector.mjs; do
+            node --check "event10-bot/$f"
+          done
+          node --check mobile-app/app.js
+      - name: Regression tests
+        run: |
+          node --test event10-bot/v23-reversal-quality.test.mjs event10-bot/alert-watch.test.mjs event10-bot/microstructure-signals.test.mjs event10-bot/ai-brain.test.mjs
+      - name: AI and safety invariants
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          engine=Path('event10-bot/manual-engine.mjs').read_text()
+          brain=Path('event10-bot/ai-brain.mjs').read_text()
+          server=Path('event10-bot/server.mjs').read_text()
+          assert 'aiBrain.predict(' in engine
+          assert 'aiBrain.settleExpired()' in engine
+          assert 'aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M"' in engine
+          assert 'aiPrimaryDecision:true' in engine
+          assert 'DEEPSEEK_API_KEY' in brain and 'DEEPSEEK_MODEL' in brain
+          assert 'WAIT_NO_KEY' in brain and 'WAIT_AI_ERROR' in brain
+          assert 'officialEventContractResult:false' in brain
+          assert 'pathname==="/api/ai"' in server
+          assert 'autoTradingEnabled:false' in engine
+          assert 'executionAvailable:false' in engine
+          for forbidden in ('/fapi/v1/order','/papi/v1/order','/api/v3/order','BINANCE_API_SECRET','place-order-bundle'):
+              assert forbidden not in server
+          print('EVENT10_AI_BRAIN_SAFETY_INVARIANTS_PASS=true')
+          PY

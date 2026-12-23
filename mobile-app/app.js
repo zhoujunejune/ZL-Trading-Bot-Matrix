@@ -174,8 +174,9 @@ function serverEventModelIdentity(status){
  if(id==="V40R2")correction="V40R2：保留V40R1；当已收盘3/5分钟同步走弱且EMA减速时校准已入围看涨方向；新鲜看涨盘口和主动成交共识可以否决。";
  return {name:base+(id?" + "+id:"（未报告补丁）"),
   patch:id?"补丁 "+id+" · 服务端确认 · 纯规则无AI":"基础策略已确认，补丁号未返回",
-  correction,raw:"基础版本："+version+" · 补丁："+(patch||"未报告")+
-   " · 模型："+(status.providerModel||"未报告")};
+  correction:"AI独立主脑负责最终研究方向；规则版本 "+version+" 仅保留为对照。"+correction,
+  raw:"规则基线："+version+" · AI Provider："+(status.aiBrain?.provider||"DeepSeek")+
+   " · AI模型："+(status.aiBrain?.model||"待确认")};
 }
 function displayEventModelIdentity(status,connected){
  const d=serverEventModelIdentity(connected?status:null);
@@ -302,8 +303,10 @@ function event(e,ledger){
  put("eStrategyTitle","当前策略表现 · "+strategyLabel);
  put("eStatsStrategy","只统计"+strategyLabel+"已发布的方向信号 · 非真实交易收益");
  put("tradeJournalStrategyNote","按北京时间统计最近30个有记录的日期；本机交易次数与"+strategyLabel+"信号胜率独立。");
- const direction=s?.direction==="UP"||s?.direction==="DOWN"?s.direction:null;
- put("eSignal",direction?dir(direction):"等待新信号");
+ const ai=e.aiBrain||{},aiLatest=ai.latest||null,aiDirection=aiLatest?.direction;
+ const ruleDirection=s?.direction==="UP"||s?.direction==="DOWN"?s.direction:null;
+ const direction=aiLatest?(aiDirection==="UP"||aiDirection==="DOWN"?aiDirection:null):ruleDirection;
+ put("eSignal",direction?dir(direction):aiLatest?"AI观望 WAIT":"等待AI主脑预测");
  $("eHero").dataset.direction=direction||"WAIT";
  put("ePhase",direction?strategyLabel+" 实时信号 · "+(s?.status||"方向已确认"):
    strategyLabel+" 实时信号 · "+(e.configured?"正在监控 BTC 行情":"服务未就绪"));
@@ -323,9 +326,19 @@ function event(e,ledger){
 
  const liveRuleSummary=typeof e.scanDiagnostics?.note==="string"&&e.scanDiagnostics.note.length<300?
    e.scanDiagnostics.note:"基于当前生产策略的行情与入场点判断";
- put("eAiReview","信号来源：纯规则 "+strategyLabel+" · 不调用AI · "+liveRuleSummary+"；代理结算非官方结果。");
- put("eReason",s?.direction?(s?.reason||"方向已确认；10分钟后核验。"):
-   (s?.reason||"当前没有符合规则的方向信号。"));
+ const aiStats=ai.stats||{};
+ put("eAiReview","独立AI主脑："+(ai.configured?"DeepSeek已配置":"DeepSeek凭据待确认")+"；AI预测与规则方向分开统计，规则仅作对照。规则引擎："+(ruleDirection||"本轮无方向")+"；公开指数代理核验非官方结算。");
+ put("eAiBrainState",aiLatest?.status==="LOCKED"?"预测已锁定":aiLatest?.status||"等待预测");
+ put("eAiBrainDirection",aiDirection==="UP"?"看涨 UP":aiDirection==="DOWN"?"看跌 DOWN":"观望 WAIT");
+ $("eAiBrainDirection").className="v small "+(aiDirection==="UP"?"uptext":aiDirection==="DOWN"?"downtext":"warning");
+ put("eAiBrainConfidence",Number.isFinite(aiLatest?.confidence)?(aiLatest.confidence*100).toFixed(1)+"%":"—");
+ put("eAiBrainAccuracy",typeof aiStats.accuracyPct==="number"?aiStats.accuracyPct.toFixed(1)+"%":"样本不足");
+ put("eAiBrainSamples",(aiStats.decided??0)+" / "+(aiStats.coveragePct==null?"—":aiStats.coveragePct.toFixed(1)+"%"));
+ put("eAiRuleAccuracy",typeof aiStats.ruleAccuracyPct==="number"?aiStats.ruleAccuracyPct.toFixed(1)+"%":"样本不足");
+ put("eAiConflict",(aiStats.conflictSamples??0)+" / "+(typeof aiStats.conflictAiAccuracyPct==="number"?aiStats.conflictAiAccuracyPct.toFixed(1)+"%":"样本不足"));
+ put("eAiBrainReason",aiLatest?.reason||"AI尚未完成独立预测。");
+ put("eAiBrainEvidence",aiLatest?"规则方向："+(aiLatest.ruleDirection||ruleDirection||"无")+"；看涨依据："+(aiLatest.upCase||"—")+"；看跌依据："+(aiLatest.downCase||"—")+"；风险："+(aiLatest.risk||"—")+"；失效条件："+(aiLatest.invalidation||"—"):"AI预测尚未生成，当前不以规则方向冒充AI结论。");
+ put("eReason",aiLatest?.reason||(s?.direction?(s?.reason||"规则方向已确认；AI主脑预测尚未完成。"):"等待AI主脑独立分析。"));
  pill("eStatus",e.configured===true?"good":"bad",active?"信号待核对":e.configured===true?(currentLedger?"已连接":"已连接·记录同步中"):"服务未就绪");
  if(currentLedger){
   updateEventHistory(ledger);

@@ -6,6 +6,7 @@ import {evaluatePureSignal,collectRuleFeatures,RULE_VERSION} from "./pure-signal
 import {confirmedPriceStructure} from "./price-structure.mjs";
 import {collectIndependentSpotCandles} from "./readonly-candles.mjs";
 import {collectOptionalMicrostructure,chooseMicrostructureDirection} from "./microstructure-signals.mjs";
+import {createEvent10AIBrain} from "./ai-brain.mjs";
 
 export const HORIZON_MS = 600_000;
 export const MIN_SIGNAL_GAP_MS = 0;
@@ -556,8 +557,8 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
   }
   if(history.some(h=>h.error==="INTERRUPTED_DURING_AI_ANALYSIS"))store(file,history);
   let busyStart=false,busySettle=false,lastError=null;
-  // Rule-only engine: no AI service, API call, inference, or AI required gate.
-  // Historical AI records are retained for already issued T+600 settlements.
+  // Independent AI brain: never gates rule signals or places orders.
+  const aiBrain=createEvent10AIBrain({env,clock,fetcher});
   let previousIndexSnapshot=null; // refreshed every scan, even when published-signal quota is full
   let candleCache=null,candleCacheAt=0,candleCacheMinute=-1;
   const aiStats={calls:0,reviewed:0,fallbacks:0,rejected:0,lastStatus:"DISABLED",lastAt:null};
@@ -577,9 +578,10 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
     const h=latest();
     const ledgerStats=signalLedger.list(1,0).stats;
     return {ok:true,bot:"EVENT10", mode:"MIDRANGE_REBOUND_V40_12S_TRIPLE_SIGNAL_TPLUS600_PROXY_ONLY",
-      providerModel:"PURE_SIGNAL_V40_MIDRANGE_REBOUND",
-      directionCalibrationPatch:"V40R3_EXTREME_BEAR_EXHAUSTION_20261116",aiMandatory:false,
-      aiReviewConfigured:false,aiReviewModel:null,aiLearningMode:"DISABLED",
+      providerModel:"DEEPSEEK_INDEPENDENT_AI_BRAIN",ruleBaselineModel:"PURE_SIGNAL_V40_MIDRANGE_REBOUND",
+      directionCalibrationPatch:"V40R3_EXTREME_BEAR_EXHAUSTION_20261116",aiMandatory:true,aiPrimaryDecision:true,
+      aiReviewConfigured:aiBrain.status().configured,aiReviewModel:aiBrain.status().model,aiLearningMode:"INDEPENDENT_PERSISTENT_MEMORY",
+      aiDecisionMode:"INDEPENDENT_UP_DOWN_WAIT_EVERY_10M",aiBrain:aiBrain.status(),
       aiReviewStats:{...aiStats},aiInProgress:null,
       aiLearningProfile:null,
       configured:true,autoSignalEnabled:true,
@@ -604,7 +606,7 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
       lastTimeframeAnalysis:lastCheck?.evidence?.timeframes||null,
       lastTrendScore:lastCheck?.evidence?.trendScore??null,
       decisionReviewVersion:RULE_VERSION,explanationLanguage:"zh-CN",
-      thinkingMode:"disabled",reasoningEffort:null,
+      thinkingMode:"provider_default",reasoningEffort:null,
       lastReasoningObserved:null,lastReasoningTokenCount:null,
       lastFeatureCoverage:lastCheck?.featureAvailability||h?.featureAvailability||null,lastDataProbe,lastCheck,
       active:h&&["ANALYZING","PREDICTED"].includes(h.status)&&clock()<h.expiresAt?h:null,
@@ -685,6 +687,15 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
       const rule=evaluatePureSignal({feed,reference,
         indexSnapshot:filtered.indexQuote,previousIndexSnapshot,
         trigger:id.startsWith("auto-")?"AUTO":"MANUAL"});
+      // Independent AI forecast once per ten-minute window, even if the rule engine has NO_SIGNAL.
+      const aiSnapshot={symbol:"BTCUSDT",observedAt:decisionAt,indexPrice:filtered.indexQuote?.price??null,
+        marketFeatures:filtered,feedSummary:{source:feed?.source??null,candles:feed?.candles??null,
+          latest:feed?.latest??null},microstructure:micro.features,ruleEvidence:rule.evidence??null,
+        featureAvailability:availability};
+      void aiBrain.predict({snapshot:aiSnapshot,price:Number(filtered.indexQuote?.price),
+        observedAt:decisionAt,ruleDirection:rule.direction||null}).catch(error=>{
+          lastError="AI_BRAIN_"+String(error?.message||error).slice(0,100);
+        });
       // V33 high-frequency lane: after realtime source verification,
       // permit a direction despite legacy overstrict trend/EMA gates.
       // Rolling 3/10m publication cap and 120s closed-bar dedup still apply.
@@ -836,6 +847,7 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
        // V23 validated multi-timeframe direction plus fresh index; no AI or orders.
       // Use the same fresh index quote at rule evaluation time; the full
       // 600-second proxy verification window begins when the signal is recorded.
+      if(rule.direction)aiBrain.recordRuleDirection(decisionAt,rule.direction);
       const aiReview=null;
       const publishAt=decisionAt;
       const publishIndex=filtered.indexQuote;
@@ -909,6 +921,7 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
   async function tick(){
     if(busySettle||clock()-lastCheckAt<1100)return;
     lastCheckAt=clock();
+    void aiBrain.settleExpired();
     // Re-examine fresh BTC index price every 12s, with a unique slot ID.
     // No fixed time gap; the rolling 10m cap is the only publication limiter.
     const nowMs=clock(),slotStart=Math.floor(nowMs/12_000)*12_000;
@@ -1033,5 +1046,5 @@ export function createEngine({env=process.env,clock=Date.now,fetcher=fetch}={}) 
     return {ok:true,...lastDataProbe,source:d.source,
       officialEventContractIndex:false,realOrderPlaced:false};
   }
-  return {status,start,tick,probe,history:all,signals:signalLedger.list};
+  return {status,start,tick,probe,history:all,signals:signalLedger.list,ai:()=>aiBrain.status()};
 }
