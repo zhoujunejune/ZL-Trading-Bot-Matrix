@@ -327,6 +327,59 @@ class TradingMemory:
             "metricDefinition": "15m forward directional price change; not realized trade PnL",
         }
 
+    def _decision_validation_stats(self, conn, strategy_version=None, horizon="15m"):
+        """Aggregate forward-price validation separately from realized trade PnL."""
+        if horizon not in ("15m", "60m"):
+            raise ValueError("UNSUPPORTED_VALIDATION_HORIZON")
+        column = "validation_" + horizon + "_json"
+        rows = conn.execute("""
+            SELECT d.action, d.candidate_side, d."""+column+""" AS validation_json
+            FROM ai_decisions d
+            JOIN signal_cases c ON c.source_event_id=d.source_event_id
+            WHERE d.status='ANALYZED'
+              AND (? IS NULL OR c.strategy_version=?)
+              AND d."""+column+""" IS NOT NULL
+        """, (strategy_version, strategy_version)).fetchall()
+        candidate_returns = []
+        ai_returns = []
+        wait_count = 0
+        for row in rows:
+            try:
+                validation = json.loads(row["validation_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if validation.get("status") != "SAMPLED":
+                continue
+            candidate = _number(validation.get("candidateDirectionalChangePct"))
+            if candidate is not None:
+                candidate_returns.append(candidate)
+            ai_value = _number(validation.get("aiActionDirectionalChangePct"))
+            if ai_value is not None and row["action"] in ("BUY", "SELL"):
+                ai_returns.append(ai_value)
+            elif row["action"] == "WAIT":
+                wait_count += 1
+
+        def metrics(values):
+            count = len(values)
+            positive = sum(1 for value in values if value > 0)
+            return {
+                "sampledCount": count,
+                "positiveCount": positive,
+                "negativeOrFlatCount": count - positive,
+                "positiveRatePct": round(positive / count * 100, 2) if count else None,
+                "averageDirectionalChangePct": round(sum(values) / count, 6) if count else None,
+                "sampleQuality": "LOW" if count < 30 else "OBSERVATIONAL",
+            }
+
+        return {
+            "horizon": horizon,
+            "candidateSignal": metrics(candidate_returns),
+            "aiActionableDecision": metrics(ai_returns),
+            "waitDecisionCount": wait_count,
+            "metricDefinition": "forward mark-price movement only; not realized trade PnL",
+            "realizedTradePnlIntegrated": False,
+        }
+
     def summary(self, strategy_version=None):
         conn = self._connect()
         try:
@@ -381,6 +434,10 @@ class TradingMemory:
                 "aiDecisions": total_decisions,
                 "pendingDecisions": pending,
                 "byChannel": by_channel,
+                "validationByHorizon": {
+                    horizon: self._decision_validation_stats(conn, strategy_version, horizon)
+                    for horizon in ("15m", "60m")
+                },
                 "latestDecision": dict(latest) if latest else None,
                 "realizedTradePnlIntegrated": False,
                 "warning": "信号后价格表现不等于真实交易盈亏；当前版本不把它标记为实盘盈利经验。",
