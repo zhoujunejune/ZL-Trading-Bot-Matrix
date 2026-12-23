@@ -80,6 +80,8 @@ trap - ERR
 cleanup
 echo EVENT10_AI_APP_FILES_PUBLISHED=true
 echo MOBILE_APP_ONLY_STATIC_FILES_UPDATED=true
+echo MOBILE_APP_PWA_RELEASED=true
+"""
 
 
 def main():
