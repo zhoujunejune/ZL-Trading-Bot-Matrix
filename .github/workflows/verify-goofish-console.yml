@@ -1,5 +1,5 @@
 name: Verify Goofish public console
-
+# Post-repair verification: TLS, gateway authentication and app login.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
@@ -31,8 +31,6 @@ jobs:
           base = "https://goofish.47-237-135-203.sslip.io"
           password = os.environ["PANEL_PASSWORD"]
           context = ssl.create_default_context()
-
-          # Wait for DNS/TLS propagation and require the gateway to challenge anonymous requests.
           anonymous_status = None
           last_error = None
           for attempt in range(18):
@@ -46,13 +44,10 @@ jobs:
               if anonymous_status == 401:
                   break
               time.sleep(5)
-
           if anonymous_status != 401:
               raise SystemExit(f"PUBLIC_AUTH_CHALLENGE_FAILED status={anonymous_status} error={last_error}")
-
           auth = base64.b64encode(("admin:" + password).encode()).decode()
           headers = {"Authorization": "Basic " + auth}
-
           request = urllib.request.Request(base + "/health", headers=headers)
           with urllib.request.urlopen(request, timeout=15, context=context) as response:
               health = json.loads(response.read().decode())
@@ -61,14 +56,9 @@ jobs:
           print("GOOFISH_PUBLIC_HTTPS=true")
           print("GOOFISH_ANONYMOUS_ACCESS_BLOCKED=true")
           print("GOOFISH_AUTHENTICATED_HEALTH=true")
-
           payload = json.dumps({"username": "admin", "password": password}).encode()
-          login_request = urllib.request.Request(
-              base + "/auth/status",
-              data=payload,
-              headers={**headers, "Content-Type": "application/json"},
-              method="POST",
-          )
+          login_request = urllib.request.Request(base + "/auth/status", data=payload,
+              headers={**headers, "Content-Type": "application/json"}, method="POST")
           with urllib.request.urlopen(login_request, timeout=15, context=context) as response:
               login = json.loads(response.read().decode())
               if response.status != 200 or login.get("authenticated") is not True:
