@@ -1,5 +1,5 @@
 name: Deploy independent Goofish monitor console
-# Redeploy to refresh the dedicated Goofish Caddy authentication hash.
+# Redeploy to restore and refresh the isolated Goofish Caddy HTTPS site block.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
