@@ -1,0 +1,120 @@
+name: Diagnose Goofish TLS ingress (read-only)
+on:
+  push:
+    branches: [hotfix/haipai-tp4130-production-20261212]
+    paths:
+      - '.github/workflows/diagnose-goofish-tls.yml'
+permissions:
+  contents: read
+concurrency:
+  group: diagnose-goofish-tls-readonly
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
+      - name: Read-only diagnosis via Cloud Assistant
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import os, time, base64, re, sys
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as m
+          from alibabacloud_tea_openapi import models as om
+          region = "ap-southeast-1"
+          instance = "bc690db99d43448ea0aed4b55547aafc"
+          client = Client(om.Config(
+              access_key_id=os.environ["ALIBABA_CLOUD_ACCESS_KEY_ID"],
+              access_key_secret=os.environ["ALIBABA_CLOUD_ACCESS_KEY_SECRET"],
+              endpoint="swas.ap-southeast-1.aliyuncs.com", region_id=region))
+          command = r"""#!/usr/bin/env bash
+          set +e
+          DOMAIN=goofish.47-237-135-203.sslip.io
+          echo DIAG_HOST=$(hostname)
+          echo DIAG_TIME=$(date -u +%FT%TZ)
+          echo DIAG_CADDY_ACTIVE=$(systemctl is-active caddy 2>/dev/null)
+          echo DIAG_CADDY_STATUS_BEGIN
+          systemctl show caddy -p ActiveState -p SubState -p MainPID -p ExecMainStatus --no-pager
+          echo DIAG_CADDY_STATUS_END
+          echo DIAG_LISTENERS_BEGIN
+          ss -ltnp 2>/dev/null | grep -E ':(80|443)[[:space:]]' || true
+          echo DIAG_LISTENERS_END
+          echo DIAG_CADDY_VALIDATE_BEGIN
+          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1
+          echo DIAG_CADDY_VALIDATE_EXIT=$?
+          echo DIAG_CADDY_VALIDATE_END
+          echo DIAG_CADDY_SITE_BEGIN
+          python3 - "$DOMAIN" <<'PY2'
+          import re,sys
+          p="/etc/caddy/Caddyfile"
+          try: s=open(p,encoding="utf-8").read()
+          except Exception as e: print("READ_ERROR="+type(e).__name__); raise SystemExit
+          for i,line in enumerate(s.splitlines(),1):
+              if line.strip().endswith("{") and ("." in line or ":443" in line):
+                  print("SITE_LINE_%d=%s"%(i,line.strip()[:180]))
+          for i,line in enumerate(s.splitlines(),1):
+              if sys.argv[1] in line: print("GOOFISH_LINE_%d=%s"%(i,line.strip().split("basic_auth")[0][:180]))
+          PY2
+          echo DIAG_CADDY_SITE_END
+          echo DIAG_TLS_LOCAL_BEGIN
+          timeout 8 openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" -brief </dev/null 2>&1 | tail -12
+          echo DIAG_TLS_LOCAL_PIPE_EXIT=${PIPESTATUS[0]}
+          echo DIAG_TLS_LOCAL_END
+          echo DIAG_APP_HEALTH_BEGIN
+          curl -sS --connect-timeout 3 --max-time 6 -o /dev/null -w 'DIAG_APP_HTTP=%{http_code}\n' http://127.0.0.1:18000/health
+          echo DIAG_APP_HEALTH_END
+          echo DIAG_CADDY_LOG_BEGIN
+          journalctl -u caddy -n 100 --no-pager 2>/dev/null | grep -Ei 'tls|cert|acme|error|warn|listen|443|certificate' | tail -35
+          echo DIAG_CADDY_LOG_END
+          echo DIAG_FUTURES_STATE_BEGIN
+          systemctl show zl-futures-bot-paper.service -p ActiveState -p MainPID --no-pager 2>/dev/null
+          echo DIAG_FUTURES_STATE_END
+          """
+          resp = client.run_command(m.RunCommandRequest(
+              region_id=region, instance_id=instance, name="goofish-tls-readonly-diagnosis",
+              type="RunShellScript", command_content=command, working_user="root", timeout=300))
+          invoke_id = resp.body.invoke_id
+          if not invoke_id: raise SystemExit("DIAG_ERROR=NO_INVOCATION_ID")
+          for _ in range(90):
+              time.sleep(5)
+              result = client.describe_invocation_result(m.DescribeInvocationResultRequest(
+                  region_id=region, instance_id=instance, invoke_id=invoke_id))
+              inv = result.body.invocation_result
+              if not inv: continue
+              status = str(inv.invocation_status)
+              if status not in ("Success","Failed","Aborted","ExecutionTimeout","ExitCodeNonzero",
+                                "ClientNotRunning","InstanceNotRunning","CommandNotApplicable","Invalid"):
+                  continue
+              raw = inv.output or ""
+              try:
+                  if re.fullmatch(r"[A-Za-z0-9+/=\\s]+", raw) and len(raw.strip()) % 4 == 0:
+                      raw = base64.b64decode(raw, validate=True).decode("utf-8","replace")
+              except Exception: pass
+              print("DIAG_CLOUD_ASSISTANT_STATUS="+status)
+              print("DIAG_EXIT_CODE="+str(inv.exit_code))
+              lines = raw.splitlines()
+              allowed = False
+              for line in lines:
+                  if line.startswith("DIAG_"):
+                      print(line[:500])
+                      allowed = line.endswith("_BEGIN")
+                  elif allowed and line.strip():
+                      # redact auth hashes, credentials, and possible env values
+                      if re.search(r'(?i)(password|secret|token|admin\\s+\\$2)', line): continue
+                      print(line[:500])
+                  if line.startswith("DIAG_") and line.endswith("_END"): allowed=False
+              if status != "Success" or int(inv.exit_code or 0) != 0:
+                  raise SystemExit(1)
+              break
+          else:
+              raise SystemExit("DIAG_ERROR=CLOUD_ASSISTANT_TIMEOUT")
+          PY
