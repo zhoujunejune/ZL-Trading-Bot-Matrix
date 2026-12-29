@@ -33,9 +33,11 @@ jobs:
           python - <<'PY'
           import ast,json,subprocess,os,re
           from pathlib import Path
-          baseline='797cdb6de8790a159b6eb42dc41154920b5b19f9'
+          # Compare only this isolated release against its immediate pre-fix parent.
+          # Older unrelated Goofish workflow commits are already in that parent.
+          baseline='6fedec8edbd0333f9b63ce8c3cc8b9aa8611ed7e'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
-          allowed={'mobile-app/index.html','mobile-app/app.js','mobile-app/event10-ai-history-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
+          allowed={'mobile-app/app.js','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
           assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
           base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
