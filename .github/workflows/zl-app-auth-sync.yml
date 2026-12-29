@@ -2,7 +2,7 @@ name: Sync prediction panel Basic Auth to GitHub panel secret
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
-    paths: ['mobile-app/sync_prediction_auth.py','.github/workflows/zl-app-auth-sync.yml']
+    paths: ['.github/scripts/sync_prediction_auth.py','.github/workflows/zl-app-auth-sync.yml']
 permissions:
   contents: read
 concurrency:
@@ -23,7 +23,7 @@ jobs:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
-        run: python mobile-app/sync_prediction_auth.py
+        run: python .github/scripts/sync_prediction_auth.py
       - name: Verify authenticated public app endpoints
         env:
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
