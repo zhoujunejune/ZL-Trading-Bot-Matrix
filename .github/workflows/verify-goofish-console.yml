@@ -1,5 +1,5 @@
 name: Verify Goofish public console
-# Post-repair verification: TLS, gateway authentication and app login.
+# Verify corrected Goofish admin password synchronization, gateway auth and app login only.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
