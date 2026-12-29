@@ -450,18 +450,22 @@ function eventError(error){
  }
  $("manualCheck").disabled=true;
 }
-// Only EVENT10 status contributes to the App connection indicator.
+// The global badge follows the active panel: EVENT10 on signal screens,
+// and the read-only BTCUSDC futures status endpoint on the futures screen.
+let futuresConnectionOnline=false;
 function refreshConnectionBadge(){
- const partial=!state.eventOnline&&state.eventLedgerOnline;
- $("healthDot").className="dot "+(state.eventOnline?"up":partial?"":"down");
- put("healthText",state.eventOnline?"已连接":partial?"记录可用·实时重连":"连接异常");
- put("eMiniConnection",state.eventOnline?"● 已连接":partial?"● 记录可用·实时重连":"● 连接异常");
+ const futuresActive=location.hash==="#futures";
+ const connected=futuresActive?futuresConnectionOnline:state.eventOnline;
+ const partial=!futuresActive&&!state.eventOnline&&state.eventLedgerOnline;
+ $("healthDot").className="dot "+(connected?"up":partial?"":"down");
+ put("healthText",connected?"已连接":partial?"记录可用·实时重连":"连接异常");
+ put("eMiniConnection",state.eventOnline?"● 已连接":state.eventLedgerOnline?"● 记录可用·实时重连":"● 连接异常");
  const live=$("eConnectionDetail");
  if(live){
   const t=state.eventLastStatusAt;
   live.textContent=state.eventOnline?
    ("实时信号接口正常 · 最近成功 "+stamp(t)+(state.eventLedgerOnline?"":" · 历史接口稍后重试")):
-   partial?"实时状态暂不可用，已核实的信号记录仍可查看；不代表实时信号":
+   state.eventLedgerOnline?"实时状态暂不可用，已核实的信号记录仍可查看；不代表实时信号":
    ("无法读取最新信号"+(state.eventLastError?"："+state.eventLastError:"")+"；不会将连接故障误判为无信号");
  }
 }
@@ -983,6 +987,26 @@ function navigate(page){
  history.replaceState(null,"","#"+page);
  window.scrollTo({top:0,behavior:"instant"});
 }
+// Read-only connection probe for the active futures panel. This only queries
+// /futures/status; it does not touch controls, orders, positions, or strategy.
+let futuresConnectionProbeBusy=false;
+async function refreshPageConnectionBadge(){
+ if(location.hash!=="#futures"){refreshConnectionBadge();return;}
+ if(futuresConnectionProbeBusy)return;
+ futuresConnectionProbeBusy=true;
+ try{
+  const response=await fetch("/futures/status",{credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  const snapshot=await response.json();
+  if(!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot))throw Error("永续状态响应无效");
+  futuresConnectionOnline=true;
+ }catch(error){
+  futuresConnectionOnline=false;
+ }finally{
+  futuresConnectionProbeBusy=false;
+  refreshConnectionBadge();
+ }
+}
 // Native Android background poller alone owns alarm-direction inversion.
 // Use only a boolean bridge, never persist an imitation toggle in the web PWA.
 function configureReverseAlertSetting(){
@@ -1298,6 +1322,8 @@ window.addEventListener("online",()=>foregroundResume("network-online"));
 const initial=location.hash.replace("#","");
 navigate(["event10","event10ai","futures","ai","stats","records","more"].includes(initial)?initial:"event10");
 void refresh();
+void refreshPageConnectionBadge();
+setInterval(()=>void refreshPageConnectionBadge(),5000);
 void checkHotUpdate();
 setInterval(()=>void refresh(),10000);
 // Beijing midnight resets only local manual trade counters; the strategy version comes from the live EVENT10 status.
