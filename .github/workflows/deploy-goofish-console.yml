@@ -1,6 +1,6 @@
 name: Deploy independent Goofish monitor console
 # Deploy corrected Goofish WEB_PASSWORD newline handling; Goofish service only, no trading services changed.
-# Trigger this isolated deployment using the latest ai-goofish-monitor/main checkout.
+# Preflight instance and Cloud Assistant delivery before isolated Goofish deploy.
 on:
   push:
     branches: [hotfix/haipai-tp4130-production-20261212]
