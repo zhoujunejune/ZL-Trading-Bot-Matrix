@@ -63,7 +63,7 @@ jobs:
               sys.exit(3)
           import shlex
           remote_py = "from pathlib import Path; import re; p=Path('/etc/caddy/Caddyfile'); lines=p.read_text(errors='replace').splitlines() if p.is_file() else []; out=[]; [(out.append(f'{p}:{i+1}:{re.sub(r\"(\\\\S+\\\\s+)(\\\\$2[aby]\\\\$[^\\\\s}}]+)\",r\"\\\\1<REDACTED>\",re.sub(r\"(\\\\S+\\\\s+)([A-Za-z0-9+/]{30,}={0,2})\",r\"\\\\1<REDACTED>\",lines[i]))}')) for i,line in enumerate(lines) if re.search(r'prediction\\\\.47-237-135-203|basic_auth|basicauth|handle_path /app|handle /app|route /app',line,re.I)]; print('APP_AUTH_CADDY_MATCHES_BEGIN'); print('\\\\n'.join(out) if out else 'NO_MATCHING_CADDY_DIRECTIVES'); print('APP_AUTH_CADDY_MATCHES_END')"
-          cmd="set -eu; grep -R -nE 'prediction\\.47-237-135-203|basic_auth|basicauth|handle_path /app|handle /app|route /app' /etc/caddy 2>/dev/null | sed -E 's/(\\$2[aby]\\$)[^[:space:]}]+/\\1<REDACTED>/g' | head -80; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo APP_AUTH_CADDY_VALID=true || echo APP_AUTH_CADDY_VALID=false"
+          cmd="set -eu; sed -n '1,25p;38,55p' /etc/caddy/Caddyfile | sed -E 's/(\\$2[aby]\\$)[^[:space:]}]+/\\1<REDACTED>/g'; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo APP_AUTH_CADDY_VALID=true || echo APP_AUTH_CADDY_VALID=false"
           q=c.run_command(m.RunCommandRequest(region_id=region,instance_id=instance,
               name="zl-app-auth-readonly-inspection",type="RunShellScript",
               command_content=cmd,working_user="root",timeout=120))
