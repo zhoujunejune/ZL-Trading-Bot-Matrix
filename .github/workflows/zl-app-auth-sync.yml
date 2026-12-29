@@ -1,0 +1,46 @@
+name: Sync prediction panel Basic Auth to GitHub panel secret
+on:
+  push:
+    branches: [hotfix/haipai-tp4130-production-20261212]
+    paths: ['mobile-app/sync_prediction_auth.py','.github/workflows/zl-app-auth-sync.yml']
+permissions:
+  contents: read
+concurrency:
+  group: zl-prediction-auth-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Install Alibaba SWAS SDK and bcrypt
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0 bcrypt
+      - name: Back up Caddy config, sync only prediction-host zl hash, validate and reload
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: python mobile-app/sync_prediction_auth.py
+      - name: Verify authenticated public app endpoints
+        env:
+          ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import base64,os,urllib.request
+          pw=os.environ.get('ZL_PANEL_PASSWORD','')
+          if not pw: raise SystemExit('AUTH_SYNC_PUBLIC_CHECK_MISSING_PASSWORD')
+          token=base64.b64encode(('zl:'+pw).encode()).decode()
+          base='https://prediction.47-237-135-203.sslip.io'
+          checks=[('/app/','<!doctype html'),('/app/app.js','futuresCheck1h'),
+                  ('/app/version.json','"updateType":"web"')]
+          for path,marker in checks:
+              req=urllib.request.Request(base+path,headers={'Authorization':'Basic '+token,'Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=20) as r:
+                  body=r.read(300000).decode('utf-8','replace')
+                  assert r.status==200 and marker in body,(path,r.status)
+              print('AUTH_SYNC_PUBLIC_HTTP_200',path)
+          print('AUTH_SYNC_PUBLIC_AUTHENTICATION_PASS=true')
+          PY
