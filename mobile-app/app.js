@@ -655,7 +655,8 @@ async function checkHotUpdate(onReturn=false){
  }
 }
 // BTCUSDC futures module. It talks only to the isolated /futures/ service.
-let futuresBusy=false;
+let futuresStatusBusy=false;
+let futuresControlBusy=false;
 let futuresSnapshot=null;
 // Recompute buttons whenever the status snapshot or busy state changes.
 function syncFuturesButtons(){
@@ -664,8 +665,8 @@ function syncFuturesButtons(){
  const liveReady=s.mode==="live"?(s.workerRunning===true&&s.workerError==null):(s.liveEngineAvailable===true&&s.liveWorkerRunning===true&&s.liveWorkerError==null);
  const liveEnabled=s.liveControl?.enabled===true;
  if(liveOn&&liveOff){
-  liveOn.disabled=futuresBusy||!liveReady||s.liveHalted===true||s.halted===true||liveEnabled;
-  liveOff.disabled=futuresBusy||!liveReady||!liveEnabled;
+  liveOn.disabled=futuresControlBusy||!liveReady||s.liveHalted===true||s.halted===true||liveEnabled;
+  liveOff.disabled=futuresControlBusy||!liveReady||!liveEnabled;
   liveOn.textContent=liveEnabled?"实盘已开启":"开启实盘";
   liveOff.textContent=liveEnabled?"关闭实盘":"实盘已关闭";
  }
@@ -939,40 +940,50 @@ async function saveFuturesMargin(){
  }catch(e){put("futuresMarginMessage","保存失败："+String(e).slice(0,140));}
  finally{futuresMarginBusy=false;$("futuresMarginSave").disabled=false;}
 }
+async function fetchFuturesWithTimeout(url,options={},timeoutMs=7000){
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),timeoutMs);
+ try{return await fetch(url,{...options,signal:controller.signal});}
+ catch(error){
+  if(controller.signal.aborted)throw Error("请求超时（"+Math.round(timeoutMs/1000)+"秒），请检查连接后重试");
+  throw error;
+ }finally{clearTimeout(timer);}
+}
 async function futuresLiveControl(enabled){
- if(futuresBusy)return;
+ if(futuresControlBusy)return;
  if(enabled&&!confirm("确认使用真实币安账户开启 BTCUSDC 永续开仓？固定30倍杠杆，自动设置结构位止盈、不设置止损；可能损失全部投入保证金。"))return;
  if(!enabled&&!confirm("确认关闭新的实盘开仓？已有仓位不会被自动平仓，请自行在币安管理出场。"))return;
- futuresBusy=true;
- $("futuresLiveOn").disabled=true;$("futuresLiveOff").disabled=true;
+ futuresControlBusy=true;
+ syncFuturesButtons();
  try{
-  const r=await fetch("/futures/api/control",{method:"POST",credentials:"same-origin",
+  const r=await fetchFuturesWithTimeout("/futures/api/control",{method:"POST",credentials:"same-origin",
    headers:{"Content-Type":"application/json","X-ZL-Control":"v1"},
-   body:JSON.stringify({action:enabled?"live_on":"live_off"})});
+   body:JSON.stringify({action:enabled?"live_on":"live_off"})},15000);
   const data=await r.json();
   if(!r.ok||data.ok!==true)throw Error(data.error||"HTTP "+r.status);
   futuresNotice(enabled?"实盘开关已开启；后续信号按统一策略执行。":"实盘新开仓已关闭；现有持仓保护单继续有效。");
- }catch(e){futuresNotice("实盘开关操作失败："+String(e).slice(0,150));}
- finally{futuresBusy=false;await refreshFutures();}
+ }catch(e){
+  const message=String(e?.message||e);
+  futuresNotice(message.includes("请求超时")?"实盘开关请求超时，操作结果未确认；请先刷新状态，不要连续点击。":"实盘开关操作失败："+message.slice(0,130));
+ }finally{
+  futuresControlBusy=false;
+  syncFuturesButtons();
+  await refreshFutures();
+ }
 }
 async function refreshFutures(){
- if(futuresBusy)return;
- futuresBusy=true;
+ if(futuresStatusBusy)return;
+ futuresStatusBusy=true;
  $("futuresRefresh").disabled=true;
  try{
-  const r=await fetch("/futures/status",{credentials:"same-origin",cache:"no-store"});
+  const r=await fetchFuturesWithTimeout("/futures/status",{credentials:"same-origin",cache:"no-store"},7000);
   if(!r.ok)throw Error("HTTP "+r.status);
   renderFuturesStatus(await r.json());
  }catch(e){
-  futuresSnapshot=null;
-  syncFuturesButtons();
-  put("futuresState","未连接");
-  futuresNotice("永续服务暂不可用："+String(e).slice(0,130));
+  futuresNotice("永续服务暂不可用："+String(e?.message||e).slice(0,130));
  }finally{
-  futuresBusy=false;
+  futuresStatusBusy=false;
   $("futuresRefresh").disabled=false;
-  // renderFuturesStatus runs while the request is busy; refresh controls again
-  // after clearing busy so a ready live switch does not remain disabled forever.
   syncFuturesButtons();
  }
 }
