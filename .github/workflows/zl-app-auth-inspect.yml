@@ -1,0 +1,117 @@
+name: Read-only App auth inspection and Cloud Assistant recovery
+on:
+  push:
+    branches: [hotfix/haipai-tp4130-production-20261212]
+    paths: ['.github/workflows/zl-app-auth-inspect.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install Alibaba SWAS SDK
+        run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
+      - name: Recover Cloud Assistant if needed and inspect auth config read-only
+        env:
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          python - <<'PY'
+          import os,time,base64,re,sys
+          from alibabacloud_swas_open20200601.client import Client
+          from alibabacloud_swas_open20200601 import models as m
+          from alibabacloud_tea_openapi import models as om
+          region="ap-southeast-1"; instance="bc690db99d43448ea0aed4b55547aafc"
+          c=Client(om.Config(access_key_id=os.environ["ALIBABA_CLOUD_ACCESS_KEY_ID"],
+              access_key_secret=os.environ["ALIBABA_CLOUD_ACCESS_KEY_SECRET"],
+              endpoint="swas.ap-southeast-1.aliyuncs.com",region_id=region))
+          r=c.list_instances(m.ListInstancesRequest(region_id=region,instance_ids='["'+instance+'"]'))
+          items=getattr(r.body,"instances",None) or []
+          if not items:
+              print("APP_AUTH_INSPECT=INSTANCE_NOT_FOUND");sys.exit(2)
+          print("APP_AUTH_INSTANCE_STATUS="+str(getattr(items[0],"status","Unknown")),flush=True)
+          def assistant_status():
+              x=c.describe_cloud_assistant_status(m.DescribeCloudAssistantStatusRequest(
+                  region_id=region,page_number=1,page_size=10,instance_ids=[instance]))
+              rows=getattr(x.body,"cloud_assistant_status",None) or []
+              return bool(rows and getattr(rows[0],"status",False))
+          try:
+              installed=assistant_status()
+              print("APP_AUTH_CLOUD_ASSISTANT_ACTIVE="+str(installed).lower(),flush=True)
+          except Exception as e:
+              installed=False
+              print("APP_AUTH_ASSISTANT_STATUS_ERROR="+type(e).__name__,flush=True)
+          if not installed:
+              try:
+                  c.install_cloud_assistant(m.InstallCloudAssistantRequest(region_id=region,instance_ids=[instance]))
+                  print("APP_AUTH_ASSISTANT_INSTALL_REQUEST=SUBMITTED",flush=True)
+              except Exception as e:
+                  print("APP_AUTH_ASSISTANT_INSTALL_ERROR="+type(e).__name__,flush=True)
+          for _ in range(18):
+              time.sleep(10)
+              try:
+                  if assistant_status():
+                      installed=True
+                      print("APP_AUTH_CLOUD_ASSISTANT_ACTIVE=true",flush=True)
+                      break
+              except Exception:
+                  pass
+          if not installed:
+              print("APP_AUTH_INSPECT_BLOCKED=CLOUD_ASSISTANT_NOT_ACTIVE",flush=True)
+              sys.exit(3)
+          cmd=r"""#!/usr/bin/env bash
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files=[Path('/etc/caddy/Caddyfile')]
+          out=[]
+          for p in files:
+              if not p.is_file(): continue
+              lines=p.read_text(errors='replace').splitlines()
+              for i,line in enumerate(lines):
+                  if re.search(r'prediction\\.47-237-135-203|basic_auth|basicauth|handle_path /app|handle /app|route /app',line,re.I):
+                      lo=max(0,i-2);hi=min(len(lines),i+5)
+                      for n in range(lo,hi):
+                          s=lines[n]
+                          s=re.sub(r'(\\S+\\s+)(\\$2[aby]\\$[^\\s}]+)',r'\\1<REDACTED>',s)
+                          s=re.sub(r'(\\S+\\s+)([A-Za-z0-9+/]{30,}={0,2})',r'\\1<REDACTED>',s)
+                          out.append(f'{p}:{n+1}:{s}')
+          print('APP_AUTH_CADDY_MATCHES_BEGIN')
+          print('\\n'.join(dict.fromkeys(out)) if out else 'NO_MATCHING_CADDY_DIRECTIVES')
+          print('APP_AUTH_CADDY_MATCHES_END')
+          PY
+          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo APP_AUTH_CADDY_VALID=true || echo APP_AUTH_CADDY_VALID=false
+          """
+          q=c.run_command(m.RunCommandRequest(region_id=region,instance_id=instance,
+              name="zl-app-auth-readonly-inspection",type="RunShellScript",
+              command_content=cmd,working_user="root",timeout=120))
+          iid=q.body.invoke_id
+          if not iid:
+              print("APP_AUTH_INSPECT=NO_INVOCATION_ID");sys.exit(4)
+          print("APP_AUTH_INSPECT_INVOKE_SUBMITTED=true",flush=True)
+          for _ in range(30):
+              time.sleep(4)
+              z=c.describe_invocation_result(m.DescribeInvocationResultRequest(
+                  region_id=region,instance_id=instance,invoke_id=iid))
+              inv=z.body.invocation_result
+              if not inv: continue
+              status=str(inv.invocation_status)
+              if status not in ("Success","Failed","Aborted","ExecutionTimeout","ExitCodeNonzero",
+                                "ClientNotRunning","InstanceNotRunning"):
+                  continue
+              raw=inv.output or ""
+              try:
+                  if re.fullmatch(r"[A-Za-z0-9+/=\\s]+",raw) and len(raw.strip())%4==0:
+                      raw=base64.b64decode(raw,validate=True).decode("utf-8","replace")
+              except Exception: pass
+              print("APP_AUTH_REMOTE_COMMAND_STATUS="+status)
+              print("APP_AUTH_REMOTE_EXIT_CODE="+str(inv.exit_code))
+              print(raw[-9000:])
+              if status!="Success" or int(inv.exit_code or 0)!=0:sys.exit(5)
+              break
+          else:
+              print("APP_AUTH_INSPECT=REMOTE_RESULT_TIMEOUT");sys.exit(6)
+          PY
