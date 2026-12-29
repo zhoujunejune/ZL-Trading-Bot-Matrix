@@ -61,30 +61,9 @@ jobs:
           if not installed:
               print("APP_AUTH_INSPECT_BLOCKED=CLOUD_ASSISTANT_NOT_ACTIVE",flush=True)
               sys.exit(3)
-          cmd=r"""#!/usr/bin/env bash
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          files=[Path('/etc/caddy/Caddyfile')]
-          out=[]
-          for p in files:
-              if not p.is_file(): continue
-              lines=p.read_text(errors='replace').splitlines()
-              for i,line in enumerate(lines):
-                  if re.search(r'prediction\\.47-237-135-203|basic_auth|basicauth|handle_path /app|handle /app|route /app',line,re.I):
-                      lo=max(0,i-2);hi=min(len(lines),i+5)
-                      for n in range(lo,hi):
-                          s=lines[n]
-                          s=re.sub(r'(\\S+\\s+)(\\$2[aby]\\$[^\\s}]+)',r'\\1<REDACTED>',s)
-                          s=re.sub(r'(\\S+\\s+)([A-Za-z0-9+/]{30,}={0,2})',r'\\1<REDACTED>',s)
-                          out.append(f'{p}:{n+1}:{s}')
-          print('APP_AUTH_CADDY_MATCHES_BEGIN')
-          print('\\n'.join(dict.fromkeys(out)) if out else 'NO_MATCHING_CADDY_DIRECTIVES')
-          print('APP_AUTH_CADDY_MATCHES_END')
-          PY
-          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo APP_AUTH_CADDY_VALID=true || echo APP_AUTH_CADDY_VALID=false
-          """
+          import shlex
+          remote_py = "from pathlib import Path; import re; p=Path('/etc/caddy/Caddyfile'); lines=p.read_text(errors='replace').splitlines() if p.is_file() else []; out=[]; [(out.append(f'{p}:{i+1}:{re.sub(r\"(\\\\S+\\\\s+)(\\\\$2[aby]\\\\$[^\\\\s}}]+)\",r\"\\\\1<REDACTED>\",re.sub(r\"(\\\\S+\\\\s+)([A-Za-z0-9+/]{30,}={0,2})\",r\"\\\\1<REDACTED>\",lines[i]))}')) for i,line in enumerate(lines) if re.search(r'prediction\\\\.47-237-135-203|basic_auth|basicauth|handle_path /app|handle /app|route /app',line,re.I)]; print('APP_AUTH_CADDY_MATCHES_BEGIN'); print('\\\\n'.join(out) if out else 'NO_MATCHING_CADDY_DIRECTIVES'); print('APP_AUTH_CADDY_MATCHES_END')"
+          cmd="set -euo pipefail; python3 -c "+shlex.quote(remote_py)+"; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo APP_AUTH_CADDY_VALID=true || echo APP_AUTH_CADDY_VALID=false"
           q=c.run_command(m.RunCommandRequest(region_id=region,instance_id=instance,
               name="zl-app-auth-readonly-inspection",type="RunShellScript",
               command_content=cmd,working_user="root",timeout=120))
