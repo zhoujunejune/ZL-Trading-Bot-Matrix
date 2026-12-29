@@ -35,7 +35,7 @@ jobs:
           from pathlib import Path
           # Compare only this isolated release against its immediate pre-fix parent.
           # Older unrelated Goofish workflow commits are already in that parent.
-          baseline='6fedec8edbd0333f9b63ce8c3cc8b9aa8611ed7e'
+          baseline='b6aefa1a7df3b9e3ac289ae029d0e11a7f2342d6'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
           allowed={'mobile-app/app.js','mobile-app/futures-paper-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
