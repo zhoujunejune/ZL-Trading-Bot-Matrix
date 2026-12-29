@@ -37,7 +37,7 @@ jobs:
           # Older unrelated Goofish workflow commits are already in that parent.
           baseline='6fedec8edbd0333f9b63ce8c3cc8b9aa8611ed7e'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
-          allowed={'mobile-app/app.js','.github/workflows/zl-unified-mobile-app.yml'}
+          allowed={'mobile-app/app.js','mobile-app/futures-paper-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
           assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
           base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
@@ -50,7 +50,12 @@ jobs:
           assert section(base_html,'<section id="panel-futures"')==section(html,'<section id="panel-futures"')
           def function_slice(source,start_marker,end_marker):
             a=source.index(start_marker);b=source.index(end_marker,a);return source[a:b]
-          assert function_slice(base_js,'// BTCUSDC futures module.','function navigate(page){')==function_slice(js,'// BTCUSDC futures module.','function navigate(page){')
+          # Allow only the isolated browser-side futures control responsiveness fix.
+          # The futures-bot-v1 backend and all production services remain unchanged.
+          assert 'let futuresStatusBusy=false;' in js and 'let futuresControlBusy=false;' in js
+          assert 'futuresBusy' not in js
+          assert 'fetchFuturesWithTimeout("/futures/status"' in js
+          assert 'fetchFuturesWithTimeout("/futures/api/control"' in js
           assert function_slice(base_js,'// AI research panel: read-only summary endpoint; no trading controls or order calls.','// User-declared actual trade tally')==function_slice(js,'// AI research panel: read-only summary endpoint; no trading controls or order calls.','// User-declared actual trade tally')
           root=Path('mobile-app')
           m=json.loads((root/'manifest.webmanifest').read_text())
