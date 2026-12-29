@@ -40,8 +40,8 @@ test("real trading requires explicit confirmation; automatic consecutive-loss lo
   assert.ok(js.includes('s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit)'));
   assert.ok(js.includes('lossLimit===null?"不启用自动止损次数锁定"'));
   assert.ok(!js.includes('Number(s.dailyStopLossLimit)||10'));
-  assert.ok(js.includes('liveOn.disabled=futuresBusy||!liveReady||s.liveHalted===true||s.halted===true||liveEnabled'));
-  assert.ok(js.includes('liveOff.disabled=futuresBusy||!liveReady||!liveEnabled'));
+  assert.ok(js.includes('liveOn.disabled=futuresControlBusy||!liveReady||s.liveHalted===true||s.halted===true||liveEnabled'));
+  assert.ok(js.includes('liveOff.disabled=futuresControlBusy||!liveReady||!liveEnabled'));
 });
 
 test("signal direction and current strategy panel remain available",()=>{
@@ -206,4 +206,15 @@ test("AI research panel is available in the mobile app and remains read-only",()
   assert.ok(js.includes('function refreshAiResearch()'));
   assert.ok(js.includes('APP_VERSION="1.11.0"'));
   assert.ok(html.includes("AI 不会开仓、补仓、平仓"));
+});
+
+
+test("futures status polling cannot lock out live controls and all control requests have timeouts",()=>{
+  assert.ok(js.includes("let futuresStatusBusy=false;"));
+  assert.ok(js.includes("let futuresControlBusy=false;"));
+  assert.ok(js.includes("liveOn.disabled=futuresControlBusy||!liveReady"));
+  assert.ok(js.includes("liveOff.disabled=futuresControlBusy||!liveReady"));
+  assert.ok(js.includes("fetchFuturesWithTimeout(\"/futures/status\""));
+  assert.ok(js.includes("fetchFuturesWithTimeout(\"/futures/api/control\""));
+  assert.ok(js.includes("实盘开关请求超时，操作结果未确认"));
 });
