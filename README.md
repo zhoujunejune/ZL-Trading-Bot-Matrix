@@ -49,6 +49,14 @@
 | `audit/`、`docs/`、`scripts/` | 审计记录、项目文档和辅助脚本 |
 | `.github/workflows/` | 自动化测试、检查、只读验收及受控部署工作流 |
 
+## 永续机器人唯一说明文档
+
+BTCUSDC 永续合约的当前策略版本、代码模块、周期职责、补仓/止盈规则、部署隔离和历史验收证据，统一维护在 [`docs/BTCUSDC_PERPETUAL_SOURCE_OF_TRUTH.md`](docs/BTCUSDC_PERPETUAL_SOURCE_OF_TRUTH.md)。
+
+维护永续机器人时，优先以该文档指向的生产维护分支、后端 `STRATEGY_VERSION`、部署 Commit SHA 和当次只读运行验收为准。不要把前端应用版本、旧诊断字段或历史交接文件当作当前策略版本。该文档与实时服务器状态分开：历史验收不能替代最新生产核验。
+
+---
+
 ## 当前重点：BTCUSDC 永续合约机器人
 
 当前持续维护的重点之一是 BTCUSDC 永续合约机器人。相关策略和运行逻辑位于 `futures-bot-v1/`，移动端界面位于 `mobile-app/` 与 `android-app/`。
