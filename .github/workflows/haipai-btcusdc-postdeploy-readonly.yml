@@ -344,3 +344,5 @@ jobs:
 # 2026-12-31 source-of-truth refresh: read-only production snapshot; no service or exchange writes.
 
 # 2026-12-31 follow-up: refresh live-switch state before immutable release migration.
+
+# Post-immutable-release acceptance trigger 2026-12-31; read-only Binance and runtime verification.
