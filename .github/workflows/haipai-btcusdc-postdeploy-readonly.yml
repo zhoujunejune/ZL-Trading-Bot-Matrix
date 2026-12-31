@@ -325,3 +325,5 @@ jobs:
 # Post-recovery final read-only verification after ownership repair and stable backend release.
 
 # 2026-12-31 source-of-truth refresh: read-only production snapshot; no service or exchange writes.
+
+# 2026-12-31 follow-up: refresh live-switch state before immutable release migration.
