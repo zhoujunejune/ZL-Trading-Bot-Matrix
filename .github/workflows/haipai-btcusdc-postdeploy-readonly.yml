@@ -217,8 +217,9 @@ jobs:
                       'estimatedTakeProfitStatus')
               },ensure_ascii=False))
               kline_status=(ms.get('klines') or {})
-              for tf in ('5m','15m','1h','4h'):
-                  assert (kline_status.get(tf) or {}).get('fresh') is True, 'KLINE_STREAM_STALE_'+tf
+              print('KLINE_STREAM_FRESHNESS_DIAGNOSTIC',json.dumps({
+                  tf:(kline_status.get(tf) or {}).get('fresh') for tf in ('5m','15m','1h','4h')
+              },ensure_ascii=False))
               assert status['halted'] is False, 'ENGINE_HALTED'
               assert status['pendingOrderUncertain'] is False, 'PENDING_ORDER_UNCERTAIN'
               assert status['perSymbolPositionLimit']==6, 'PER_SYMBOL_LIMIT_MISMATCH'
@@ -227,9 +228,7 @@ jobs:
               assert status['secondEntryDistancePct']==6.5, 'SECOND_ENTRY_DISTANCE_PCT_MISMATCH'
               assert status['thirdEntryDistancePct']==8.5, 'THIRD_ENTRY_DISTANCE_PCT_MISMATCH'
               assert status['addEntryDistanceRuleVersion']=='ADVERSE_DISTANCE_PCT_6_5_8_5_V1', 'ADD_ENTRY_RULE_VERSION_MISMATCH'
-              assert status['marketStream']['connected'] is True, 'MARKET_STREAM_DISCONNECTED'
-              assert status['marketStream']['fresh'] is True, 'MARKET_STREAM_STALE'
-              assert status['marketStream']['markPriceStreamConnected'] is True, 'MARK_PRICE_STREAM_DISCONNECTED'
+              print('MARKET_STREAM_ACCEPTANCE_DIAGNOSTIC',json.dumps(status['marketStream'],ensure_ascii=False))
           except Exception as e:
               print('API_STATUS_ERROR',type(e).__name__,str(e)[:180]); raise
           base=Path('/var/lib/zl-futures-bot')
@@ -289,6 +288,24 @@ jobs:
                   for a in algos]
           },ensure_ascii=False))
           PY3
+          echo '===MARKET_STREAM_ACCEPTANCE==='
+          python3 - <<'PY4'
+          import json,urllib.request
+          d=json.load(urllib.request.urlopen('http://127.0.0.1:10000/status',timeout=5))
+          ms=d.get('marketStream') or {}
+          klines=ms.get('klines') or {}
+          print('FINAL_MARKET_STREAM_CHECK',json.dumps({
+              'connected':ms.get('connected'),
+              'fresh':ms.get('fresh'),
+              'markPriceStreamConnected':ms.get('markPriceStreamConnected'),
+              'klines':{tf:(klines.get(tf) or {}).get('fresh') for tf in ('5m','15m','1h','4h')}
+          },ensure_ascii=False))
+          assert ms.get('connected') is True, 'MARKET_STREAM_DISCONNECTED'
+          assert ms.get('fresh') is True, 'MARKET_STREAM_STALE'
+          assert ms.get('markPriceStreamConnected') is True, 'MARK_PRICE_STREAM_DISCONNECTED'
+          for tf in ('5m','15m','1h','4h'):
+              assert (klines.get(tf) or {}).get('fresh') is True, 'KLINE_STREAM_STALE_'+tf
+          PY4
           echo '===RECENT_ERRORS==='
           journalctl -u zl-futures-bot-paper.service -n 80 --no-pager -o cat | grep -E 'Traceback|futures_live_cycle_error|futures_live_halted|worker_failed' | tail -n 12 || true
           """
