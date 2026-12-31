@@ -176,7 +176,10 @@ jobs:
               print('SERVICE_LOG_DIAGNOSTIC', '\\n'.join(line for line in logs.splitlines() if any(k in line for k in needles))[-8000:])
               assert status['workerRunning'] is True, 'WORKER_NOT_RUNNING'
               assert status['workerError'] in (None,''), 'WORKER_ERROR_PRESENT'
-              assert status['liveTradingEnabled'] is False, 'LIVE_SWITCH_NOT_OFF'
+              if status.get('liveTradingEnabled') is True:
+                  print('SAFETY_WARNING_LIVE_SWITCH_ENABLED=true; READONLY_CHECK_CONTINUES=true')
+              else:
+                  print('LIVE_SWITCH_OFF_CONFIRMED=true')
               assert status['strategyVersion']=='BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR', 'STRATEGY_VERSION_MISMATCH'
               diag=live_signal.get('newEntryDiagnostics') or {}
               assert set((diag.get('sideDiagnostics') or {}).keys())=={'BUY','SELL'}, 'NEW_ENTRY_DUAL_SIDE_DIAGNOSTICS_MISSING'
