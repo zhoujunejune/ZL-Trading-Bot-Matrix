@@ -66,7 +66,7 @@ test("live panel accurately displays structural TP-only and preserves manual sto
   assert.ok(html.includes("每日亏损锁定"));
   assert.ok(html.includes("不启用"));
   assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
-  assert.ok(js.includes('V4.2趋势优先双向新开仓'));
+  assert.ok(js.includes('V4.3趋势优先双向短线'));
   assert.ok(js.includes('补仓独立判断，距离门槛6.5%/8.5%'));
 });
 
@@ -93,8 +93,9 @@ test("live panel diagnostics show V4 dual-side timeframes and the 0.7% notional 
   for(const label of ["4小时趋势背景（不作反向否决）","1小时结构背景（不作硬门槛）","15分钟多空入场形态","5分钟多空方向确认"])
     assert.ok(html.includes(label),label);
   assert.ok(js.includes('checks["5分钟辅助确认"]??checks["5分钟入场触发"]'));
-  assert.ok(js.includes("FUTURES_V4_2_STRATEGY_VERSION"));
-  assert.ok(js.includes("BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR"));
+  assert.ok(js.includes("FUTURES_V4_3_STRATEGY_VERSION"));
+  assert.ok(js.includes("BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR"));
+  assert.ok(js.includes("FUTURES_V4_2_STRATEGY_VERSION")); // Legacy API compatibility label remains recognized.
   assert.ok(js.includes("FIVE_MINUTE_PULLBACK"));
   assert.ok(js.includes("scan.klineCount") && js.includes("scan.requiredKlines"));
 });
@@ -150,7 +151,7 @@ test("futures app exposes per-direction add-entry monitoring and trigger history
     assert.ok(js.includes(field),field);
   for(const label of ["等待价格距离","等待策略信号","补仓条件满足","价格距离条件","同向策略信号"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.11.0"'));
+  assert.ok(js.includes('APP_VERSION="1.11.1"'));
   assert.ok(js.includes('m.activation.requiredDistancePct'));
   assert.ok(js.includes('m.activation.distancePct'));
 });
@@ -170,7 +171,7 @@ test("add-entry monitor displays backend eligibility and trigger history",()=>{
 test("add-entry V2 UI shows ATR reference, signal age and execution lifecycle history",()=>{
   for(const label of ["1小时ATR参考","当前偏离/ATR","信号年龄","距离与同向信号均满足","补仓真实成交","补仓执行异常"])
     assert.ok(js.includes(label),label);
-  assert.ok(js.includes('APP_VERSION="1.11.0"'));
+  assert.ok(js.includes('APP_VERSION="1.11.1"'));
 });
 
 
@@ -204,7 +205,7 @@ test("AI research panel is available in the mobile app and remains read-only",()
   assert.ok(html.includes("AI 研究"));
   assert.ok(js.includes('fetch("/futures/api/ai-memory"'));
   assert.ok(js.includes('function refreshAiResearch()'));
-  assert.ok(js.includes('APP_VERSION="1.11.0"'));
+  assert.ok(js.includes('APP_VERSION="1.11.1"'));
   assert.ok(html.includes("AI 不会开仓、补仓、平仓"));
 });
 

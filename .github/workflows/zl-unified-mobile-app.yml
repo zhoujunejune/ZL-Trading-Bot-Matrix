@@ -37,7 +37,7 @@ jobs:
           # Older unrelated Goofish workflow commits are already in that parent.
           baseline='b6aefa1a7df3b9e3ac289ae029d0e11a7f2342d6'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
-          allowed={'mobile-app/app.js','mobile-app/futures-paper-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
+          allowed={'README.md','docs/BTCUSDC_PERPETUAL_SOURCE_OF_TRUTH.md','mobile-app/app.js','mobile-app/futures-paper-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
           assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
           base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
@@ -83,10 +83,10 @@ jobs:
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
           assert '/guardian/api/status' not in js and 'guardianOnline' not in js
-          assert 'APP_VERSION="1.11.0"' in js
+          assert 'APP_VERSION="1.11.1"' in js
           assert 'futuresPriceLocation' in html and 'futuresMicroTiming1m' in html
           assert 'futuresMicroPullbackPath' in html
-          assert 'BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR' in js
+          assert 'BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR' in js
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
           for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','currentAdverseDistancePct','requiredDistancePct','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'): 
