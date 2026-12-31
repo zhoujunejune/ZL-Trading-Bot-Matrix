@@ -168,7 +168,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 ### 当前状态边界
 
-### 2026-12-31 当前生产快照（只读核验成功）
+### 2026-12-31 06:55 UTC 历史生产快照（已被 07:16 UTC 最新验收覆盖）
 
 核验时间：2026-12-31 06:55 UTC 左右。来源：GitHub Actions 只读工作流 run `52919319166`，job `163835342766`；阿里云 SWAS 实例 `bc690db99d43448ea0aed4b55547aafc`；本次仅执行 systemd/API/本地状态/Binance GET 读取。
 
@@ -190,7 +190,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 | 当前每笔保证金 | `7.5 USDC`（实时 sizing 文件值，不是历史 5 USDC） |
 | 账户模式 | Binance HEDGE 双向持仓 + CROSS 全仓，杠杆 30x |
 
-**实盘开关当前为 ON。** 本次只读核验没有切换它；未发送新订单、未修改或取消任何委托、未调整仓位，也未重启服务。
+**在 06:55 UTC 的历史快照时，实盘开关为 ON。** 该快照已被第 10 节 07:16 UTC 的发布后只读验收覆盖；最新验收确认实盘开关 OFF、后端已切换到不可变 Release。
 
 #### Binance 真实仓位与止盈委托
 
@@ -225,7 +225,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 | 后端 `entryModel` / `entryStrategyMode` | 仍含 V4.2 字符串 | 作为 API 兼容字段单独评估，修改时同步 API、测试和验收脚本 |
 | `futures-bot-v1/README.md` | 文档仍描述旧 Micro Scalper V2、30m/3m 规则、paper/实验性配置，与当前 V4.3 TP_ONLY 主路径冲突 | 本文作为当前主策略说明；旧 README 暂不作为生产依据，后续应安排安全更新 |
 | 历史 V5.7 说法 | 与当前主路径代码命名不一致 | 不用 V5.7 指代当前生产策略 |
-| 运行时状态 / 发布追溯 | 2026-12-31 只读核验成功：服务 active、策略 V4.3、HEDGE/CROSS/30x、两方向仓位和止盈单已与 Binance 对齐；实盘开关 ON、单笔保证金 7.5 USDC。活动目录 `/opt/zl-futures-bot/src` 无 Git 元数据，运行 Commit SHA 未能证明 | 运行状态以最新只读快照为准；将 `/src` 与不可变 releases 目录的 SHA 追溯问题列为单独运维任务。未授权前不切换目录或重启 |
+| 运行时状态 / 发布追溯 | 06:55 UTC 历史快照仍指向 `/opt/zl-futures-bot/src`，实盘开关 ON，无法证明运行 SHA；该状态已于 07:14 UTC 通过安全发布迁移为不可变 Release，并于 07:16 UTC 只读复核成功。最新状态详见第 10 节 | 最新 systemd WorkingDirectory、Release SHA、策略 API、行情流、实盘开关和 Binance 订单均已验证；不能继续引用旧 `/src` 状态作为当前状态 |
 
 ## 8. 后续修改的标准流程
 
@@ -243,4 +243,60 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 本次整理的代码审阅基线为 `da826fccffd3a2f2f7570b6501ab05379ec1679c`；文档整理提交为 `d628717` / `9bf21af`，PWA 版本统一提交为 `1401b865`，旧 App 版本测试修正及静态发布提交为 `df7946b`，部署证据补充提交为 `25c279c` / `f2ebabf`，只读核验脚本修正提交为 `57b5509` / `4ef5878`；2026-12-31 最新只读生产核验 workflow run 为 `52919319166`（成功）。
 
-本次修改包含项目说明文档、PWA 策略版本标签/说明文案、前端回归断言、静态发布工作流允许变更清单，以及只读生产核验脚本的兼容性修正。没有修改永续策略算法、补仓参数、止盈止损逻辑、保证金/杠杆配置、服务器配置、Caddy、systemd、实盘开关、持仓或交易所订单；没有触发后端部署或重启永续服务。PWA 静态发布只写静态 App 文件，不操作永续服务。2026-12-31 生产核验通过只读命令读取服务/API/本地账本/Binance GET 数据；实盘开关保持 ON（revision 1216），没有执行任何账户或订单写操作。
+本段记录的是此前文档/PWA整理阶段，不包含后续的后端 Release 迁移。最新部署及复核结果以第 10 节为准。
+
+
+## 10. 2026-12-31 不可变 Release 部署与最终生产验收（最新状态）
+
+**验收结论：后端 Release 部署成功，部署后只读验收成功。** 本节为当前最新生产状态，覆盖第 6 节 06:55 UTC 历史快照及第 7 节中引用旧 `/src` 运行目录的记录。
+
+### 10.1 发布证据
+
+| 项目 | 结果 |
+|---|---|
+| 后端安全部署 workflow | run `52921416653`，成功 |
+| 后端单元测试 workflow | run `52921416668`，成功 |
+| 后端部署 Commit / Release SHA | `94d013d80844d01be4e767a09792dc2353fe8465` |
+| 不可变 Release 目录 | `/opt/zl-futures-bot/releases/94d013d80844d01be4e767a09792dc2353fe8465` |
+| 安装结果 | `DEPLOY_STATUS=Success`、`DEPLOY_EXIT_CODE=0`、`INSTALL_OK` |
+| 生产验证 | `PRODUCTION_RELEASE_SHA_VERIFIED=true`、策略 ID 匹配、服务和 API 验证成功 |
+| 部署后只读验收 | run `52921962870`，job `163843970437`，`READONLY_VERIFY_STATUS Success EXIT 0` |
+
+部署流程仅将 systemd 工作目录切换到上述不可变 Release；没有更改策略算法、入场或补仓规则、杠杆、保证金 sizing、止盈止损逻辑、Caddy 或 Event10。前端 PWA 仍为 1.11.1，先前静态发布记录见第 6 节。
+
+### 10.2 最新运行时状态（07:16 UTC）
+
+| 核验项 | 最新结果 |
+|---|---|
+| systemd 服务 | `zl-futures-bot-paper.service` active；部署脚本验证服务 active、WorkingDirectory 与 Release SHA 完全匹配 |
+| 运行目录 | `/opt/zl-futures-bot/releases/94d013d80844d01be4e767a09792dc2353fe8465` |
+| 运行 Commit SHA | `94d013d80844d01be4e767a09792dc2353fe8465`，部署脚本校验通过 |
+| API 策略版本 | `BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR` |
+| Worker / halt / pending | Worker 正常；`halted=false`；`pendingOrderUncertain=false`；本地账本 `pending=false` |
+| 实盘开关 | **OFF**，`liveTradingEnabled=false`，revision `1218` |
+| 每笔保证金 | `7.5 USDC`（保留原 sizing 设置） |
+| 账户模式 | HEDGE 双向持仓、CROSS 全仓、30x |
+| 行情流 | Market WebSocket connected/fresh；Mark Price WebSocket connected；5m/15m/1h/4h K 线均 fresh |
+| 补仓规则 | 第二笔 6.5%、第三笔 8.5%；未改动 |
+
+### 10.3 部署后 Binance 持仓与委托核对
+
+以下数据来自部署后的 Binance 只读接口，并与本地 TP_ONLY 持仓账本一致：
+
+| 方向 | 持仓数量 | 开仓均价 | 入场笔数 | 机器人止盈委托 |
+|---|---:|---:|---:|---|
+| LONG | 0.004 BTC | 51,429.0 | 1/3 | algoId `2000001982952652`，SELL TAKE_PROFIT_MARKET，触发价 51,861.4，数量 0.004，状态 NEW |
+| SHORT | -0.012 BTC | 47,522.1 | 3/3 | algoId `2000001952627916`，BUY TAKE_PROFIT_MARKET，触发价 47,123.1，数量 0.012，状态 NEW |
+
+- Binance 返回 `dualSidePosition=true`；positionRisk 显示两方向均为 30x、cross、isolated=false。
+- 普通挂单数量 0；条件算法单共 2 笔，均为上述机器人自有止盈单。止盈单 algoId、方向、数量和触发价与本地账本匹配。
+- 本地账本：SHORT `entryCount=3`、LONG `entryCount=1`；`halt=false`、`pending=false`。
+- 部署前后核验到的持仓数量、均价及止盈算法单 ID/触发价/数量保持一致；没有证据显示本次服务重启改变了这些持仓或止盈单。
+- 机器人仍为 TP_ONLY：机器人管理自己的止盈，不创建、修改或取消用户手动止损单；本次发布未修改相关代码。
+
+### 10.4 最终边界
+
+- **永续后端：已部署并完成最终验收。**
+- **实盘：保持关闭。** 本次没有重新开启实盘开关，也没有发送新开仓订单。
+- **前端：** PWA 版本 1.11.1 的静态发布此前已完成；Event10 API 502 属于另一个隔离模块，本次没有对其进行修改或恢复承诺。
+- 后续任何策略变更、重新开启实盘、修改手动止损或改变保证金配置，都必须作为独立授权操作处理。
