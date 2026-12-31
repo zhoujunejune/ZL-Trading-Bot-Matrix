@@ -47,33 +47,33 @@ jobs:
           systemctl show zl-futures-bot-paper.service -p ActiveState -p SubState -p ExecMainStatus -p ExecMainPID -p WorkingDirectory --no-pager
           WD="$(systemctl show zl-futures-bot-paper.service -p WorkingDirectory --value)"
           echo "===RUNNING_RELEASE==="
-          if git -C "$WD" rev-parse HEAD 2>/dev/null; then
-  echo 'RUNNING_SOURCE_GIT_SHA_AVAILABLE=true'
-else
-  echo 'RUNNING_SOURCE_GIT_SHA=UNAVAILABLE_NO_GIT_METADATA'
-  echo "WORKING_DIRECTORY_REALPATH=$(readlink -f "$WD" || true)"
-  echo 'RELEASE_DIRECTORIES='
-  if [ -d /opt/zl-futures-bot/releases ]; then
-    find /opt/zl-futures-bot/releases -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
-  else
-    echo 'releases directory not present'
-  fi
-  echo 'ACTIVE_SOURCE_LAYOUT='
-  ls -la "$WD" | head -n 35 || true
-  python3 - "$WD" <<'PY_RELEASE'
-from pathlib import Path
-import hashlib, re, sys
-root=Path(sys.argv[1])
-for path in (root/'futures-bot-v1/mtf_strategy.py', root/'mtf_strategy.py'):
-    if path.is_file():
-        raw=path.read_bytes()
-        source=raw.decode('utf-8','replace')
-        match=re.search(r'^STRATEGY_VERSION\s*=\s*["\']([^"\']+)',source,re.M)
-        print('ACTIVE_STRATEGY_SOURCE',str(path),
-              match.group(1) if match else 'NOT_FOUND',
-              'SHA256',hashlib.sha256(raw).hexdigest())
-PY_RELEASE
-fi
+          if ACTIVE_SHA="$(git -C "$WD" rev-parse HEAD 2>/dev/null)"; then
+            echo "RUNNING_SOURCE_GIT_SHA=$ACTIVE_SHA"
+            echo "RUNNING_SOURCE_GIT_SHA_AVAILABLE=true"
+          else
+            echo "RUNNING_SOURCE_GIT_SHA=UNAVAILABLE_NO_GIT_METADATA"
+            printf "WORKING_DIRECTORY_REALPATH=%s\n" "$(readlink -f "$WD" || true)"
+            echo "RELEASE_DIRECTORIES="
+            if [ -d /opt/zl-futures-bot/releases ]; then
+              find /opt/zl-futures-bot/releases -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort
+            else
+              echo "releases directory not present"
+            fi
+            echo "ACTIVE_SOURCE_LAYOUT="
+            ls -la "$WD" | head -n 35 || true
+            python3 - "$WD" <<PY_RELEASE
+          from pathlib import Path
+          import hashlib, sys
+          root=Path(sys.argv[1])
+          for path in (root/"futures-bot-v1/mtf_strategy.py", root/"mtf_strategy.py"):
+              if path.is_file():
+                  raw=path.read_bytes()
+                  source=raw.decode("utf-8","replace")
+                  line=next((item for item in source.splitlines() if item.startswith("STRATEGY_VERSION")), "")
+                  value=line.split("=",1)[1].strip().strip(chr(39)+chr(34)) if "=" in line else "NOT_FOUND"
+                  print("ACTIVE_STRATEGY_SOURCE",str(path),value,"SHA256",hashlib.sha256(raw).hexdigest())
+          PY_RELEASE
+          fi
           PID="$(systemctl show zl-futures-bot-paper.service -p ExecMainPID --value)"
           tr '\0' ' ' < "/proc/$PID/cmdline"; echo
           echo '===API_AND_PERSISTED_STATE==='
