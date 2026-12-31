@@ -13,14 +13,14 @@
 | 生产维护分支 | `hotfix/haipai-tp4130-production-20261212` |
 | 本次代码审阅基线 | `da826fccffd3a2f2f7570b6501ab05379ec1679c` |
 | 策略权威标识 | `BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR` |
-| 前端应用版本 | `1.11.0`（应用版本，不是策略版本） |
+| 前端应用版本 | `1.11.1`（应用版本，不是策略版本） |
 | 后端主要目录 | `futures-bot-v1/` |
 | PWA 前端目录 | `mobile-app/` |
 
 **以后只用上表区分版本：**
 
 - **Strategy Version**：以正在运行的后端 API `strategyVersion` 和 `futures-bot-v1/mtf_strategy.py` 中的 `STRATEGY_VERSION` 为准。
-- **App Version**：只表示前端 PWA 的应用迭代版本，例如 `1.11.0`。
+- **App Version**：只表示前端 PWA 的应用迭代版本，例如 `1.11.1`。
 - **Release SHA**：表示某次部署使用的不可变 Git Commit SHA。
 - **Runtime State**：以当次服务器只读状态接口和交易所只读数据为准，不从 README、前端文字或历史记录推断。
 
@@ -35,8 +35,8 @@
 | `mtf_strategy.py` 的 `STRATEGY_VERSION` | V4.3 完整策略 ID | **当前代码的权威策略版本** |
 | `mtf_strategy.py` 的 `entryModel` 诊断字段 | `V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_WITH_1M_AUXILIARY` | 历史模型描述/诊断字段，不应覆盖权威版本 ID |
 | `live_engine.py` 的 `entryStrategyMode` | `DUAL_SIDE_TREND_PRIORITY_V4_2` | API 兼容/诊断字段；当前验收工作流仍检查它，后续如改名必须同步 API、测试和验收脚本 |
-| `mobile-app/app.js` | `APP_VERSION="1.11.0"` | 前端应用版本 |
-| `mobile-app/app.js` 的 V4.2 常量和展示映射 | V4.2 | 前端遗留版本映射；对 V4.3 权威 ID 的显示映射尚未统一 |
+| `mobile-app/app.js` | `APP_VERSION="1.11.1"` | 前端应用版本 |
+| `mobile-app/app.js` 的版本映射 | V4.3 权威策略 ID 显示为“超短线双向V4.3（趋势优先）”；V4.2 ID 仅作为兼容映射 | App 1.11.1 已区分应用版本与策略版本 |
 | 历史交接文本 | V5.7 | 历史文档中的规则/版本称呼；本次核对的当前永续主执行路径并非 V5.7 |
 
 因此，不能通过把所有文字机械替换成 V4.3 来“统一”。当前策略权威 ID 是 V4.3；V4.2 仍作为诊断字段和旧前端映射残留。它们需要在一次明确安排的代码升级中统一，而不是混写或擅自改动生产交易代码。
@@ -173,7 +173,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 | 项目 | 现状 | 处理原则 |
 |---|---|---|
-| 前端 V4.2 显示映射 | 尚未映射到当前 V4.3 策略 ID | 后续单独安排 UI 版本清理，先补测试 |
+| 前端 V4.2 显示映射 | **已修复**：App 1.11.1 将当前 V4.3 策略 ID 显示为 V4.3，V4.2 保留兼容映射 | 已提交 UI 回归测试与静态发布工作流断言；静态发布最终状态以最新工作流验收为准 |
 | 后端 `entryModel` / `entryStrategyMode` | 仍含 V4.2 字符串 | 作为 API 兼容字段单独评估，修改时同步 API、测试和验收脚本 |
 | `futures-bot-v1/README.md` | 文档仍描述旧 Micro Scalper V2、30m/3m 规则、paper/实验性配置，与当前 V4.3 TP_ONLY 主路径冲突 | 本文作为当前主策略说明；旧 README 暂不作为生产依据，后续应安排安全更新 |
 | 历史 V5.7 说法 | 与当前主路径代码命名不一致 | 不用 V5.7 指代当前生产策略 |
@@ -193,6 +193,6 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 ## 9. 本次整理记录
 
-本次整理是**文档与项目口径统一**，审阅基线为 `da826fccffd3a2f2f7570b6501ab05379ec1679c`。
+本次整理的代码审阅基线为 `da826fccffd3a2f2f7570b6501ab05379ec1679c`；文档整理提交为 `d628717` / `9bf21af`，PWA 版本统一提交为 `1401b865`，旧 App 版本测试修正提交为 `df7946b`。
 
-本次没有修改策略代码、交易参数、前端运行逻辑、服务器配置、Caddy、systemd、实盘开关、持仓或交易所订单；没有触发后端部署或重启永续服务。
+本次修改包含项目说明文档、PWA 策略版本标签/说明文案、前端回归断言和静态发布工作流的允许变更清单。没有修改永续策略算法、补仓参数、止盈止损逻辑、保证金/杠杆配置、服务器配置、Caddy、systemd、实盘开关、持仓或交易所订单；没有触发后端部署或重启永续服务。PWA 静态发布只写静态 App 文件，不操作永续服务。
