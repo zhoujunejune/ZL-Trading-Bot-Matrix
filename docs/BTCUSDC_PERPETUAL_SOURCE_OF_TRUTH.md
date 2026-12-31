@@ -147,7 +147,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 ## 6. 最近一次可查的发布/验收证据
 
-> 以下是历史记录，不是 2026-12-31 的实时状态声明。
+> 2026-12-23 为历史部署/验收记录；2026-12-31 的实时只读生产快照见本节“2026-12-31 当前生产快照”。
 
 ### 后端
 
@@ -168,7 +168,54 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 ### 当前状态边界
 
-本次检查没有获得 2026-12-31 阿里云主机的实时 systemd 状态、当前运行目录/Commit SHA、最新 Binance 持仓和订单。因此，**当前服务器正在运行哪个 SHA、账户现在有无持仓、保证金金额、开关状态、行情是否新鲜，均应标记为“待当次只读核验”**。
+### 2026-12-31 当前生产快照（只读核验成功）
+
+核验时间：2026-12-31 06:55 UTC 左右。来源：GitHub Actions 只读工作流 run `52919319166`，job `163835342766`；阿里云 SWAS 实例 `bc690db99d43448ea0aed4b55547aafc`；本次仅执行 systemd/API/本地状态/Binance GET 读取。
+
+| 核验项 | 实际结果 |
+|---|---|
+| systemd 服务 | `zl-futures-bot-paper.service` 为 active，ExecMainStatus=0 |
+| 服务工作目录 | `/opt/zl-futures-bot/src` |
+| 进程入口 | `/opt/zl-futures-bot/venv/bin/python -u futures-bot-v1/serve.py` |
+| 运行 Commit SHA | **无法从活动目录确认**：`/opt/zl-futures-bot/src` 没有 Git 元数据；`git rev-parse` 不可用 |
+| 活动策略源文件 | `/opt/zl-futures-bot/src/futures-bot-v1/mtf_strategy.py` |
+| 活动策略标识 | V4.3 权威策略 ID，与 API `strategyVersion` 一致 |
+| 活动策略文件 SHA256 | `e08b0d7f7c1429029eac9f94f35d8b499eded114a9203ca092475448d1e247e7` |
+| API 模式 / Worker | `mode=live`、`workerRunning=true`、`workerError=null` |
+| 引擎状态 | `halted=false`、`pendingOrderUncertain=false` |
+| 实盘开关 | **ON**，`liveTradingEnabled=true`，控制 revision `1216` |
+| 行情 | Market WebSocket connected/fresh；Mark Price WebSocket connected |
+| 单方向 / 总笔数上限 | 每方向 3 笔、总计 6 笔 |
+| 补仓距离规则 | 第二笔 6.5%、第三笔 8.5%；规则 ID `ADVERSE_DISTANCE_PCT_6_5_8_5_V1` |
+| 当前每笔保证金 | `7.5 USDC`（实时 sizing 文件值，不是历史 5 USDC） |
+| 账户模式 | Binance HEDGE 双向持仓 + CROSS 全仓，杠杆 30x |
+
+**实盘开关当前为 ON。** 本次只读核验没有切换它；未发送新订单、未修改或取消任何委托、未调整仓位，也未重启服务。
+
+#### Binance 真实仓位与止盈委托
+
+| 方向 | 交易所持仓数量 | 开仓均价 | 实际成交笔数 | 止盈委托 |
+|---|---:|---:|---:|---|
+| LONG | 0.004 BTC | 51,429.0 | 1/3 | SELL `TAKE_PROFIT_MARKET`，触发价 51,861.4，数量 0.004，状态 NEW |
+| SHORT | -0.012 BTC | 47,522.1 | 3/3 | BUY `TAKE_PROFIT_MARKET`，触发价 47,123.1，数量 0.012，状态 NEW |
+
+- Binance 只读接口返回 `dualSidePosition=true`；positionRisk 显示 LONG 与 SHORT 均为 `leverage=30`、`marginType=cross`、`isolated=false`。
+- 普通挂单数量为 0；另有以上两笔止盈算法单。两笔止盈单的 algoId 与本地持仓账本记录一致。
+- 本地持仓账本与 Binance 的数量、均价、方向和止盈 algoId 一致；无 pending order。
+- 两个方向的止盈状态均由交易所确认。代码仍然是 TP_ONLY，机器人不管理止损。
+
+#### 当前信号快照
+
+- 新开仓扫描状态为 `WAIT`，当时没有有效新开仓候选；这是该次扫描时点，不代表之后持续没有信号。
+- 空头已有 3/3 笔，已达到方向上限；当时虽出现 SELL 补仓候选，但不能突破 3 笔上限。
+- 多头已有 1/3 笔；当时 BUY 补仓条件未通过。
+- 最近 80 条服务日志的指定错误关键词筛查没有输出匹配错误。只代表该检查窗口未发现这些关键词，不等于全历史零错误。
+
+#### 当前最重要的部署追溯问题
+
+当前 systemd 的 `WorkingDirectory=/opt/zl-futures-bot/src`，而代码中的安全部署器设计使用 `/opt/zl-futures-bot/releases/<commit SHA>` 不可变发布目录。活动 `src` 目录没有 `.git` 元数据，虽然活动源文件和 API 均确认策略为 V4.3，但无法证明正在运行的代码对应哪个 Git Commit SHA。
+
+这属于**发布来源可追溯性债务**，不代表当前策略 ID 错误或服务停止。后续应单独设计只读比对和安全迁移方案；在未明确授权前，不切换 WorkingDirectory、不切换 release、不运行后端部署、不重启服务。
 
 ## 7. 已发现的文档与版本债务
 
@@ -178,7 +225,7 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 | 后端 `entryModel` / `entryStrategyMode` | 仍含 V4.2 字符串 | 作为 API 兼容字段单独评估，修改时同步 API、测试和验收脚本 |
 | `futures-bot-v1/README.md` | 文档仍描述旧 Micro Scalper V2、30m/3m 规则、paper/实验性配置，与当前 V4.3 TP_ONLY 主路径冲突 | 本文作为当前主策略说明；旧 README 暂不作为生产依据，后续应安排安全更新 |
 | 历史 V5.7 说法 | 与当前主路径代码命名不一致 | 不用 V5.7 指代当前生产策略 |
-| 运行时状态 | 最近成功后端只读验收记录为 12 月 23 日 | 需要新一次只读核验，禁止从历史状态猜测 |
+| 运行时状态 / 发布追溯 | 2026-12-31 只读核验成功：服务 active、策略 V4.3、HEDGE/CROSS/30x、两方向仓位和止盈单已与 Binance 对齐；实盘开关 ON、单笔保证金 7.5 USDC。活动目录 `/opt/zl-futures-bot/src` 无 Git 元数据，运行 Commit SHA 未能证明 | 运行状态以最新只读快照为准；将 `/src` 与不可变 releases 目录的 SHA 追溯问题列为单独运维任务。未授权前不切换目录或重启 |
 
 ## 8. 后续修改的标准流程
 
@@ -194,6 +241,6 @@ BUY 和 SELL 分别评估，不以大周期单边趋势直接禁止另一方向�
 
 ## 9. 本次整理记录
 
-本次整理的代码审阅基线为 `da826fccffd3a2f2f7570b6501ab05379ec1679c`；文档整理提交为 `d628717` / `9bf21af`，PWA 版本统一提交为 `1401b865`，旧 App 版本测试修正及静态发布提交为 `df7946b`，本段部署证据补充提交为 `25c279c`。
+本次整理的代码审阅基线为 `da826fccffd3a2f2f7570b6501ab05379ec1679c`；文档整理提交为 `d628717` / `9bf21af`，PWA 版本统一提交为 `1401b865`，旧 App 版本测试修正及静态发布提交为 `df7946b`，部署证据补充提交为 `25c279c` / `f2ebabf`，只读核验脚本修正提交为 `57b5509` / `4ef5878`；2026-12-31 最新只读生产核验 workflow run 为 `52919319166`（成功）。
 
-本次修改包含项目说明文档、PWA 策略版本标签/说明文案、前端回归断言和静态发布工作流的允许变更清单。没有修改永续策略算法、补仓参数、止盈止损逻辑、保证金/杠杆配置、服务器配置、Caddy、systemd、实盘开关、持仓或交易所订单；没有触发后端部署或重启永续服务。PWA 静态发布只写静态 App 文件，不操作永续服务。
+本次修改包含项目说明文档、PWA 策略版本标签/说明文案、前端回归断言、静态发布工作流允许变更清单，以及只读生产核验脚本的兼容性修正。没有修改永续策略算法、补仓参数、止盈止损逻辑、保证金/杠杆配置、服务器配置、Caddy、systemd、实盘开关、持仓或交易所订单；没有触发后端部署或重启永续服务。PWA 静态发布只写静态 App 文件，不操作永续服务。2026-12-31 生产核验通过只读命令读取服务/API/本地账本/Binance GET 数据；实盘开关保持 ON（revision 1216），没有执行任何账户或订单写操作。
