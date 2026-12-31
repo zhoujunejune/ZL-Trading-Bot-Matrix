@@ -3,6 +3,7 @@
 Uses hardcoded target and audited command template; GH secrets never leave the
 runner. Source is checked out at this workflow run's immutable commit SHA.
 """
+# 2026-12-31: immutable-release deployment trigger; no trading behavior changed.
 import base64
 import os
 import re
