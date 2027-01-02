@@ -35,9 +35,9 @@ jobs:
           from pathlib import Path
           # Compare only this isolated release against its immediate pre-fix parent.
           # Older unrelated Goofish workflow commits are already in that parent.
-          baseline='a9109497e6966663c4eaa77ccbebc5ccfcfb281a'
+          baseline='b8de870a13a1ccf8b93ea5783e859d2e8d6b3caf'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
-          allowed={'mobile-app/app.js','mobile-app/index.html','mobile-app/futures-paper-ui.test.mjs','mobile-app/manual-real-trade-counter.test.mjs','.github/workflows/zl-unified-mobile-app.yml','.github/workflows/haipai-btcusdc-postdeploy-readonly.yml'}
+          allowed={'mobile-app/app.js','mobile-app/index.html','mobile-app/futures-paper-ui.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
           assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
           base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
@@ -164,6 +164,10 @@ jobs:
           base='https://prediction.47-237-135-203.sslip.io'
           checks=(
               ('/app/','id="panel-futures"'),
+              ('/app/','按最近5根已收盘15分钟K线结构计算'),
+              ('/app/','最低预估净利润按总持仓名义价值的0.6%计算'),
+              ('/app/','动态止盈策略版本（后台实时状态）'),
+              ('/app/app.js','BTCUSDC_TP_BALANCED_V2_0'),
               ('/app/','每个方向首笔开仓的保证金'),
               ('/app/','第二笔补仓按首笔金额的110%'),
               ('/app/','第三笔按120%'),

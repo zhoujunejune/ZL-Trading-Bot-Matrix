@@ -304,13 +304,13 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
     <div class="futures-check"><span>逆势短线反转通道（多空）</span><strong id="futuresReversalPath">等待数据</strong></div>
     <div class="futures-check"><span>短线结构突破通道（多空）</span><strong id="futuresBreakoutPath">等待数据</strong></div>
     <div class="futures-check"><span>5分钟回踩通道（多空）</span><strong id="futuresMicroPullbackPath">等待数据</strong></div>
-    <div class="futures-check"><span>1小时结构止盈（不参与方向判定）</span><strong id="futuresCheck1hTP">—</strong></div>
+    <div class="futures-check"><span>动态止盈策略版本（后台实时状态）</span><strong id="futuresCheck1hTP">等待后台版本</strong></div>
     <div class="futures-check"><span>补仓资格（独立模块）</span><strong id="futuresCheckAdd">—</strong></div>
    </div>
 <div class="kvline"><span class="label">近期价格位置（24小时区间）</span><span class="value" id="futuresPriceLocation">—</span></div>
    <div class="kvline"><span class="label">1分钟辅助定位（不作硬门槛）</span><span class="value" id="futuresMicroTiming1m">—</span></div>
    <div class="kvline"><span class="label">趋势均线参考（4h / 1h）</span><span class="value" id="futuresBollingerContext">—</span></div>
-   <div class="kvline"><span class="label">已确认摆动结构参考价（近12根1小时）</span><span class="value" id="futuresTargetPrice">—</span></div>
+   <div class="kvline"><span class="label">信号扫描参考结构价（仅供预览）</span><span class="value" id="futuresTargetPrice">—</span></div>
    <div class="kvline"><span class="label">预计止盈挂单价</span><span class="value" id="futuresEstimatedTp">—</span></div>
    <div class="kvline"><span class="label">预计止盈净利润</span><span class="value" id="futuresEstimatedNet">—</span></div>
    <p class="site-footnote" id="futuresTpEstimateStatus">预计值按当前价格、已保存保证金和交易所数量精度估算；成交后按真实均价与真实数量重算。</p>
@@ -359,12 +359,9 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="kvline"><span class="label">最大杠杆</span><span class="value" id="futuresLeverage">≤30x</span></div>
   <div class="kvline"><span class="label">新开仓保证金模式</span><span class="value" id="futuresMarginMode">全仓（CROSSED）</span></div>
   <div class="kvline"><span class="label">持仓数量上限</span><span class="value" id="futuresPositionLimit">多空各最多3笔（合计最多6笔）</span></div>
-  <div class="kvline"><span class="label">自动止盈 / 止损</span><span class="value" id="futuresRisk">1小时结构止盈，最低预估净利润为总持仓名义价值的0.7%，不设置止损</span></div>
-  <div class="kvline"><span class="label">每日亏损锁定</span><span class="value">不启用</span></div>
-  <div class="kvline"><span class="label">止损次数锁定</span><span class="value" id="futuresLossStreak">不启用（手动出场）</span></div>
+  <div class="kvline"><span class="label">自动止盈 / 止损</span><span class="value" id="futuresRisk">动态止盈 V2.0：最近5根已收盘15分钟K线结构；正常止盈最低预估净利润为总持仓名义价值的0.6%；30分钟首次复核、60分钟第二次复核，此后每根新15分钟收盘K线复核；止损由用户自行管理，机器人不创建或修改止损</span></div>
   <div class="kvline"><span class="label">今日开仓次数</span><span class="value" id="futuresDailyEntries">—</span></div>
-  <p class="site-footnote">每个方向首笔开仓按后台设置的保证金 × 服务器现有杠杆计算；同方向第二笔按首笔保证金的110%，第三笔按120%，多空分别锁定各自首笔基准。保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓使用V4.1五条独立通道：趋势延续、顺势回踩、逆势短线反转、短线结构突破、5分钟回踩；BUY与SELL独立扫描，4小时和1小时仅作背景，15分钟识别形态、5分钟确认，1分钟只辅助定位；成交后按已确认1小时结构止盈，并执行0.7%名义价值净利润底线；新开仓按最近12根已收盘1小时K线结构设置止盈
-，最低预估净利润为总持仓名义价值的0.7%；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
+  <p class="site-footnote">每个方向首笔开仓按后台设置的保证金 × 服务器现有杠杆计算；同方向第二笔按首笔保证金的110%，第三笔按120%，多空分别锁定各自首笔基准。保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓使用V4.1五条独立通道：趋势延续、顺势回踩、逆势短线反转、短线结构突破、5分钟回踩；BUY与SELL独立扫描，4小时和1小时仅作背景，15分钟识别形态、5分钟确认，1分钟只辅助定位。止盈策略为BTCUSDC止盈V2.0：按最近5根已收盘15分钟K线结构计算；正常止盈最低预估净利润按总持仓名义价值的0.6%计算；持仓30分钟首次复核、60分钟第二次复核，此后每根新15分钟收盘K线复核；结构转弱须连续两根已收盘15分钟K线确认。机器人只管理止盈，不创建、修改或取消用户止损单；止损由用户自行管理。0.6%是费用模型下的预估净利润底线，不代表保证盈利；资金费率、滑点、跳空等仍可能影响实际结果。订单状态核对和防重复提交仍保留。</p>
  </div>
  <div class="card">
   <div class="card-title">当前持仓 · 多空各最多3笔</div><p class="site-footnote">按多空方向显示真实成交加仓笔数（n/3），并展示交易所加权均价、数量、机器人止盈价、预计净利润及利润下限外移状态。旧仓未保存估算字段时会明确标注，不会用目标值冒充实际预估值。</p>
