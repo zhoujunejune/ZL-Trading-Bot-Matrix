@@ -1139,6 +1139,163 @@ def reconcile_uncertain_entry(api,pending,attempts=2,retry_delay=0.6):
             "reason":"Client order absent from direct query and order history; no fills, positions or open orders"}
 
 
+
+def _wait_for_exchange_position(api,symbol,position_side,attempts=4,retry_delay=0.35):
+    """Confirm a just-filled position with bounded retries; a delayed snapshot is not a global risk latch."""
+    last_error=None
+    for attempt in range(max(1,int(attempts))):
+        try:
+            rows=api.positions()
+            position=next((p for p in rows if p.get("symbol")==symbol
+                           and p.get("positionSide","BOTH")==position_side
+                           and abs(float(p.get("positionAmt") or 0))>0),None)
+            if position is not None:
+                return position
+        except Exception as exc:
+            last_error=type(exc).__name__+": "+str(exc)[:160]
+        if attempt+1<attempts:
+            time.sleep(max(0.0,float(retry_delay)))
+    bot.log("futures_entry_position_confirmation_deferred",
+            symbol=symbol,positionSide=position_side,attempts=max(1,int(attempts)),
+            lastError=last_error)
+    return None
+
+
+def _clear_resolved_pending_entry_halt(state,client_id,decision):
+    allowed={
+        "Uncertain market entry; reconciliation failed",
+        "Uncertain market entry; reconciliation remains inconclusive",
+        "Uncertain market entry after restart; reconciliation failed",
+        "Pending market order found or remains uncertain; manual review required",
+    }
+    reason=state.get("halt_reason")
+    if state.get("halt") and reason in allowed:
+        state["halt"]=False
+        state["halt_reason"]=None
+        audit=list(state.get("halt_recovery_audit") or [])
+        audit.append({"at":dt.datetime.now(dt.timezone.utc).isoformat(),
+            "action":"clear_resolved_pending_market_entry_latch",
+            "clientOrderId":client_id,"resolution":decision})
+        state["halt_recovery_audit"]=audit[-20:]
+
+
+def recover_pending_entry(api,state,hedge):
+    """Resolve one persisted market-order intent before allowing any later entry."""
+    pending=state.get("pending")
+    if not pending:
+        return "none"
+    if not isinstance(pending,dict):
+        raise RuntimeError("Pending market-entry ledger is invalid; entry scan remains quarantined")
+    resolution=reconcile_uncertain_entry(api,pending)
+    decision=resolution.get("decision")
+    client_id=pending.get("clientId")
+    if decision=="not_accepted":
+        state["pending"]=None
+        _clear_resolved_pending_entry_halt(state,client_id,decision)
+        persist(state)
+        bot.log("futures_pending_entry_confirmed_not_accepted",
+                clientOrderId=client_id,reason=resolution.get("reason"))
+        return "cleared"
+    if decision!="filled":
+        bot.log("futures_pending_entry_still_uncertain",
+                clientOrderId=client_id,reason=resolution.get("reason"))
+        return "waiting"
+
+    order=resolution.get("order") or {}
+    symbol=str(pending.get("symbol") or order.get("symbol") or "")
+    position_side=str(pending.get("positionSide") or "")
+    side=str(pending.get("side") or order.get("side") or
+             ("BUY" if position_side=="LONG" else "SELL" if position_side=="SHORT" else ""))
+    if not symbol or not position_side or side not in ("BUY","SELL"):
+        raise RuntimeError("Confirmed pending fill lacks symbol/direction metadata; entry scan remains quarantined")
+    position=_wait_for_exchange_position(api,symbol,position_side)
+    if position is None:
+        # Keep the intent durable. The next cycle re-queries the same client order ID;
+        # it must never submit a second market order while this one is unresolved.
+        return "waiting"
+
+    slot=position_key(symbol,position_side)
+    trade=state.setdefault("live_positions",{}).get(slot)
+    prior=trade is not None
+    order_id=order.get("orderId")
+    client_id=str(client_id or order.get("clientOrderId") or "")
+    executed=_finite_positive_float(order.get("executedQty"))
+    requested=_finite_positive_float(pending.get("requestedQty") or pending.get("qty"))
+    fill_qty=executed or requested or abs(float(position.get("positionAmt") or 0))
+    fill_price=(_finite_positive_float(order.get("avgPrice"))
+                or _finite_positive_float(pending.get("requestedPrice"))
+                or _finite_positive_float(position.get("entryPrice")) or 0.0)
+    entry_record={"orderId":order_id,"clientOrderId":client_id or None,
+        "qty":fill_qty,"price":fill_price,"atMs":int(time.time()*1000),
+        "sourceEventId":pending.get("sourceEventId"),
+        "strategyVersion":STRATEGY_VERSION,
+        "entryChannel":pending.get("entryChannel"),
+        "entryType":pending.get("entryType") or "NEW"}
+    if trade is None:
+        trade={"symbol":symbol,"side":side,"positionSide":position_side,
+            "qty":abs(float(position.get("positionAmt") or 0)),
+            "entry":float(position.get("entryPrice") or 0),
+            "stop":None,"tp":None,"target_structure":pending.get("targetStructure"),
+            "at":int(time.time()),"opened_at_ms":int(time.time()*1000),
+            "paper":False,"external":False,"entry_orders":[entry_record],
+            "entry_count":1,"algo_ids":[],"tp_algo_id":None,
+            "profit_plan":None,"exit_mode":"TP_ONLY"}
+    else:
+        entries=_entry_ledger(trade)
+        duplicate=any(
+            (order_id and str(row.get("orderId"))==str(order_id))
+            or (client_id and str(row.get("clientOrderId"))==client_id)
+            for row in entries
+        )
+        if not duplicate:
+            entries.append(entry_record)
+        trade["entry_orders"]=entries
+        trade["entry_count"]=len(entries)
+        trade["qty"]=abs(float(position.get("positionAmt") or 0))
+        trade["entry"]=float(position.get("entryPrice") or trade.get("entry") or 0)
+        trade["target_structure"]=pending.get("targetStructure") or trade.get("target_structure")
+        trade["external"]=False
+        trade["paper"]=False
+        trade["exit_mode"]="TP_ONLY"
+        trade.setdefault("algo_ids",[])
+    trade["tp_exchange_verified"]=False
+    state["live_positions"][slot]=trade
+    # Both the order fill and its aggregate exchange position are confirmed.
+    # Resolve the market-order intent before TP recovery; TP failures use only a
+    # direction-level entry quarantine and cannot latch the whole engine.
+    state["pending"]=None
+    _clear_resolved_pending_entry_halt(state,client_id,"filled")
+    persist(state)
+    try:
+        info=api.info().get(symbol)
+        if not info:
+            raise RuntimeError("Market filters unavailable while recovering confirmed entry")
+        target,structure=structural_take_profit(
+            api,trade,float(trade["entry"]),info,
+            preferred_structure=pending.get("targetStructure") or trade.get("target_structure"))
+        if prior:
+            aid=refresh_tp_only(api,trade,info,hedge,target)
+        else:
+            trade["tp"]=target
+            aid=install_tp_only(api,trade,info,hedge)
+        trade["tp"]=target if not trade.get("tp_reused_existing") else trade["tp"]
+        trade["target_structure"]=structure
+        trade["entry_count"]=entry_count(trade)
+        persist(state)
+        mark_tp_entry_verified(state,slot,trade,aid)
+        persist(state)
+    except Exception as exc:
+        mark_tp_entry_block(state,slot,trade,exc)
+        bot.log("futures_pending_entry_tp_recovery_failed_directionally",
+                symbol=symbol,positionSide=position_side,
+                errorClass=type(exc).__name__,error=str(exc)[:220],
+                globalHaltUnchanged=bool(state.get("halt")))
+    bot.log("futures_pending_entry_recovered",
+            symbol=symbol,positionSide=position_side,orderId=order_id,
+            entryCount=entry_count(trade),
+            tpExchangeVerified=trade.get("tp_exchange_verified") is True)
+    return "recovered"
+
 def dynamic_execution_levels(side, entry, reference_entry, reference_stop, target,
                             leverage=30.0, loss_fraction=0.25):
     """Rebase structural stop to confirmed fill, enforcing the existing risk ceiling."""
@@ -1207,7 +1364,7 @@ def enter(api,state,s,qty,info,hedge,leverage):
     # with -4067 while open orders exist, which used to latch the whole engine.
     # Keep the owner's current margin configuration untouched during entry.
     cid="ZLF_"+uuid.uuid4().hex[:22]
-    state["pending"]={"symbol":sym,"positionSide":pos_side,"clientId":cid,"at":int(time.time())}
+    state["pending"]={"symbol":sym,"positionSide":pos_side,"side":s["side"],"clientId":cid,"at":int(time.time()),"requestedQty":str(qty),"requestedPrice":float(s.get("execution_price") or s.get("price") or 0),"entryType":s.get("entry_type") or "NEW","targetStructure":s.get("targetStructure"),"entryChannel":s.get("entryChannel") or s.get("entry_channel") or s.get("setup")}
     persist(state)
     params={"symbol":sym,"side":s["side"],"type":"MARKET","quantity":str(qty),
             "newClientOrderId":cid,"newOrderRespType":"RESULT"}
@@ -1221,11 +1378,12 @@ def enter(api,state,s,qty,info,hedge,leverage):
         try:
             resolution=reconcile_uncertain_entry(api,state["pending"])
         except Exception as reconcile_exc:
-            halt(state,"Uncertain market entry; reconciliation failed")
-            bot.log("futures_live_entry_reconcile_failed",symbol=sym,clientOrderId=cid,
+            # Keep the pending client order ID as an entry quarantine. A transient
+            # reconciliation/API failure must not set the global risk latch.
+            bot.log("futures_live_entry_reconcile_deferred",symbol=sym,clientOrderId=cid,
                     submitErrorClass=type(submit_exc).__name__,submitError=str(submit_exc)[:180],
                     reconcileErrorClass=type(reconcile_exc).__name__,reconcileError=str(reconcile_exc)[:180])
-            raise RuntimeError("Market entry outcome remains uncertain; no retry permitted") from submit_exc
+            raise RuntimeError("Market entry outcome remains uncertain; pending order retained and new entries quarantined") from submit_exc
         if resolution["decision"]=="not_accepted":
             state["pending"]=None
             persist(state)
@@ -1239,16 +1397,16 @@ def enter(api,state,s,qty,info,hedge,leverage):
                     orderStatus=(order_result or {}).get("status"),
                     executedQty=(order_result or {}).get("executedQty"))
         else:
-            halt(state,"Uncertain market entry; reconciliation remains inconclusive")
             bot.log("futures_live_entry_reconciliation_inconclusive",symbol=sym,clientOrderId=cid,
                     submitErrorClass=type(submit_exc).__name__,submitError=str(submit_exc)[:180],
-                    reason=resolution.get("reason"))
-            raise RuntimeError("Market entry outcome remains uncertain; no retry permitted") from submit_exc
-    p=next((p for p in api.positions() if p.get("symbol")==sym and
-            p.get("positionSide","BOTH")==pos_side),None)
-    if not p or abs(float(p.get("positionAmt",0)))<=0:
-        halt(state,"Exchange did not confirm filled position")
-        raise RuntimeError("Entry status uncertain; manual reconciliation required")
+                    reason=resolution.get("reason"),globalHaltUnchanged=bool(state.get("halt")))
+            raise RuntimeError("Market entry outcome remains uncertain; pending order retained and new entries quarantined") from submit_exc
+    p=_wait_for_exchange_position(api,sym,pos_side)
+    if not p:
+        # The exchange may have filled while its position snapshot is delayed.
+        # Keep the pending client order ID and quarantine later entries; do not
+        # convert one stale read into a global runtime/risk latch.
+        raise RuntimeError("Entry fill is confirmed or unresolved, but position visibility is delayed; pending order retained for reconciliation")
     entry=float(p["entryPrice"])
     if TP_ONLY_MODE:
         actual_qty=abs(float(p["positionAmt"]))
@@ -1415,6 +1573,22 @@ def tick(api,state,hedge):
     if bot.KILL_FILE.exists():
         halt(state,"Kill file present")
         return
+    # A persisted market-order intent is a hard entry quarantine, not a global risk latch.
+    # Reconcile the same client ID first; no new/add order may be considered in this cycle.
+    if state.get("pending"):
+        try:
+            pending_result=recover_pending_entry(api,state,hedge)
+        except Exception as exc:
+            record_cycle_error(state,exc)
+            pending_result="waiting"
+        if pending_result!="none":
+            state["last_scan"]={"status":"WAIT",
+                "reason":("待确认市价单已确认并完成恢复" if pending_result=="recovered" else
+                          "存在未决市价单，正在按原 clientOrderId 对账；本轮禁止重复开仓/补仓"),
+                "pendingOrderUncertain":bool(state.get("pending")),
+                "updatedAt":int(time.time())}
+            persist(state)
+            return
     # Daily stop counter follows Shanghai calendar days; only its own daily latch auto-resets.
     today=dt.datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d")
     if state.get("day")!=today:
@@ -1811,33 +1985,25 @@ def main():
     api.server_time()
     state=load()
     if state.get("pending"):
-        live_control.save_enabled(False)
+        bot.log("futures_live_startup_pending_reconciliation_started",
+                clientOrderId=state["pending"].get("clientId"),
+                liveSwitchPreserved=True)
         try:
-            resolution=reconcile_uncertain_entry(api,state["pending"])
+            hedge_for_pending=str(api.call("GET","/fapi/v1/positionSide/dual",signed=True)
+                                  .get("dualSidePosition")).lower()=="true"
+            pending_result=recover_pending_entry(api,state,hedge_for_pending)
         except Exception as exc:
-            halt(state,"Uncertain market entry after restart; reconciliation failed")
-            bot.log("futures_live_startup_reconcile_failed",errorClass=type(exc).__name__,
-                    error=str(exc)[:240])
+            # Keep the durable pending intent. Startup continues in read/reconcile
+            # mode; tick() quarantines all later entries and retries this same ID.
+            pending_result="waiting"
+            bot.log("futures_live_startup_pending_reconciliation_deferred",
+                    clientOrderId=state["pending"].get("clientId"),
+                    errorClass=type(exc).__name__,error=str(exc)[:220])
+        if state.get("pending"):
+            bot.log("futures_live_startup_pending_still_quarantined",
+                    clientOrderId=state["pending"].get("clientId"),result=pending_result)
         else:
-            if resolution["decision"]=="not_accepted":
-                pending_id=state["pending"].get("clientId")
-                prior_reason=state.get("halt_reason")
-                state["pending"]=None
-                if prior_reason in (None,"Live cycle failure: RuntimeError",
-                                    "Uncertain market entry; query order by client ID before any retry",
-                                    "Uncertain market entry; reconciliation remains inconclusive",
-                                    "Uncertain market entry; reconciliation failed"):
-                    state["halt"]=False
-                    state["halt_reason"]=None
-                persist(state)
-                bot.log("futures_live_startup_pending_reconciled_not_accepted",
-                        clientOrderId=pending_id,haltPreserved=bool(state["halt"]),
-                        dailyStopLosses=int(state.get("daily_stop_losses",0)))
-            else:
-                halt(state,"Pending market order found or remains uncertain; manual review required")
-                bot.log("futures_live_startup_pending_requires_review",
-                        clientOrderId=state["pending"].get("clientId"),
-                        decision=resolution["decision"],reason=resolution.get("reason"))
+            bot.log("futures_live_startup_pending_resolved",result=pending_result)
     global HEDGE_MODE
     hedge=str(api.call("GET","/fapi/v1/positionSide/dual",signed=True).get("dualSidePosition")).lower()=="true"
     HEDGE_MODE=hedge
@@ -1845,7 +2011,10 @@ def main():
     # This must happen before clearing the known stale TypeError latch so recovery
     # is allowed only after every occupied direction has a verified active TP ID.
     exchange_positions=api.positions()
-    adopt_exchange_positions(exchange_positions,state,hedge)
+    if not state.get("pending"):
+        adopt_exchange_positions(exchange_positions,state,hedge)
+    # If a client order remains unresolved, reconcile already-owned positions only.
+    # Do not adopt an unclassified exchange position while the pending intent owns it.
     reconcile(api,state,hedge,exchange_positions)
     recover_stale_manual_exit_lock(state)
     global MARKET_STREAM

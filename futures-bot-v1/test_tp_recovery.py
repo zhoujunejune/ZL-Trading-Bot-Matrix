@@ -29,6 +29,9 @@ class FakeTPApi:
     def candles(self, symbol, interval, limit=100):
         return []
 
+    def positions(self):
+        return []
+
     def info(self):
         return {"BTCUSDC": INFO}
 
@@ -176,3 +179,104 @@ class TPRecoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PendingEntryRecoveryTests(unittest.TestCase):
+    def test_position_snapshot_retries_before_declaring_visibility_delayed(self):
+        class SequenceApi:
+            def __init__(self):
+                self.calls = 0
+            def positions(self):
+                self.calls += 1
+                if self.calls < 3:
+                    return []
+                return [{"symbol":"BTCUSDC","positionSide":"LONG",
+                         "positionAmt":"0.002","entryPrice":"49500"}]
+        api = SequenceApi()
+        with patch.object(live_engine.time, "sleep"):
+            position = live_engine._wait_for_exchange_position(api,"BTCUSDC","LONG",
+                                                               attempts=4,retry_delay=0)
+        self.assertIsNotNone(position)
+        self.assertEqual(api.calls,3)
+
+    def test_filled_pending_without_visible_position_remains_quarantined_not_halted(self):
+        state = live_engine.blank()
+        state["pending"] = {"symbol":"BTCUSDC","positionSide":"LONG","side":"BUY",
+                            "clientId":"ZLF_pending","requestedQty":"0.001"}
+        resolution = {"decision":"filled","order":{"orderId":77,"side":"BUY",
+                      "executedQty":"0.001","avgPrice":"50000"}}
+        with patch.object(live_engine,"reconcile_uncertain_entry",return_value=resolution), \
+             patch.object(live_engine,"_wait_for_exchange_position",return_value=None), \
+             patch.object(live_engine.bot,"log"):
+            result = live_engine.recover_pending_entry(FakeTPApi(),state,True)
+        self.assertEqual(result,"waiting")
+        self.assertIsNotNone(state["pending"])
+        self.assertFalse(state["halt"])
+
+    def test_filled_pending_add_is_recorded_and_tp_failure_is_directional(self):
+        state = live_engine.blank()
+        slot = "BTCUSDC:LONG"
+        prior = long_trade(tp=50600.0,
+                           entry_orders=[{"orderId":11,"clientOrderId":"ZLF_first",
+                                          "qty":0.001,"price":50000.0}])
+        state["live_positions"][slot] = prior
+        state["pending"] = {"symbol":"BTCUSDC","positionSide":"LONG","side":"BUY",
+            "clientId":"ZLF_add2","requestedQty":"0.001","entryType":"ADD",
+            "requestedPrice":49000.0}
+        resolution = {"decision":"filled","order":{"orderId":12,"side":"BUY",
+                      "executedQty":"0.001","avgPrice":"49000"}}
+        position = {"symbol":"BTCUSDC","positionSide":"LONG",
+                    "positionAmt":"0.002","entryPrice":"49500"}
+        api = FakeTPApi(fail_algo=True)
+        with patch.object(live_engine,"reconcile_uncertain_entry",return_value=resolution), \
+             patch.object(live_engine,"_wait_for_exchange_position",return_value=position), \
+             patch.object(live_engine,"persist"), \
+             patch.object(live_engine.bot,"log"):
+            result = live_engine.recover_pending_entry(api,state,True)
+        self.assertEqual(result,"recovered")
+        self.assertIsNone(state["pending"])
+        self.assertEqual(live_engine.entry_count(prior),2)
+        self.assertAlmostEqual(prior["qty"],0.002)
+        self.assertAlmostEqual(prior["entry"],49500)
+        self.assertIn(slot,state["tp_entry_blocks"])
+        self.assertFalse(prior["tp_exchange_verified"])
+        self.assertFalse(state["halt"])
+
+    def test_confirmed_not_accepted_pending_is_cleared_without_halt(self):
+        state = live_engine.blank()
+        state["pending"] = {"symbol":"BTCUSDC","positionSide":"LONG",
+                            "clientId":"ZLF_not_accepted"}
+        with patch.object(live_engine,"reconcile_uncertain_entry",
+                          return_value={"decision":"not_accepted","reason":"no order or side effects"}), \
+             patch.object(live_engine,"persist"), patch.object(live_engine.bot,"log"):
+            result = live_engine.recover_pending_entry(FakeTPApi(),state,True)
+        self.assertEqual(result,"cleared")
+        self.assertIsNone(state["pending"])
+        self.assertFalse(state["halt"])
+
+    def test_pending_uncertain_outcome_remains_blocked_without_global_halt(self):
+        state = live_engine.blank()
+        state["pending"] = {"symbol":"BTCUSDC","positionSide":"LONG",
+                            "clientId":"ZLF_unknown"}
+        with patch.object(live_engine,"reconcile_uncertain_entry",
+                          return_value={"decision":"uncertain","reason":"order query unavailable"}), \
+             patch.object(live_engine.bot,"log"):
+            result = live_engine.recover_pending_entry(FakeTPApi(),state,True)
+        self.assertEqual(result,"waiting")
+        self.assertIsNotNone(state["pending"])
+        self.assertFalse(state["halt"])
+
+    def test_tick_does_not_scan_or_submit_while_pending_order_is_unresolved(self):
+        state = live_engine.blank()
+        state["pending"] = {"clientId":"ZLF_pending"}
+        api = unittest.mock.Mock()
+        with patch.object(live_engine,"read_control",return_value={"leverage":30}), \
+             patch.object(live_engine.live_control,"read",return_value={"enabled":False}), \
+             patch.object(live_engine.bot,"KILL_FILE") as kill_file, \
+             patch.object(live_engine,"recover_pending_entry",return_value="waiting"), \
+             patch.object(live_engine,"persist"):
+            kill_file.exists.return_value = False
+            live_engine.tick(api,state,True)
+        api.positions.assert_not_called()
+        self.assertEqual(state["last_scan"]["status"],"WAIT")
+        self.assertTrue(state["pending"])
