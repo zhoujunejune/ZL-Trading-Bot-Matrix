@@ -6,6 +6,7 @@ reconciles uncertain entries before any retry and never fabricates fills.
 import datetime as dt
 from zoneinfo import ZoneInfo
 import json
+import math
 import os
 import pathlib
 import re
@@ -87,7 +88,7 @@ def record_cycle_error(state, exc):
 
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
-            "add_entry_eligibility":{},"add_entry_history":[],
+            "add_entry_eligibility":{},"add_entry_history":[],"tp_entry_blocks":{},
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
@@ -405,6 +406,10 @@ def load():
         s["add_entry_eligibility"]={}
     if "add_entry_history" not in s:
         s["add_entry_history"]=[]
+    if "tp_entry_blocks" not in s:
+        s["tp_entry_blocks"]={}
+    if not isinstance(s.get("tp_entry_blocks"),dict):
+        raise RuntimeError("TP entry-block ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_history"),list):
         raise RuntimeError("Add-entry history ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_eligibility"),dict):
@@ -476,27 +481,78 @@ def should_latch_daily_loss_lock(is_stop_loss,daily_stop_losses):
     return bool(is_stop_loss) and int(daily_stop_losses)>=10
 
 
-def recover_stale_manual_exit_lock(state):
-    """Clear a stale generic runtime latch after exchange positions are registered.
+def _finite_positive_float(value):
+    try:
+        parsed=float(value)
+    except (TypeError,ValueError,OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) and parsed>0 else None
 
-    Manual-exit positions and owner-managed exchange orders are intentionally
-    preserved. Only an unresolved market-order intent prevents recovery.
+
+def tp_entry_block_reason(state,slot):
+    block=(state.get("tp_entry_blocks") or {}).get(slot)
+    if not block:
+        return None
+    if isinstance(block,dict):
+        return str(block.get("reason") or "该方向止盈尚未完成交易所核验")
+    return str(block)
+
+
+def mark_tp_entry_block(state,slot,trade,exc):
+    reason=type(exc).__name__+": "+str(exc)[:180]
+    trade["tp_exchange_verified"]=False
+    trade["tp_recovery_error"]=reason
+    blocks=state.setdefault("tp_entry_blocks",{})
+    previous=blocks.get(slot)
+    blocks[slot]={"reason":reason,"updatedAt":int(time.time())}
+    persist(state)
+    if not isinstance(previous,dict) or previous.get("reason")!=reason:
+        bot.log("futures_tp_recovery_direction_blocked",
+                slot=slot,symbol=trade.get("symbol"),
+                positionSide=trade.get("positionSide"),
+                errorClass=type(exc).__name__,error=str(exc)[:220],
+                globalHaltUnchanged=bool(state.get("halt")))
+    return reason
+
+
+def mark_tp_entry_verified(state,slot,trade,algo_id=None):
+    trade["tp_exchange_verified"]=True
+    trade["tp_verified_at"]=int(time.time())
+    trade.pop("tp_recovery_error",None)
+    if algo_id is not None:
+        trade["tp_algo_id"]=algo_id
+    removed=state.setdefault("tp_entry_blocks",{}).pop(slot,None)
+    if removed:
+        bot.log("futures_tp_recovery_direction_unblocked",
+                slot=slot,symbol=trade.get("symbol"),
+                positionSide=trade.get("positionSide"),tpAlgoId=trade.get("tp_algo_id"))
+
+
+def recover_stale_manual_exit_lock(state):
+    """Clear a stale runtime latch only after each position is verified or locally blocked.
+
+    Unresolved market-entry intents always retain the global halt. This routine never
+    changes exchange orders and never re-arms real trading.
     """
     reason=str(state.get("halt_reason") or "")
     stale_runtime=(reason.startswith("Live cycle failure: RuntimeError")
                    or reason.startswith("Staged profit management failed: RuntimeError"))
     stale_tp_adoption=reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'")
     stale_5m_cache_lookup=reason=="Live cycle failure: KeyError: '5m'"
-    protected=all(t.get("exit_mode")=="TP_ONLY" and t.get("tp_algo_id")
-                  for t in state.get("live_positions",{}).values())
-    # This exact KeyError came from the missing 5m cache warm-up threshold.
-    # Clear it only after exchange reconciliation confirms every open position
-    # still has its persisted TP identity; the owner switch remains OFF.
-    recoverable=stale_runtime or ((stale_tp_adoption or stale_5m_cache_lookup) and protected)
+    stale_tp_missing=reason.startswith("TP-only order missing:")
+    stale_tp_refresh=reason.startswith("TP-only refresh failed")
+    positions=state.get("live_positions") or {}
+    blocks=state.get("tp_entry_blocks") or {}
+    localized=all(
+        trade.get("tp_exchange_verified") is True or slot in blocks
+        for slot,trade in positions.items()
+    )
+    recoverable=(stale_runtime or stale_tp_adoption or stale_5m_cache_lookup
+                 or stale_tp_missing or stale_tp_refresh) and localized
     if not (MANUAL_EXIT_MODE and state.get("halt") and recoverable and not state.get("pending")):
         return False
     previous=reason
-    preserved_slots=sorted(state.get("live_positions",{}).keys())
+    preserved_slots=sorted(positions.keys())
     state["halt"]=False
     state["halt_reason"]=None
     audit=list(state.get("halt_recovery_audit") or [])
@@ -505,6 +561,7 @@ def recover_stale_manual_exit_lock(state):
         "action":"clear_stale_manual_exit_runtime_lock",
         "previousReason":previous,
         "preservedPositionSlots":preserved_slots,
+        "directionalTpBlocks":sorted(blocks.keys()),
         "pendingOrder":False,
         "exchangeOrdersUntouched":True,
         "liveTradingSwitchRemainsOff":True,
@@ -514,8 +571,9 @@ def recover_stale_manual_exit_lock(state):
     live_control.save_enabled(False)
     bot.log("stale_manual_exit_runtime_lock_cleared",
             previousReason=previous,preservedPositionSlots=preserved_slots,
-            liveTradingSwitch=False)
+            directionalTpBlocks=sorted(blocks.keys()),liveTradingSwitch=False)
     return True
+
 
 
 def halt(state,reason):
@@ -549,20 +607,28 @@ def _matching_open_take_profit(api,trade):
     tracked_id=str(trade.get("tp_algo_id") or "")
     matches=[]
     for order in api.algo_open(trade["symbol"]):
+        if not isinstance(order,dict):
+            continue
         order_type=str(order.get("orderType") or order.get("type") or "").upper()
         client_id=str(order.get("clientAlgoId") or "")
         algo_id=str(order.get("algoId") or "")
         bot_owned=(bool(tracked_id) and algo_id==tracked_id) or client_id.startswith(("ZLTP_","ZLT_"))
         close_position=str(order.get("closePosition",False)).lower()=="true"
+        quantity_value=order.get("quantity")
+        if quantity_value in (None,""):
+            quantity_value=order.get("origQty")
+        quantity_ok=close_position or _finite_positive_float(quantity_value) is not None
+        order_status=str(order.get("algoStatus") or order.get("status") or "NEW").upper()
         if (bot_owned
                 and order.get("symbol")==trade["symbol"]
                 and order.get("side")==expected_side
                 and str(order.get("positionSide","BOTH"))==str(expected_position)
                 and order_type=="TAKE_PROFIT_MARKET"
-                and (close_position or float(order.get("quantity") or order.get("origQty") or 0)>0)
-                and str(order.get("algoStatus","NEW")).upper() in ("NEW","WORKING")):
+                and quantity_ok
+                and order_status in ("NEW","WORKING")):
             matches.append(order)
     return matches
+
 
 
 def _tp_quantity_text(quantity,info):
@@ -671,26 +737,31 @@ def install_tp_only(api,trade,info,hedge):
     existing=_matching_open_take_profit(api,trade)
     if existing and len(existing)!=1:
         raise RuntimeError("同方向存在多个止盈单，无法唯一识别，拒绝自动接管")
-    entry_for_floor=float(trade.get("entry") or 0)
-    qty_for_floor=float(trade.get("qty") or 0)
+    entry_for_floor=_finite_positive_float(trade.get("entry")) or 0.0
+    qty_for_floor=_finite_positive_float(trade.get("qty")) or 0.0
     floor_usdc=minimum_net_profit_floor_usdc(entry_for_floor,qty_for_floor,info)
     position_notional_usdc=float(_tp_quantity_text(qty_for_floor,info))*entry_for_floor
     if existing:
         current=existing[0]
         aid=current.get("algoId")
-        old_target=float(current.get("triggerPrice") or 0)
-        entry=float(trade.get("entry") or 0)
-        qty=float(trade.get("qty") or 0)
+        old_target=_finite_positive_float(current.get("triggerPrice")) or 0.0
+        entry=_finite_positive_float(trade.get("entry")) or 0.0
+        qty=_finite_positive_float(trade.get("qty")) or 0.0
         if not aid or old_target<=0 or entry<=0 or qty<=0:
             raise RuntimeError("Existing take-profit or exchange position is incomplete")
         if (trade["side"]=="BUY" and old_target<=entry) or (trade["side"]=="SELL" and old_target>=entry):
             raise RuntimeError("Existing take-profit is on the wrong side of the position entry")
         existing_net=estimate_tp_net_profit(trade["side"],entry,qty,old_target,info)
-        existing_qty=current.get("quantity") or current.get("origQty")
+        existing_qty=current.get("quantity")
+        if existing_qty in (None,""):
+            existing_qty=current.get("origQty")
         close_position=str(current.get("closePosition",False)).lower()=="true"
         quantity_mismatch=False
-        if not close_position and existing_qty not in (None,""):
-            quantity_mismatch=(Decimal(str(existing_qty))!=Decimal(_tp_quantity_text(qty,info)))
+        if not close_position:
+            parsed_existing_qty=_finite_positive_float(existing_qty)
+            if parsed_existing_qty is None:
+                raise RuntimeError("Existing bot TP quantity is missing or invalid; refusing to assume protection")
+            quantity_mismatch=(Decimal(str(parsed_existing_qty))!=Decimal(_tp_quantity_text(qty,info)))
         needs_floor_refresh=existing_net+1e-9<floor_usdc
         if needs_floor_refresh or quantity_mismatch:
             replacement_target=(minimum_net_profit_target(
@@ -712,9 +783,15 @@ def install_tp_only(api,trade,info,hedge):
             trade["tp_estimated_net_profit_usdc"]=round(existing_net,8)
             trade["tp_floor_adjusted"]=False
     else:
-        target=float(trade["tp"])
-        entry=float(trade["entry"])
-        qty=float(trade.get("qty") or 0)
+        entry=_finite_positive_float(trade.get("entry")) or 0.0
+        qty=_finite_positive_float(trade.get("qty")) or 0.0
+        target=_finite_positive_float(trade.get("tp"))
+        if target is None:
+            target,structure=structural_take_profit(
+                api,trade,entry,info,
+                preferred_structure=trade.get("target_structure"))
+            trade["target_structure"]=structure
+            trade["tp"]=target
         if target<=0 or entry<=0 or qty<=0:
             raise RuntimeError("TP target or exchange position is invalid")
         if (trade["side"]=="BUY" and target<=entry) or (trade["side"]=="SELL" and target>=entry):
@@ -854,19 +931,23 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
 def reconcile(api,state,hedge,exchange_positions=None):
     actual=api.positions() if exchange_positions is None else exchange_positions
     owned=state["live_positions"]
+    state.setdefault("tp_entry_blocks",{})
     for slot,trade in list(owned.items()):
         sym=trade["symbol"]
         p=matching_position(actual,trade)
-        open_algos=api.algo_open(sym)
-        current_ids={str(x.get("algoId")) for x in open_algos}
         if not p:
-            # Cancel only THIS bot's surviving stop/TP orders, not others.
-            for aid in trade.get("algo_ids",[]):
-                if str(aid) in current_ids:
-                    api.call("DELETE","/fapi/v1/algoOrder",
-                             {"symbol":sym,"algoId":aid},signed=True)
+            # Do not erase the local record while exchange-side order status is unknown.
+            try:
+                open_algos=api.algo_open(sym)
+                current_ids={str(x.get("algoId")) for x in open_algos if isinstance(x,dict)}
+                for aid in trade.get("algo_ids",[]):
+                    if str(aid) in current_ids:
+                        api.call("DELETE","/fapi/v1/algoOrder",
+                                 {"symbol":sym,"algoId":aid},signed=True)
+            except Exception as exc:
+                mark_tp_entry_block(state,slot,trade,exc)
+                continue
             if MANUAL_EXIT_MODE:
-                # No automated exit accounting is required for owner-managed closes.
                 net=0.0
             else:
                 rows=api.call("GET","/fapi/v1/income",{
@@ -881,8 +962,6 @@ def reconcile(api,state,hedge,exchange_positions=None):
             if state.get("day")!=today:
                 state["day"]=today
                 state["daily_stop_losses"]=0
-            # In owner-managed exit mode, a manual close is not classified as a
-            # bot stop-loss and never triggers a daily loss lock.
             is_stop_loss=(net<0) and not MANUAL_EXIT_MODE
             if not MANUAL_EXIT_MODE:
                 if is_stop_loss:
@@ -896,6 +975,7 @@ def reconcile(api,state,hedge,exchange_positions=None):
             state["history"]=state["history"][-300:]
             del owned[slot]
             state.setdefault("add_entry_eligibility",{}).pop(slot,None)
+            state.setdefault("tp_entry_blocks",{}).pop(slot,None)
             if should_latch_daily_loss_lock(is_stop_loss,state["daily_stop_losses"]):
                 state["halt"]=True
                 state["halt_reason"]="daily_ten_consecutive_losses"
@@ -910,17 +990,21 @@ def reconcile(api,state,hedge,exchange_positions=None):
             trade["entry"]=float(p.get("entryPrice") or trade.get("entry") or 0)
             trade["entry_orders"]=_entry_ledger(trade)
             trade["entry_count"]=len(trade["entry_orders"])
-            aid=trade.get("tp_algo_id")
-            # Preserve an already-active legacy TP on deployment/restart. Repricing
-            # is performed only after an actual add fill; a temporarily unavailable
-            # 15m structure must not disable management of an existing TP.
-            if not aid or str(aid) not in current_ids:
-                try:
-                    market_info=api.info().get(sym)
-                    if not market_info:raise RuntimeError("Market filters unavailable for TP")
-                    install_tp_only(api,trade,market_info,hedge);persist(state)
-                except Exception as exc:
-                    halt(state,"TP-only order missing: "+type(exc).__name__);raise
+            trade["tp_exchange_verified"]=False
+            try:
+                market_info=api.info().get(sym)
+                if not market_info:
+                    raise RuntimeError("Market filters unavailable for TP")
+                # Existing bot TP is adopted by algo ID/clientAlgoId. If none exists,
+                # a target is reconstructed from the 1h structure or the existing
+                # 0.7% fee-aware net-profit floor; manual SL orders are never touched.
+                aid=install_tp_only(api,trade,market_info,hedge)
+                mark_tp_entry_verified(state,slot,trade,aid)
+                persist(state)
+            except Exception as exc:
+                # A TP recovery problem belongs to this direction only. Keep the
+                # confirmed position intact; block only further entries in this slot.
+                mark_tp_entry_block(state,slot,trade,exc)
             continue
         if MANUAL_EXIT_MODE or trade.get("exit_mode")=="MANUAL":
             raise RuntimeError("Position management mode migration failed; refusing to skip owner TP rules")
@@ -946,6 +1030,8 @@ def reconcile(api,state,hedge,exchange_positions=None):
             raise RuntimeError("Take-profit missing; stop remains, review required")
     unknown=[p for p in actual if not any(matching_position([p],t) for t in owned.values())]
     return unknown
+
+
 
 def entry_quantity(wallet, price, market, leverage=30):
     """Size each entry from the owner-configured margin amount × leverage.
@@ -1095,6 +1181,11 @@ def enter(api,state,s,qty,info,hedge,leverage):
     sym=s["symbol"]
     pos_side=position_side(s["side"],hedge)
     slot=position_key(sym,pos_side)
+    tp_block=tp_entry_block_reason(state,slot)
+    if tp_block:
+        bot.log("futures_entry_blocked_by_direction_tp_recovery",
+                symbol=sym,positionSide=pos_side,reason=tp_block)
+        return False
     prior=state["live_positions"].get(slot)
     activation=state.get("add_entry_eligibility",{}).get(slot)
     allowed,gate_reason,count=directional_add_eligibility(
@@ -1249,11 +1340,16 @@ def enter(api,state,s,qty,info,hedge,leverage):
             trade["target_structure"]=structure
             trade["entry_count"]=entry_count(trade)
             persist(state)
+            mark_tp_entry_verified(state,slot,trade,aid)
+            persist(state)
         except Exception as exc:
-            halt(state,"TP-only refresh failed; stop-loss orders were not touched: "+type(exc).__name__)
-            bot.log("futures_tp_only_refresh_failed",symbol=sym,side=s["side"],
-                    entryCount=entry_count(trade),errorClass=type(exc).__name__,error=str(exc)[:220])
-            raise
+            mark_tp_entry_block(state,slot,trade,exc)
+            bot.log("futures_tp_only_refresh_failed_directionally",symbol=sym,side=s["side"],
+                    entryCount=entry_count(trade),errorClass=type(exc).__name__,error=str(exc)[:220],
+                    globalHaltUnchanged=bool(state.get("halt")))
+            # The market fill is confirmed. Keep it in the ledger, but pause only
+            # this direction until the exchange confirms its TP on a later cycle.
+            return True
         bot.log("futures_live_entry_tp_only",symbol=sym,side=s["side"],qty=trade["qty"],
             entry=trade["entry"],entryCount=entry_count(trade),tp=trade["tp"],
             tpAlgoId=aid,minNetProfitUSDC=trade.get("tp_min_net_profit_usdc"),
@@ -1334,6 +1430,7 @@ def tick(api,state,hedge):
     exchange_positions=api.positions()
     adopt_exchange_positions(exchange_positions,state,hedge)
     unknown=reconcile(api,state,hedge,exchange_positions)
+    recover_stale_manual_exit_lock(state)
     block_reason=None
     if unknown:
         block_reason="检测到非 BTCUSDC 仓位，当前机器人不管理该交易对"
@@ -1510,6 +1607,10 @@ def tick(api,state,hedge):
             existing=state["live_positions"].get(slot)
             # Existing directions consume only their independent reversal/add signal.
             # Flat directions consume only the original V3.1 new-entry signal.
+            tp_block=tp_entry_block_reason(state,slot)
+            if tp_block:
+                state["last_scan"].setdefault("tpEntryBlocks",{})[side]=tp_block
+                continue
             candidate=(add_by_side.get(side) if existing else new_by_side.get(side))
             if not candidate:
                 continue
@@ -1572,9 +1673,13 @@ def tick(api,state,hedge):
             for audit_side in ("BUY", "SELL"):
                 audit_slot = position_key(sym, position_side(audit_side, hedge))
                 audit_existing = state["live_positions"].get(audit_slot)
+                tp_block=tp_entry_block_reason(state,audit_slot)
                 if block_reason:
                     decision_status = "BLOCKED_GLOBAL"
                     decision_reason = block_reason
+                elif tp_block:
+                    decision_status = "TP_PROTECTION_PENDING"
+                    decision_reason = "该方向止盈未完成交易所核验，暂停该方向开仓/补仓："+tp_block
                 elif audit_side in queued_sides:
                     decision_status = "ENTRY_ELIGIBLE"
                     decision_reason = "信号及本轮方向执行门槛通过，进入后续下单流程"
@@ -1688,9 +1793,13 @@ def tick(api,state,hedge):
             record_add_entry_event(state,"FILLED",slot,filled_trade,
                 signalKey=key,fillAveragePrice=filled_trade.get("entry"),
                 positionQty=filled_trade.get("qty"),takeProfit=filled_trade.get("tp"))
-        state["last_scan"].update({"status":"POSITION_OPEN","reason":"开仓已执行；该方向止盈已按最新1小时结构更新，机器人不管理止损",
-            "entryCount":entry_count(state["live_positions"].get(slot,{})),
-            "takeProfit":state["live_positions"].get(slot,{}).get("tp")})
+        filled_trade=state["live_positions"].get(slot,{})
+        tp_verified=filled_trade.get("tp_exchange_verified") is True
+        state["last_scan"].update({"status":"POSITION_OPEN",
+            "reason":("开仓已执行；该方向止盈已按最新1小时结构更新，机器人不管理止损"
+                      if tp_verified else "开仓成交已确认；该方向止盈正在恢复核验，已暂停该方向后续开仓/补仓，另一方向独立评估"),
+            "entryCount":entry_count(filled_trade),
+            "takeProfit":filled_trade.get("tp")})
         persist(state)
         available,_=wallet_assets(api)
 
@@ -1864,6 +1973,7 @@ def snapshot(worker,quotes):
       "positionDetails":[x for x in positions if x is not None],
       "addEntryMonitor":add_entry_monitor_snapshot(state,quotes),
       "addEntryHistory":list(state.get("add_entry_history") or [])[-30:],
+      "tpEntryBlocks":dict(state.get("tp_entry_blocks") or {}),
       "latestPrices":quotes,"marketStream":market_stream_status(),"futuresWallet":public_wallet(worker.get("wallet")),
       "preflight":worker.get("preflight"),
       "exchangeAccess":("已认证连接" if (worker.get("preflight") or {}).get("authenticated") else
