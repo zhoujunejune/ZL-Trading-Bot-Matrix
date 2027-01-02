@@ -100,6 +100,9 @@ MAX_ENTRIES_PER_DIRECTION=3
 SECOND_ENTRY_DISTANCE_PCT=8.0
 THIRD_ENTRY_DISTANCE_PCT=10.0
 ADD_ENTRY_RULE_VERSION="ADVERSE_DISTANCE_PCT_8_10_V1"
+SECOND_ENTRY_MARGIN_MULTIPLIER=1.10
+THIRD_ENTRY_MARGIN_MULTIPLIER=1.20
+ADD_ENTRY_MARGIN_RULE_VERSION="FIRST_ENTRY_MARGIN_BASE_100_110_120_V1"
 MIN_NET_PROFIT_NOTIONAL_PCT=0.7
 ADD_SIGNAL_MAX_AGE_MS=31*60*1000
 
@@ -172,6 +175,58 @@ def _entry_ledger(trade):
 
 def entry_count(trade):
     return len(_entry_ledger(trade))
+
+
+def first_entry_margin_usdc(trade, leverage=30.0):
+    """Resolve the immutable first-entry margin base for one direction.
+
+    New records use the exact requested margin budget. Legacy records are
+    migrated from the first confirmed fill notional divided by its recorded
+    leverage (or the current fixed leverage when older metadata is absent).
+    """
+    if not isinstance(trade,dict):
+        return None
+    for value in (trade.get("base_entry_margin_usdc"),trade.get("baseEntryMarginUSDC")):
+        try:
+            amount=float(value)
+            if math.isfinite(amount) and amount>0:
+                return amount
+        except (TypeError,ValueError,OverflowError):
+            pass
+    rows=_entry_ledger(trade)
+    if not rows:
+        return None
+    first=rows[0]
+    for value in (first.get("marginUSDC"),first.get("margin_usdc")):
+        try:
+            amount=float(value)
+            if math.isfinite(amount) and amount>0:
+                return amount
+        except (TypeError,ValueError,OverflowError):
+            pass
+    try:
+        qty=abs(float(first.get("qty") or 0))
+        price=float(first.get("price") or trade.get("entry") or 0)
+        lev=float(first.get("leverage") or trade.get("entry_leverage") or leverage)
+    except (TypeError,ValueError,OverflowError):
+        return None
+    if not all(math.isfinite(x) and x>0 for x in (qty,price,lev)):
+        return None
+    return qty*price/lev
+
+
+def entry_margin_for_count(base_margin_usdc, existing_entries):
+    """Margin budget for the next order; existing_entries is 0, 1, or 2."""
+    try:
+        base=float(base_margin_usdc)
+        count=int(existing_entries)
+    except (TypeError,ValueError,OverflowError):
+        return None
+    if not math.isfinite(base) or base<=0:
+        return None
+    multiplier={0:1.0,1:SECOND_ENTRY_MARGIN_MULTIPLIER,
+                2:THIRD_ENTRY_MARGIN_MULTIPLIER}.get(count)
+    return None if multiplier is None else base*multiplier
 
 
 def add_entry_distance_requirement(entry_count, reference):
@@ -1225,8 +1280,16 @@ def recover_pending_entry(api,state,hedge):
     fill_price=(_finite_positive_float(order.get("avgPrice"))
                 or _finite_positive_float(pending.get("requestedPrice"))
                 or _finite_positive_float(position.get("entryPrice")) or 0.0)
+    pending_leverage=float(pending.get("requestedLeverage") or
+                           (read_control() or {}).get("leverage") or 30.0)
+    requested_margin=_finite_positive_float(pending.get("requestedMarginUSDC"))
+    if requested_margin is None and fill_price>0 and pending_leverage>0:
+        requested_margin=fill_qty*fill_price/pending_leverage
+    if requested_margin is None:
+        raise RuntimeError("Confirmed pending fill lacks recoverable margin budget")
     entry_record={"orderId":order_id,"clientOrderId":client_id or None,
-        "qty":fill_qty,"price":fill_price,"atMs":int(time.time()*1000),
+        "qty":fill_qty,"price":fill_price,"marginUSDC":requested_margin,
+        "leverage":pending_leverage,"atMs":int(time.time()*1000),
         "sourceEventId":pending.get("sourceEventId"),
         "strategyVersion":STRATEGY_VERSION,
         "entryChannel":pending.get("entryChannel"),
@@ -1238,9 +1301,18 @@ def recover_pending_entry(api,state,hedge):
             "stop":None,"tp":None,"target_structure":pending.get("targetStructure"),
             "at":int(time.time()),"opened_at_ms":int(time.time()*1000),
             "paper":False,"external":False,"entry_orders":[entry_record],
-            "entry_count":1,"algo_ids":[],"tp_algo_id":None,
+            "entry_count":1,"base_entry_margin_usdc":requested_margin,
+            "base_entry_margin_source":"confirmed_order_request",
+            "entry_leverage":pending_leverage,"algo_ids":[],"tp_algo_id":None,
             "profit_plan":None,"exit_mode":"TP_ONLY"}
     else:
+        if not _finite_positive_float(trade.get("base_entry_margin_usdc")):
+            legacy_base=first_entry_margin_usdc(trade,pending_leverage)
+            if legacy_base is None:
+                raise RuntimeError("Existing position first-entry margin base cannot be recovered")
+            trade["base_entry_margin_usdc"]=legacy_base
+            trade["base_entry_margin_source"]="legacy_fill_notional_estimate"
+            trade.setdefault("entry_leverage",pending_leverage)
         entries=_entry_ledger(trade)
         duplicate=any(
             (order_id and str(row.get("orderId"))==str(order_id))
@@ -1364,7 +1436,19 @@ def enter(api,state,s,qty,info,hedge,leverage):
     # with -4067 while open orders exist, which used to latch the whole engine.
     # Keep the owner's current margin configuration untouched during entry.
     cid="ZLF_"+uuid.uuid4().hex[:22]
-    state["pending"]={"symbol":sym,"positionSide":pos_side,"side":s["side"],"clientId":cid,"at":int(time.time()),"requestedQty":str(qty),"requestedPrice":float(s.get("execution_price") or s.get("price") or 0),"entryType":s.get("entry_type") or "NEW","targetStructure":s.get("targetStructure"),"entryChannel":s.get("entryChannel") or s.get("entry_channel") or s.get("setup")}
+    requested_price=float(s.get("execution_price") or s.get("price") or 0)
+    requested_margin=float(s.get("entry_margin_usdc") or 0)
+    if requested_margin<=0 and requested_price>0 and float(leverage)>0:
+        requested_margin=abs(float(qty))*requested_price/float(leverage)
+    if requested_margin<=0:
+        raise RuntimeError("Entry margin budget is missing; refusing to submit order")
+    base_margin=float(s.get("base_entry_margin_usdc") or requested_margin)
+    state["pending"]={"symbol":sym,"positionSide":pos_side,"side":s["side"],
+        "clientId":cid,"at":int(time.time()),"requestedQty":str(qty),
+        "requestedPrice":requested_price,"requestedMarginUSDC":requested_margin,
+        "baseEntryMarginUSDC":base_margin,"requestedLeverage":float(leverage),
+        "entryType":s.get("entry_type") or "NEW","targetStructure":s.get("targetStructure"),
+        "entryChannel":s.get("entryChannel") or s.get("entry_channel") or s.get("setup")}
     persist(state)
     params={"symbol":sym,"side":s["side"],"type":"MARKET","quantity":str(qty),
             "newClientOrderId":cid,"newOrderRespType":"RESULT"}
@@ -1439,8 +1523,13 @@ def enter(api,state,s,qty,info,hedge,leverage):
         except (TypeError,ValueError,OverflowError):
             signal_event_id=None
         entry_channel=s.get("entryChannel") or s.get("entry_channel") or s.get("setup")
+        entry_margin=float(state.get("pending",{}).get("requestedMarginUSDC") or
+                           (s.get("entry_margin_usdc") or 0))
+        if entry_margin<=0:
+            entry_margin=record_qty*record_price/float(leverage)
         entry_record={"orderId":order_id,"clientOrderId":cid,
-            "qty":record_qty,"price":record_price,"atMs":int(time.time()*1000),
+            "qty":record_qty,"price":record_price,"marginUSDC":entry_margin,
+            "leverage":float(leverage),"atMs":int(time.time()*1000),
             "sourceEventId":signal_event_id,"strategyVersion":STRATEGY_VERSION,
             "entryChannel":entry_channel,"entryType":entry_type}
         if order_id and signal_event_id:
@@ -1456,6 +1545,13 @@ def enter(api,state,s,qty,info,hedge,leverage):
                         orderId=order_id,errorClass=type(link_exc).__name__)
         if prior:
             trade=prior
+            if not _finite_positive_float(trade.get("base_entry_margin_usdc")):
+                legacy_base=first_entry_margin_usdc(trade,leverage)
+                if legacy_base is None:
+                    raise RuntimeError("Existing position first-entry margin base cannot be recovered")
+                trade["base_entry_margin_usdc"]=legacy_base
+                trade["base_entry_margin_source"]="legacy_fill_notional_estimate"
+                trade.setdefault("entry_leverage",float(leverage))
             entries=_entry_ledger(trade)
             if any(order_id and str(x.get("orderId"))==str(order_id) for x in entries):
                 raise RuntimeError("Entry order already exists in durable position ledger")
@@ -1479,7 +1575,10 @@ def enter(api,state,s,qty,info,hedge,leverage):
                 "qty":actual_qty,"entry":entry,"stop":None,"tp":None,
                 "target_structure":s.get("targetStructure"),"at":int(time.time()),
                 "opened_at_ms":int(time.time()*1000),"paper":False,"external":False,
-                "entry_orders":[entry_record],"entry_count":1,"algo_ids":[],
+                "entry_orders":[entry_record],"entry_count":1,
+                "base_entry_margin_usdc":entry_margin,
+                "base_entry_margin_source":"confirmed_order_request",
+                "entry_leverage":float(leverage),"algo_ids":[],
                 "tp_algo_id":None,"profit_plan":None,"exit_mode":"TP_ONLY"}
             state["live_positions"][slot]=trade
             state.setdefault("add_entry_eligibility",{}).pop(slot,None)
@@ -1929,13 +2028,36 @@ def tick(api,state,hedge):
         state["last_scan"]["executionLevels"]={"valid":True,"entryPrice":price,"exitMode":"MANUAL"}
         asset=bot.margin_asset(sym)
         wallet=available[asset]
-        # The user-entered amount is the per-entry margin budget in USDC.
-        # The account remains Cross margin; keep configured leverage unchanged.
-        # Size notional = user-entered margin budget × leverage.
-        if margin_usdc>wallet:
-            state["last_scan"].update({"status":"BLOCKED","reason":"设置的单笔保证金超过当前 USDC 可用余额"})
+        prior_trade=state["live_positions"].get(slot)
+        prior_count=entry_count(prior_trade) if prior_trade else 0
+        if prior_count>0:
+            base_margin=first_entry_margin_usdc(prior_trade,controls["leverage"])
+            if base_margin is None or base_margin<=0:
+                state["last_scan"].update({"status":"BLOCKED",
+                    "reason":"无法确认该方向第一笔实际保证金基准，已阻止补仓"})
+                persist(state);continue
+            if not _finite_positive_float(prior_trade.get("base_entry_margin_usdc")):
+                prior_trade["base_entry_margin_usdc"]=base_margin
+                prior_trade["base_entry_margin_source"]="legacy_fill_notional_estimate"
+                prior_trade.setdefault("entry_leverage",float(controls["leverage"]))
+                persist(state)
+            order_margin_usdc=entry_margin_for_count(base_margin,prior_count)
+        else:
+            base_margin=margin_usdc
+            order_margin_usdc=margin_usdc
+        if order_margin_usdc is None or order_margin_usdc<=0:
+            state["last_scan"].update({"status":"BLOCKED","reason":"该方向补仓保证金预算无效，已阻止下单"})
             persist(state);continue
-        q=entry_quantity(margin_usdc,price,market,controls["leverage"])
+        # All amounts are margin budgets. Order notional remains budget × leverage.
+        # Active directions use their locked first-entry base; only new directions
+        # read the current default amount from the settings panel.
+        if order_margin_usdc>wallet:
+            state["last_scan"].update({"status":"BLOCKED",
+                "reason":"本次计划保证金 "+format(order_margin_usdc,".4f")+" USDC 超过当前 USDC 可用余额"})
+            persist(state);continue
+        s["entry_margin_usdc"]=order_margin_usdc
+        s["base_entry_margin_usdc"]=base_margin
+        q=entry_quantity(order_margin_usdc,price,market,controls["leverage"])
         if q<=0:
             state["last_scan"].update({"status":"BLOCKED","reason":"该保证金对应的下单数量未达到币安最小下单量或精度要求"})
             persist(state);continue
@@ -2038,8 +2160,8 @@ def main():
             record_cycle_error(state,exc)
         time.sleep(bot.LOOP_SECONDS)
 
-def add_entry_monitor_snapshot(state,quotes):
-    """Read-only explanation of the existing add-entry gate for the mobile UI."""
+def add_entry_monitor_snapshot(state,quotes,configured_margin_usdc=None,leverage=30.0):
+    """Read-only explanation of price/signal gates and locked per-direction margin schedule."""
     scan=state.get("last_scan") or {}
     quote=((quotes or {}).get("symbols") or {}).get("BTCUSDC") or {}
     price=scan.get("lastPrice")
@@ -2064,6 +2186,14 @@ def add_entry_monitor_snapshot(state,quotes):
             and str(value.get("side") or "").upper()==side), (None,None))
         count=entry_count(trade) if trade else 0
         expected=count+1
+        base_margin=(first_entry_margin_usdc(trade,leverage) if trade else
+                     _finite_positive_float(configured_margin_usdc))
+        next_margin=entry_margin_for_count(base_margin,count) if base_margin is not None else None
+        second_margin=entry_margin_for_count(base_margin,1) if base_margin is not None else None
+        third_margin=entry_margin_for_count(base_margin,2) if base_margin is not None else None
+        margin_base_source=("saved_first_entry" if trade and _finite_positive_float(trade.get("base_entry_margin_usdc"))
+                            else "legacy_fill_estimate" if trade and base_margin is not None
+                            else "current_default" if not trade and base_margin is not None else "unavailable")
         required_pct=SECOND_ENTRY_DISTANCE_PCT if count==1 else THIRD_ENTRY_DISTANCE_PCT if count==2 else None
         reference=None
         if trade and count==1:
@@ -2109,6 +2239,12 @@ def add_entry_monitor_snapshot(state,quotes):
             "side":side,"positionSide":trade.get("positionSide") if trade else ("LONG" if side=="BUY" else "SHORT"),
             "entryCount":count,"maxEntries":MAX_ENTRIES_PER_DIRECTION,
             "nextEntryCount":expected if required is not None else None,
+            "firstEntryMarginUSDC":base_margin,
+            "nextEntryMarginUSDC":next_margin,
+            "secondEntryMarginUSDC":second_margin,
+            "thirdEntryMarginUSDC":third_margin,
+            "entryMarginBaseSource":margin_base_source,
+            "entryMarginRuleVersion":ADD_ENTRY_MARGIN_RULE_VERSION,
             "currentPrice":price,"referencePrice":reference,
             "currentAdverseDistanceUSDC":distance,"requiredDistanceUSDC":required,
             "currentAdverseDistancePct":distance_pct,"requiredDistancePct":required_pct,
@@ -2133,14 +2269,16 @@ def add_entry_monitor_snapshot(state,quotes):
 def snapshot(worker,quotes):
     state=load()
     control=live_control.read()
+    sizing=live_settings.read()
+    controls=read_control()
     held=list(state["live_positions"].values())
     positions=[position_view(t,quotes,bot.TAKER_FEE) for t in held]
     from wallet_view import public_wallet
     return {"app":"zl-futures-bot-v1","mode":"live","liveTradingEnabled":control["enabled"],
-      "liveControl":control,"control":read_control(),"liveSizing":live_settings.read(),"workerRunning":worker["running"],"workerError":worker["error"],
+      "liveControl":control,"control":controls,"liveSizing":sizing,"workerRunning":worker["running"],"workerError":worker["error"],
       "configuredSymbols":list(SYMBOLS),"positions":held,
       "positionDetails":[x for x in positions if x is not None],
-      "addEntryMonitor":add_entry_monitor_snapshot(state,quotes),
+      "addEntryMonitor":add_entry_monitor_snapshot(state,quotes,sizing.get("margin_usdc"),controls.get("leverage",30)),
       "addEntryHistory":list(state.get("add_entry_history") or [])[-30:],
       "tpEntryBlocks":dict(state.get("tp_entry_blocks") or {}),
       "latestPrices":quotes,"marketStream":market_stream_status(),"futuresWallet":public_wallet(worker.get("wallet")),
@@ -2165,6 +2303,9 @@ def snapshot(worker,quotes):
       "secondEntryDistancePct":SECOND_ENTRY_DISTANCE_PCT,
       "thirdEntryDistancePct":THIRD_ENTRY_DISTANCE_PCT,
       "addEntryDistanceRuleVersion":ADD_ENTRY_RULE_VERSION,
+      "addEntryMarginRuleVersion":ADD_ENTRY_MARGIN_RULE_VERSION,
+      "secondEntryMarginMultiplier":SECOND_ENTRY_MARGIN_MULTIPLIER,
+      "thirdEntryMarginMultiplier":THIRD_ENTRY_MARGIN_MULTIPLIER,
       "requiredPositionMode":"HEDGE","positionMode":"HEDGE" if HEDGE_MODE else "ONE_WAY",
       "marginMode":"CROSSED","postCloseCooldownSeconds":0,
       "note":"Real trading: exchange fills and protection are authoritative; displayed PnL is estimated."}
