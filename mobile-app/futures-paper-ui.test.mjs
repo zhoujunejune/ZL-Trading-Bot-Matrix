@@ -25,20 +25,22 @@ test("real Binance futures wallet balances remain visible",()=>{
 
 test("live-only status and trade history do not fall back to paper PnL",()=>{
   for(const id of ["futuresState","futuresLiveState","futuresPositions","futuresClosed",
-    "futuresPnL","futuresPositionList","futuresHistory","futuresLossStreak"])
+    "futuresPnL","futuresPositionList","futuresHistory"])
     assert.ok(html.includes('id="'+id+'"'),id);
   for(const field of ["s.livePositions","s.liveTrades","s.liveRealizedPnL",
-    "s.liveClosedTrades","s.liveConsecutiveLosses"])
+    "s.liveClosedTrades"])
     assert.ok(js.includes(field),field);
   assert.ok(!js.includes("s.simulatedPnL"));
   assert.ok(!js.includes("s.simulatedBalance"));
 });
 
-test("real trading requires explicit confirmation; automatic consecutive-loss lock is disabled in entry-only mode",()=>{
+test("real trading requires explicit confirmation and preserves independent controls",()=>{
   assert.ok(js.includes('futuresLiveControl(true)')&&js.includes('futuresLiveControl(false)'));
   assert.ok(js.includes('action:enabled?"live_on":"live_off"'));
-  assert.ok(js.includes('s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit)'));
-  assert.ok(js.includes('lossLimit===null?"不启用自动止损次数锁定"'));
+  assert.ok(!js.includes("dailyStopLossLimit"));
+  assert.ok(!js.includes("futuresLossStreak"));
+  assert.ok(!html.includes("每日亏损锁定"));
+  assert.ok(!html.includes("止损次数锁定"));
   assert.ok(!js.includes('Number(s.dailyStopLossLimit)||10'));
   assert.ok(js.includes('liveOn.disabled=futuresControlBusy||!liveReady||s.liveHalted===true||s.halted===true||liveEnabled'));
   assert.ok(js.includes('liveOff.disabled=futuresControlBusy||!liveReady||!liveEnabled'));
@@ -60,7 +62,7 @@ test("live readiness code is not shown as an unresolved restriction after owner 
 });
 
 test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
-  assert.ok(html.includes("按最近5根已收盘15分钟K线结构设置止盈"));
+  assert.ok(html.includes("按最近5根已收盘15分钟K线结构计算"));
   assert.ok(html.includes("机器人不设置止损"));
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(!html.includes("每日亏损锁定"));
@@ -135,7 +137,7 @@ test("futures position capacity is shown independently for long and short, up to
 });
 
 test("futures TP diagnostics separate confirmed structure, pre-entry estimate and recorded order",()=>{
-  for(const label of ["已确认摆动结构参考价","预计止盈挂单价","预计止盈净利润"])
+  for(const label of ["信号扫描参考结构价","预计止盈挂单价","预计止盈净利润"])
     assert.ok(html.includes(label),label);
   for(const id of ["futuresTargetPrice","futuresEstimatedTp","futuresEstimatedNet","futuresTpEstimateStatus"])
     assert.ok(html.includes('id="'+id+'"'),id);
