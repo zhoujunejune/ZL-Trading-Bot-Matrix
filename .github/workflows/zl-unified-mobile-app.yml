@@ -37,7 +37,7 @@ jobs:
           # Older unrelated Goofish workflow commits are already in that parent.
           baseline='b6aefa1a7df3b9e3ac289ae029d0e11a7f2342d6'
           changed=set(subprocess.check_output(['git','diff','--name-only',baseline+'...'+os.environ['GITHUB_SHA']],text=True).splitlines())
-          allowed={'README.md','docs/BTCUSDC_PERPETUAL_SOURCE_OF_TRUTH.md','mobile-app/app.js','mobile-app/futures-paper-ui.test.mjs','mobile-app/manual-real-trade-counter.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
+          allowed={'README.md','docs/BTCUSDC_PERPETUAL_SOURCE_OF_TRUTH.md','mobile-app/app.js','mobile-app/index.html','mobile-app/futures-paper-ui.test.mjs','mobile-app/manual-real-trade-counter.test.mjs','.github/workflows/zl-unified-mobile-app.yml'}
           assert changed==allowed,(changed,allowed)
           assert subprocess.run(['git','diff','--quiet',baseline,os.environ['GITHUB_SHA'],'--','futures-bot-v1']).returncode==0
           base_html=subprocess.check_output(['git','show',baseline+':mobile-app/index.html'],text=True)
@@ -47,7 +47,7 @@ jobs:
           def section(source,marker):
             start=source.index(marker);end=source.index('</section>',start)+len('</section>')
             return source[start:end]
-          assert section(base_html,'<section id="panel-futures"')==section(html,'<section id="panel-futures"')
+          assert section(base_html,'<section id="panel-event10ai"')==section(html,'<section id="panel-event10ai"')
           def function_slice(source,start_marker,end_marker):
             a=source.index(start_marker);b=source.index(end_marker,a);return source[a:b]
           # Allow only the isolated browser-side futures control responsiveness fix.
@@ -87,6 +87,9 @@ jobs:
           assert 'futuresPriceLocation' in html and 'futuresMicroTiming1m' in html
           assert 'futuresMicroPullbackPath' in html
           assert 'BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR' in js
+          assert '第二笔8%或第三笔10%' in html
+          assert '补仓独立判断，距离门槛8%/10%' in js
+          assert '6.5%/8.5%' not in js and '6.5%或第三笔8.5%' not in html
           for name in ('futuresAddMonitorCard','futuresAddMonitor','futuresAddHistory'):
             assert 'id="'+name+'"' in html
           for field in ('addEntryMonitor','currentAdverseDistanceUSDC','requiredDistanceUSDC','currentAdverseDistancePct','requiredDistancePct','signalMatched','addEntryHistory','volatilityReference','distanceInATR','signalAgeSeconds'): 
