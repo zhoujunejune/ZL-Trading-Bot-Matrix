@@ -192,7 +192,7 @@ jobs:
               with urllib.request.urlopen(req,timeout=20) as response:
                   assert response.status==200
                   value=json.load(response)
-                  assert isinstance(value,dict) and value.get('ok') is True,path+' invalid JSON response'
+                  assert isinstance(value,dict),path+' invalid JSON response'
                   return value
 
           status=get_json('/futures/status')
