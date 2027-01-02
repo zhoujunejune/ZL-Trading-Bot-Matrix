@@ -12,9 +12,9 @@ class LiveEngineSnapshotTests(unittest.TestCase):
             "entry_orders":[{"price":90000.0,"qty":0.01}]
         }
         state["add_entry_eligibility"]["BTCUSDC:BOTH"]={
-            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
-            "referencePrice":90000.0,"distanceUSDC":6001.0,
-            "requiredDistanceUSDC":5850.0,"distancePct":6.667,"requiredDistancePct":6.5,
+            "entryCount":2,"side":"BUY","triggerPrice":82799.0,
+            "referencePrice":90000.0,"distanceUSDC":7201.0,
+            "requiredDistanceUSDC":7200.0,"distancePct":8.001,"requiredDistancePct":8.0,
             "ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION,"triggeredAt":100
         }
         state["last_scan"]={"status":"WAIT","side":"BUY","lastPrice":84000.0,
@@ -65,6 +65,31 @@ if __name__=="__main__":
 
 
 class AddEntryMonitorSnapshotTests(unittest.TestCase):
+    def test_add_entry_distance_thresholds_are_8_and_10_percent_and_strict(self):
+        self.assertEqual(live_engine.add_entry_distance_requirement(1,90000.0),(8.0,7200.0))
+        self.assertEqual(live_engine.add_entry_distance_requirement(2,87000.0),(10.0,8700.0))
+
+        first_trade={
+            "entry":90000.0,
+            "entry_orders":[{"price":90000.0,"qty":0.01}]
+        }
+        self.assertIsNone(live_engine.add_entry_trigger(first_trade,"BUY",82800.0))
+        first_add=live_engine.add_entry_trigger(first_trade,"BUY",82799.0)
+        self.assertEqual(first_add["requiredDistancePct"],8.0)
+        self.assertEqual(first_add["requiredDistanceUSDC"],7200.0)
+
+        second_trade={
+            "entry":87000.0,
+            "entry_orders":[
+                {"price":90000.0,"qty":0.01},
+                {"price":84000.0,"qty":0.01}
+            ]
+        }
+        self.assertIsNone(live_engine.add_entry_trigger(second_trade,"BUY",78300.0))
+        second_add=live_engine.add_entry_trigger(second_trade,"BUY",78299.0)
+        self.assertEqual(second_add["requiredDistancePct"],10.0)
+        self.assertEqual(second_add["requiredDistanceUSDC"],8700.0)
+
     def test_second_add_shows_distance_and_waiting_signal(self):
         import time
         state=live_engine.blank()
@@ -91,10 +116,10 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
             "entry_orders":[{"price":90000.0,"qty":0.01}]
         }
         state["add_entry_eligibility"]["BTCUSDC:LONG"]={
-            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
-            "referencePrice":90000.0,"distanceUSDC":6001.0,
-            "distancePct":6.668,"requiredDistancePct":6.5,
-            "requiredDistanceUSDC":5850.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
+            "entryCount":2,"side":"BUY","triggerPrice":82799.0,
+            "referencePrice":90000.0,"distanceUSDC":7201.0,
+            "distancePct":8.001,"requiredDistancePct":8.0,
+            "requiredDistanceUSDC":7200.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
         }
         state["last_scan"]={"status":"WAIT","updatedAt":int(time.time()),"lastPrice":83000.0}
         result=live_engine.add_entry_monitor_snapshot(state,{})
@@ -111,10 +136,10 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
             "entry_orders":[{"price":90000.0,"qty":0.01}]
         }
         state["add_entry_eligibility"]["BTCUSDC:LONG"]={
-            "entryCount":2,"side":"BUY","triggerPrice":83999.0,
-            "referencePrice":90000.0,"distanceUSDC":6001.0,
-            "distancePct":6.668,"requiredDistancePct":6.5,
-            "requiredDistanceUSDC":5850.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
+            "entryCount":2,"side":"BUY","triggerPrice":82799.0,
+            "referencePrice":90000.0,"distanceUSDC":7201.0,
+            "distancePct":8.001,"requiredDistancePct":8.0,
+            "requiredDistanceUSDC":7200.0,"ruleVersion":live_engine.ADD_ENTRY_RULE_VERSION
         }
         state["last_scan"]={"status":"SIGNAL","side":"SELL","updatedAt":int(time.time()),"lastPrice":83000.0}
         result=live_engine.add_entry_monitor_snapshot(state,{})

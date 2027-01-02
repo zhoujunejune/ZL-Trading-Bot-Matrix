@@ -225,9 +225,9 @@ jobs:
               assert status['perSymbolPositionLimit']==6, 'PER_SYMBOL_LIMIT_MISMATCH'
               assert status['perDirectionPositionLimit']==3, 'PER_DIRECTION_LIMIT_MISMATCH'
               assert status['maxEntriesPerDirection']==3, 'ENTRY_LIMIT_MISMATCH'
-              assert status['secondEntryDistancePct']==6.5, 'SECOND_ENTRY_DISTANCE_PCT_MISMATCH'
-              assert status['thirdEntryDistancePct']==8.5, 'THIRD_ENTRY_DISTANCE_PCT_MISMATCH'
-              assert status['addEntryDistanceRuleVersion']=='ADVERSE_DISTANCE_PCT_6_5_8_5_V1', 'ADD_ENTRY_RULE_VERSION_MISMATCH'
+              assert status['secondEntryDistancePct']==8.0, 'SECOND_ENTRY_DISTANCE_PCT_MISMATCH'
+              assert status['thirdEntryDistancePct']==10.0, 'THIRD_ENTRY_DISTANCE_PCT_MISMATCH'
+              assert status['addEntryDistanceRuleVersion']=='ADVERSE_DISTANCE_PCT_8_10_V1', 'ADD_ENTRY_RULE_VERSION_MISMATCH'
               print('MARKET_STREAM_ACCEPTANCE_DIAGNOSTIC',json.dumps(status['marketStream'],ensure_ascii=False))
           except Exception as e:
               print('API_STATUS_ERROR',type(e).__name__,str(e)[:180]); raise
