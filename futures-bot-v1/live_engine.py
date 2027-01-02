@@ -32,7 +32,7 @@ MANUAL_EXIT_MODE=True
 TP_ONLY_MODE=True
 from mtf_strategy import (signals as user_strategy_signals, add_signals as user_add_signals,
                           signal as user_strategy, diagnose as strategy_diagnose,
-                          STRATEGY_VERSION, TP_STRUCTURE_LOOKBACK_1H, _closed_klines, _structural_target_1h)
+                          STRATEGY_VERSION, _closed_klines)
 STATE_FILE=pathlib.Path(os.getenv("LIVE_STATE_FILE","/var/lib/zl-futures-bot/btcusdc-live-state.json"))
 SIGNAL_AUDIT=SignalAudit()
 MARKET_STREAM=None
@@ -88,7 +88,7 @@ def record_cycle_error(state, exc):
 
 def blank():
     return {"halt":False,"pending":None,"live_positions":{},"last_signals":{},"last_scan":{},
-            "add_entry_eligibility":{},"add_entry_history":[],"tp_entry_blocks":{},
+            "add_entry_eligibility":{},"add_entry_history":[],
             "day":None,"daily_stop_losses":0,"halt_reason":None,"history":[]}
 
 def position_key(symbol, position_side):
@@ -103,7 +103,13 @@ ADD_ENTRY_RULE_VERSION="ADVERSE_DISTANCE_PCT_8_10_V1"
 SECOND_ENTRY_MARGIN_MULTIPLIER=1.10
 THIRD_ENTRY_MARGIN_MULTIPLIER=1.20
 ADD_ENTRY_MARGIN_RULE_VERSION="FIRST_ENTRY_MARGIN_BASE_100_110_120_V1"
-MIN_NET_PROFIT_NOTIONAL_PCT=0.7
+MIN_NET_PROFIT_NOTIONAL_PCT=0.6
+TP_POLICY_VERSION="BTCUSDC_TP_BALANCED_V2_0"
+TP_STRUCTURE_LOOKBACK_15M=5
+TP_REVIEW_FIRST_MS=30*60*1000
+TP_REVIEW_SECOND_MS=60*60*1000
+TP_EARLY_EXIT_MIN_NET_PROFIT_NOTIONAL_PCT=0.1
+TP_REVIEW_RETRY_MS=60*1000
 ADD_SIGNAL_MAX_AGE_MS=31*60*1000
 
 
@@ -311,7 +317,7 @@ def claim_signal_for_entry(state, slot, key, eligible):
 
 
 def minimum_net_profit_floor_usdc(entry,quantity,info):
-    """0.7% of entry notional using the exact exchange-rounded TP quantity."""
+    """0.6% estimated net profit on entry notional, after both-side costs."""
     entry=float(entry)
     qty=float(_tp_quantity_text(quantity,info))
     if entry<=0 or qty<=0:
@@ -320,12 +326,12 @@ def minimum_net_profit_floor_usdc(entry,quantity,info):
 
 
 def estimate_structural_take_profit(side,entry,quantity,structure,info):
-    """Keep the confirmed 1h structure unless its fee-aware net is below 0.7% notional."""
+    """Keep the confirmed 15m structure unless estimated net is below 0.6%."""
     entry=float(entry);quantity=float(quantity);structure=float(structure)
     if entry<=0 or quantity<=0:
         raise RuntimeError("止盈估算的入场价或数量无效")
     if (side=="BUY" and structure<=entry) or (side=="SELL" and structure>=entry):
-        raise RuntimeError("1小时摆动结构位不在当前入场价的盈利方向")
+        raise RuntimeError("15分钟摆动结构位不在当前入场价的盈利方向")
     floor_usdc=minimum_net_profit_floor_usdc(entry,quantity,info)
     rounded_qty=float(_tp_quantity_text(quantity,info))
     notional=rounded_qty*entry
@@ -334,9 +340,9 @@ def estimate_structural_take_profit(side,entry,quantity,structure,info):
     target=_tp_price_tick(target,side,info)
     estimated_net=estimate_tp_net_profit(side,entry,quantity,target,info)
     if target<=0 or (side=="BUY" and target<=entry) or (side=="SELL" and target>=entry):
-        raise RuntimeError("重新计算的1小时结构止盈不在有效盈利方向")
+        raise RuntimeError("重新计算的15分钟结构止盈不在有效盈利方向")
     if estimated_net+1e-9<floor_usdc:
-        raise RuntimeError("按交易所数量精度和双边成本计算后，止盈目标仍无法达到0.7%名义价值净利润底线")
+        raise RuntimeError("按交易所数量精度和双边成本计算后，止盈目标仍无法达到0.6%名义价值净利润底线")
     return {"structure":structure,"target":target,
             "estimated_net_profit_usdc":round(estimated_net,8),
             "minimum_net_profit_usdc":round(floor_usdc,8),
@@ -345,47 +351,95 @@ def estimate_structural_take_profit(side,entry,quantity,structure,info):
             "floor_adjusted":bool(target>structure if side=="BUY" else target<structure)}
 
 
-def structural_take_profit(api, trade, average_entry, info, preferred_structure=None):
-    """Prefer a confirmed 1h pivot; enforce a fee-aware 0.7% entry-notional net floor."""
-    entry=float(average_entry)
-    qty=float(trade.get("qty") or 0)
+def _structural_target_15m(rows,side,entry,lookback=TP_STRUCTURE_LOOKBACK_15M,now_ms=None):
+    """Return the center confirmed pivot from the latest five closed 15m candles."""
+    closed,_=_closed_klines(rows,int(time.time()*1000) if now_ms is None else int(now_ms))
+    sample=closed[-int(lookback):]
+    if len(sample)<5:
+        return None
+    highs=[float(x[2]) for x in sample]
+    lows=[float(x[3]) for x in sample]
+    entry=float(entry);middle=2
+    if side=="BUY":
+        level=highs[middle]
+        return level if level>entry and level>=max(highs[:middle]) and level>max(highs[middle+1:]) else None
+    if side=="SELL":
+        level=lows[middle]
+        return level if level<entry and level<=min(lows[:middle]) and level<min(lows[middle+1:]) else None
+    return None
+
+
+def _tp_structure_weakening(rows,side,now_ms=None):
+    """Require two consecutive closed 15m closes through the preceding five-bar structure."""
+    closed,_=_closed_klines(rows,int(time.time()*1000) if now_ms is None else int(now_ms))
+    if len(closed)<7:
+        return {"available":False,"weak":False,"reason":"结构确认至少需要7根已收盘15分钟K线"}
+    reference=closed[-7:-2];confirm=closed[-2:]
+    if side=="BUY":
+        level=min(float(x[3]) for x in reference)
+        closes=[float(x[4]) for x in confirm]
+        weak=all(x<level for x in closes)
+        label="两根15分钟收盘价均跌破前五根结构支撑"
+    elif side=="SELL":
+        level=max(float(x[2]) for x in reference)
+        closes=[float(x[4]) for x in confirm]
+        weak=all(x>level for x in closes)
+        label="两根15分钟收盘价均突破前五根结构阻力"
+    else:
+        return {"available":False,"weak":False,"reason":"无效止盈方向"}
+    return {"available":True,"weak":bool(weak),"level":level,
+            "confirmCloses":closes,"confirmCloseTimes":[int(x[6]) for x in confirm],
+            "reason":label if weak else "尚未连续两根收盘确认结构转弱"}
+
+
+def early_profit_buffer_target(side,entry,quantity,mark,info):
+    """Move TP just beyond mark only when estimated net clears the 0.1% buffer."""
+    entry=float(entry);mark=float(mark)
+    qty=float(_tp_quantity_text(quantity,info))
+    notional=qty*entry
+    buffer_usdc=notional*(TP_EARLY_EXIT_MIN_NET_PROFIT_NOTIONAL_PCT/100.0)
+    current_net=estimate_tp_net_profit(side,entry,qty,mark,info)
+    if current_net+1e-9<buffer_usdc:
+        return None,{"available":False,"currentNetUSDC":round(current_net,8),
+                     "requiredNetUSDC":round(buffer_usdc,8)}
+    filters={x["filterType"]:x for x in info["filters"]}
+    tick=float(Decimal(str(filters["PRICE_FILTER"]["tickSize"])))
+    floor_target=minimum_net_profit_target(side,entry,qty,info,buffer_usdc)
+    if side=="BUY":
+        target=_tp_price_tick(max(floor_target,mark+tick),side,info)
+    elif side=="SELL":
+        target=_tp_price_tick(min(floor_target,mark-tick),side,info)
+    else:
+        raise ValueError("无效止盈方向")
+    target_net=estimate_tp_net_profit(side,entry,qty,target,info)
+    if ((side=="BUY" and target<=mark) or (side=="SELL" and target>=mark)
+            or target_net+1e-9<buffer_usdc):
+        raise RuntimeError("提前止盈目标未能同时满足触发方向和最低净利润缓冲")
+    return target,{"available":True,"currentNetUSDC":round(current_net,8),
+                   "requiredNetUSDC":round(buffer_usdc,8),
+                   "targetNetUSDC":round(target_net,8),"target":target}
+
+
+def structural_take_profit(api,trade,average_entry,info,preferred_structure=None,candles=None):
+    """Use the latest five closed 15m bars and a 0.6% estimated net-profit floor."""
+    entry=float(average_entry);qty=float(trade.get("qty") or 0)
     if entry<=0 or qty<=0:
         raise RuntimeError("止盈计算缺少交易所确认的持仓均价或数量")
     floor_usdc=minimum_net_profit_floor_usdc(entry,qty,info)
     rounded_qty=float(_tp_quantity_text(qty,info))
     position_notional=rounded_qty*entry
-    preferred=None
+    structure=None;structure_lookup_error=None
     try:
-        preferred=float(preferred_structure) if preferred_structure is not None else None
-    except (TypeError,ValueError,OverflowError):
-        preferred=None
-    preferred_valid=(preferred is not None and preferred>0 and
-        ((trade["side"]=="BUY" and preferred>entry) or
-         (trade["side"]=="SELL" and preferred<entry)))
-    structure=preferred if preferred_valid else None
-    structure_lookup_error=None
-    if structure is None:
-        try:
-            rows=api.candles(trade["symbol"],"1h",100)
-            closed,_=_closed_klines(rows,int(time.time()*1000))
-            structure=_structural_target_1h(closed,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_1H)
-        except Exception as exc:
-            structure_lookup_error=type(exc).__name__
-            structure=None
-    if structure is not None:
-        try:
-            structure=float(structure)
-        except (TypeError,ValueError,OverflowError):
-            structure=None
-        if (structure is None or structure<=0 or
-                (trade["side"]=="BUY" and structure<=entry) or
-                (trade["side"]=="SELL" and structure>=entry)):
-            structure=None
+        rows=candles if candles is not None else api.candles(trade["symbol"],"15m",50)
+        structure=_structural_target_15m(rows,trade["side"],entry,lookback=TP_STRUCTURE_LOOKBACK_15M)
+    except Exception as exc:
+        structure_lookup_error=type(exc).__name__
+        structure=None
     if structure is None:
         target=minimum_net_profit_target(trade["side"],entry,qty,info,floor_usdc)
         estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
         if estimated_net+1e-9<floor_usdc:
-            raise RuntimeError("无有效结构位，且备用止盈无法满足0.7%名义价值净利润底线")
+            raise RuntimeError("无有效15分钟结构位，且备用止盈无法满足0.6%名义价值净利润底线")
         trade["tp_min_net_profit_usdc"]=round(floor_usdc,8)
         trade["tp_min_net_profit_pct"]=MIN_NET_PROFIT_NOTIONAL_PCT
         trade["tp_position_notional_usdc"]=round(position_notional,8)
@@ -394,7 +448,7 @@ def structural_take_profit(api, trade, average_entry, info, preferred_structure=
         trade["tp_structure_fallback"]="minimum_net_profit_floor"
         trade["tp_structure_fallback_reason"]=(
             "structure_lookup_error:"+structure_lookup_error
-            if structure_lookup_error else "no_valid_confirmed_structure")
+            if structure_lookup_error else "no_valid_confirmed_15m_pivot")
         return target,None
     estimate=estimate_structural_take_profit(trade["side"],entry,qty,structure,info)
     trade["tp_min_net_profit_usdc"]=estimate["minimum_net_profit_usdc"]
@@ -461,10 +515,15 @@ def load():
         s["add_entry_eligibility"]={}
     if "add_entry_history" not in s:
         s["add_entry_history"]=[]
-    if "tp_entry_blocks" not in s:
-        s["tp_entry_blocks"]={}
-    if not isinstance(s.get("tp_entry_blocks"),dict):
-        raise RuntimeError("TP entry-block ledger invalid; orders disabled")
+    legacy_tp_blocks=s.pop("tp_entry_blocks",{})
+    if isinstance(legacy_tp_blocks,dict):
+        for legacy_slot,legacy_issue in legacy_tp_blocks.items():
+            legacy_trade=s["live_positions"].get(legacy_slot)
+            if isinstance(legacy_trade,dict):
+                legacy_reason=(legacy_issue.get("reason") if isinstance(legacy_issue,dict)
+                               else str(legacy_issue))
+                if legacy_reason:
+                    legacy_trade.setdefault("tp_recovery_error",str(legacy_reason)[:220])
     if not isinstance(s.get("add_entry_history"),list):
         raise RuntimeError("Add-entry history ledger invalid; orders disabled")
     if not isinstance(s.get("add_entry_eligibility"),dict):
@@ -544,91 +603,54 @@ def _finite_positive_float(value):
     return parsed if math.isfinite(parsed) and parsed>0 else None
 
 
-def tp_entry_block_reason(state,slot):
-    block=(state.get("tp_entry_blocks") or {}).get(slot)
-    if not block:
-        return None
-    if isinstance(block,dict):
-        return str(block.get("reason") or "该方向止盈尚未完成交易所核验")
-    return str(block)
-
-
-def mark_tp_entry_block(state,slot,trade,exc):
+def record_tp_management_issue(state,slot,trade,exc):
+    """Record TP trouble without blocking entries or latching the engine."""
     reason=type(exc).__name__+": "+str(exc)[:180]
     trade["tp_exchange_verified"]=False
     trade["tp_recovery_error"]=reason
-    blocks=state.setdefault("tp_entry_blocks",{})
-    previous=blocks.get(slot)
-    blocks[slot]={"reason":reason,"updatedAt":int(time.time())}
+    trade["tp_issue_at"]=int(time.time())
     persist(state)
-    if not isinstance(previous,dict) or previous.get("reason")!=reason:
-        bot.log("futures_tp_recovery_direction_blocked",
-                slot=slot,symbol=trade.get("symbol"),
-                positionSide=trade.get("positionSide"),
-                errorClass=type(exc).__name__,error=str(exc)[:220],
-                globalHaltUnchanged=bool(state.get("halt")))
+    bot.log("futures_tp_management_error_nonblocking",
+            slot=slot,symbol=trade.get("symbol"),positionSide=trade.get("positionSide"),
+            errorClass=type(exc).__name__,error=str(exc)[:220],
+            engineHaltUnchanged=bool(state.get("halt")),entryGateUnchanged=True)
     return reason
 
 
-def mark_tp_entry_verified(state,slot,trade,algo_id=None):
+def mark_tp_verified(state,slot,trade,algo_id=None):
     trade["tp_exchange_verified"]=True
     trade["tp_verified_at"]=int(time.time())
     trade.pop("tp_recovery_error",None)
+    trade.pop("tp_issue_at",None)
     if algo_id is not None:
         trade["tp_algo_id"]=algo_id
-    removed=state.setdefault("tp_entry_blocks",{}).pop(slot,None)
-    if removed:
-        bot.log("futures_tp_recovery_direction_unblocked",
-                slot=slot,symbol=trade.get("symbol"),
-                positionSide=trade.get("positionSide"),tpAlgoId=trade.get("tp_algo_id"))
 
 
 def recover_stale_manual_exit_lock(state):
-    """Clear a stale runtime latch only after each position is verified or locally blocked.
-
-    Unresolved market-entry intents always retain the global halt. This routine never
-    changes exchange orders and never re-arms real trading.
-    """
+    """Clear only explicit legacy TP-caused halts; never touch the owner's live switch."""
     reason=str(state.get("halt_reason") or "")
-    stale_runtime=(reason.startswith("Live cycle failure: RuntimeError")
-                   or reason.startswith("Staged profit management failed: RuntimeError"))
-    stale_tp_adoption=reason.startswith("Live cycle failure: TypeError: float() argument must be a string or a real number, not 'NoneType'")
-    stale_5m_cache_lookup=reason=="Live cycle failure: KeyError: '5m'"
-    stale_tp_missing=reason.startswith("TP-only order missing:")
-    stale_tp_refresh=reason.startswith("TP-only refresh failed")
+    stale_tp_reason=(reason.startswith("TP-only order missing:")
+        or reason.startswith("TP-only refresh failed")
+        or reason.startswith("Staged profit management failed:"))
     positions=state.get("live_positions") or {}
-    blocks=state.get("tp_entry_blocks") or {}
-    localized=all(
-        trade.get("tp_exchange_verified") is True or slot in blocks
-        for slot,trade in positions.items()
-    )
-    recoverable=(stale_runtime or stale_tp_adoption or stale_5m_cache_lookup
-                 or stale_tp_missing or stale_tp_refresh) and localized
-    if not (MANUAL_EXIT_MODE and state.get("halt") and recoverable and not state.get("pending")):
+    tp_only_positions=all(isinstance(t,dict) and t.get("exit_mode") in ("TP_ONLY","MANUAL")
+                          for t in positions.values())
+    if not (state.get("halt") and stale_tp_reason and tp_only_positions and not state.get("pending")):
         return False
     previous=reason
-    preserved_slots=sorted(positions.keys())
     state["halt"]=False
     state["halt_reason"]=None
     audit=list(state.get("halt_recovery_audit") or [])
-    audit.append({
-        "at":dt.datetime.now(dt.timezone.utc).isoformat(),
-        "action":"clear_stale_manual_exit_runtime_lock",
-        "previousReason":previous,
-        "preservedPositionSlots":preserved_slots,
-        "directionalTpBlocks":sorted(blocks.keys()),
-        "pendingOrder":False,
-        "exchangeOrdersUntouched":True,
-        "liveTradingSwitchRemainsOff":True,
-    })
+    audit.append({"at":dt.datetime.now(dt.timezone.utc).isoformat(),
+        "action":"clear_legacy_tp_global_latch_without_entry_lock",
+        "previousReason":previous,"preservedPositionSlots":sorted(positions.keys()),
+        "exchangeOrdersUntouched":True,"ownerLiveSwitchUnchanged":True})
     state["halt_recovery_audit"]=audit[-20:]
     persist(state)
-    live_control.save_enabled(False)
-    bot.log("stale_manual_exit_runtime_lock_cleared",
-            previousReason=previous,preservedPositionSlots=preserved_slots,
-            directionalTpBlocks=sorted(blocks.keys()),liveTradingSwitch=False)
+    bot.log("legacy_tp_global_latch_cleared_nonblocking",
+            previousReason=previous,preservedPositionSlots=sorted(positions.keys()),
+            ownerLiveSwitchUnchanged=True)
     return True
-
 
 
 def halt(state,reason):
@@ -858,7 +880,7 @@ def install_tp_only(api,trade,info,hedge):
                 trade["side"],entry,qty,info,floor_usdc)
             estimated_net=estimate_tp_net_profit(trade["side"],entry,qty,target,info)
         if estimated_net+1e-9<floor_usdc:
-            raise RuntimeError("新仓止盈未达到0.7%名义价值预计净利润底线，拒绝提交")
+            raise RuntimeError("新仓止盈未达到0.6%名义价值预计净利润底线，拒绝提交")
         target=_tp_price_tick(target,trade["side"],info)
         trade["tp"]=target
         trade["tp_min_net_profit_usdc"]=floor_usdc
@@ -881,7 +903,7 @@ def install_tp_only(api,trade,info,hedge):
                 raise RuntimeError("Binance拒绝新止盈，机器人旧止盈信息不完整") from exc
             fallback_net=estimate_tp_net_profit(trade["side"],entry,qty,old_target,info)
             if fallback_net+1e-9<floor_usdc:
-                raise RuntimeError("Binance拒绝新止盈，现有机器人止盈也未满足0.7%名义价值净利润底线") from exc
+                raise RuntimeError("Binance拒绝新止盈，现有机器人止盈也未满足0.6%名义价值净利润底线") from exc
             trade["tp"]=old_target
             trade["tp_reused_existing"]=True
             trade["tp_existing_client_algo_id"]=fallback[0].get("clientAlgoId")
@@ -956,8 +978,8 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
                 bot.log("futures_tp_refresh_4130_restore_failed",
                         symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
                         oldAlgoId=old_id,errorClass=type(restore_exc).__name__)
-                raise RuntimeError("新止盈创建失败，且旧止盈恢复也未确认；已锁定新增开仓，必须人工核查") from restore_exc
-            raise RuntimeError("币安-4130阻止先挂新单；已恢复旧止盈目标并锁定新增开仓") from replace_exc
+                raise RuntimeError("新止盈创建失败，且旧止盈恢复也未确认；已不不改变开仓资格，必须人工核查") from restore_exc
+            raise RuntimeError("币安-4130阻止先挂新单；已恢复旧止盈目标并不不改变开仓资格") from replace_exc
     if not _wait_tp_present(api,trade,new_id,True):
         # The old TP remains intact; never cancel it while the new order is unconfirmed.
         raise RuntimeError("新止盈未能确认有效；旧止盈保持不动")
@@ -976,17 +998,120 @@ def refresh_tp_only(api,trade,info,hedge,new_target):
                     symbol=trade["symbol"],positionSide=trade.get("positionSide","BOTH"),
                     oldAlgoId=old_id,newAlgoId=new_id,
                     cancelErrorClass=type(cancel_error).__name__ if cancel_error else None)
-            raise RuntimeError("新止盈已确认，但旧止盈撤销未确认；已保留新单并停止后续开仓")
+            raise RuntimeError("新止盈已确认，但旧止盈撤销未确认；已保留新单并不不改变开仓资格；记录异常并重试")
     trade["tp"]=new_target;trade["tp_algo_id"]=new_id
     trade["algo_ids"]=[new_id];trade["exit_mode"]="TP_ONLY"
     trade.pop("tp_reused_existing",None);trade.pop("tp_existing_client_algo_id",None)
     trade.pop("tp_replace_recovery_pending",None)
     return new_id
 
+def _position_opened_at_ms(trade):
+    """Use earliest confirmed entry timestamp; adds never reset position age."""
+    value=_finite_positive_float(trade.get("opened_at_ms"))
+    if value is not None:
+        trade["opened_at_ms"]=int(value)
+        return int(value)
+    stamps=[]
+    for row in _entry_ledger(trade):
+        stamp=_finite_positive_float(row.get("atMs"))
+        if stamp is None:
+            stamp=_finite_positive_float(row.get("at"))
+            if stamp is not None:
+                stamp*=1000
+        if stamp is not None:
+            stamps.append(int(stamp))
+    if not stamps:
+        stamp=_finite_positive_float(trade.get("at"))
+        stamps=[int(stamp*1000)] if stamp is not None else [int(time.time()*1000)]
+    trade["opened_at_ms"]=min(stamps)
+    return trade["opened_at_ms"]
+
+
+def _tp_review_stage(trade,age_ms,last_closed_15m_ms):
+    if age_ms<TP_REVIEW_FIRST_MS:
+        return None
+    if not trade.get("tp_review_30m_done"):
+        return "30m"
+    if age_ms<TP_REVIEW_SECOND_MS:
+        return None
+    if not trade.get("tp_review_60m_done"):
+        return "60m"
+    if int(last_closed_15m_ms or 0)>int(trade.get("tp_last_reviewed_15m_close_ms") or 0):
+        return "15m"
+    return None
+
+
+def manage_dynamic_take_profit(api,state,symbol,info,candles,hedge,now_ms=None):
+    """Balanced V2.0 reviews at 30m, 60m, then each new 15m close."""
+    now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
+    closed,_=_closed_klines(candles,now_ms)
+    if not closed:
+        return
+    last_close_ms=int(closed[-1][6])
+    for slot,trade in list((state.get("live_positions") or {}).items()):
+        if trade.get("symbol")!=symbol or trade.get("exit_mode") not in ("TP_ONLY","MANUAL"):
+            continue
+        try:
+            opened_at=_position_opened_at_ms(trade)
+            age_ms=max(0,now_ms-opened_at)
+            stage=_tp_review_stage(trade,age_ms,last_close_ms)
+            if stage is None or now_ms<int(trade.get("tp_review_retry_after_ms") or 0):
+                continue
+            weakening=_tp_structure_weakening(candles,trade["side"],now_ms)
+            target,structure=structural_take_profit(
+                api,trade,float(trade.get("entry") or 0),info,candles=candles)
+            target_source="15m_structure_or_0.6pct_floor"
+            early_detail=None
+            if age_ms>=TP_REVIEW_SECOND_MS and weakening.get("available") and weakening.get("weak"):
+                mark=float(api.mark(symbol))
+                early_target,early_detail=early_profit_buffer_target(
+                    trade["side"],float(trade.get("entry") or 0),
+                    float(trade.get("qty") or 0),mark,info)
+                if early_target is not None:
+                    target=early_target
+                    target_source="two_close_weakness_positive_net_buffer"
+            target=_tp_price_tick(target,trade["side"],info)
+            matches=_matching_open_take_profit(api,trade)
+            if len(matches)>1:
+                raise RuntimeError("同方向存在多个机器人止盈单，无法安全更新")
+            if matches:
+                old_target=_finite_positive_float(matches[0].get("triggerPrice"))
+                if old_target is None or abs(old_target-target)>1e-9:
+                    aid=refresh_tp_only(api,trade,info,hedge,target)
+                else:
+                    aid=matches[0].get("algoId")
+                    trade["tp"]=old_target
+            else:
+                trade["tp"]=target
+                aid=install_tp_only(api,trade,info,hedge)
+            trade["tp"]=target if not trade.get("tp_reused_existing") else trade.get("tp")
+            trade["target_structure"]=structure
+            if stage=="30m":
+                trade["tp_review_30m_done"]=True
+            elif stage=="60m":
+                trade["tp_review_60m_done"]=True
+                trade["tp_last_reviewed_15m_close_ms"]=last_close_ms
+            else:
+                trade["tp_last_reviewed_15m_close_ms"]=last_close_ms
+            trade["tp_review_last_stage"]=stage
+            trade["tp_reviewed_at_ms"]=now_ms
+            trade["tp_review_retry_after_ms"]=0
+            mark_tp_verified(state,slot,trade,aid)
+            persist(state)
+            bot.log("futures_tp_v2_review_completed",symbol=symbol,
+                positionSide=trade.get("positionSide"),stage=stage,
+                ageMinutes=round(age_ms/60000,2),target=trade.get("tp"),
+                targetSource=target_source,structure=structure,
+                minimumNetProfitPct=MIN_NET_PROFIT_NOTIONAL_PCT,
+                weakness=weakening.get("weak",False),earlyProfitBuffer=early_detail)
+        except Exception as exc:
+            trade["tp_review_retry_after_ms"]=now_ms+TP_REVIEW_RETRY_MS
+            record_tp_management_issue(state,slot,trade,exc)
+
+
 def reconcile(api,state,hedge,exchange_positions=None):
     actual=api.positions() if exchange_positions is None else exchange_positions
     owned=state["live_positions"]
-    state.setdefault("tp_entry_blocks",{})
     for slot,trade in list(owned.items()):
         sym=trade["symbol"]
         p=matching_position(actual,trade)
@@ -1000,7 +1125,7 @@ def reconcile(api,state,hedge,exchange_positions=None):
                         api.call("DELETE","/fapi/v1/algoOrder",
                                  {"symbol":sym,"algoId":aid},signed=True)
             except Exception as exc:
-                mark_tp_entry_block(state,slot,trade,exc)
+                record_tp_management_issue(state,slot,trade,exc)
                 continue
             if MANUAL_EXIT_MODE:
                 net=0.0
@@ -1030,7 +1155,6 @@ def reconcile(api,state,hedge,exchange_positions=None):
             state["history"]=state["history"][-300:]
             del owned[slot]
             state.setdefault("add_entry_eligibility",{}).pop(slot,None)
-            state.setdefault("tp_entry_blocks",{}).pop(slot,None)
             if should_latch_daily_loss_lock(is_stop_loss,state["daily_stop_losses"]):
                 state["halt"]=True
                 state["halt_reason"]="daily_ten_consecutive_losses"
@@ -1051,15 +1175,15 @@ def reconcile(api,state,hedge,exchange_positions=None):
                 if not market_info:
                     raise RuntimeError("Market filters unavailable for TP")
                 # Existing bot TP is adopted by algo ID/clientAlgoId. If none exists,
-                # a target is reconstructed from the 1h structure or the existing
-                # 0.7% fee-aware net-profit floor; manual SL orders are never touched.
+                # a target is reconstructed from the 15m structure or the existing
+                # 0.6% fee-aware net-profit floor; manual SL orders are never touched.
                 aid=install_tp_only(api,trade,market_info,hedge)
-                mark_tp_entry_verified(state,slot,trade,aid)
+                mark_tp_verified(state,slot,trade,aid)
                 persist(state)
             except Exception as exc:
                 # A TP recovery problem belongs to this direction only. Keep the
                 # confirmed position intact; block only further entries in this slot.
-                mark_tp_entry_block(state,slot,trade,exc)
+                record_tp_management_issue(state,slot,trade,exc)
             continue
         if MANUAL_EXIT_MODE or trade.get("exit_mode")=="MANUAL":
             raise RuntimeError("Position management mode migration failed; refusing to skip owner TP rules")
@@ -1354,10 +1478,10 @@ def recover_pending_entry(api,state,hedge):
         trade["target_structure"]=structure
         trade["entry_count"]=entry_count(trade)
         persist(state)
-        mark_tp_entry_verified(state,slot,trade,aid)
+        mark_tp_verified(state,slot,trade,aid)
         persist(state)
     except Exception as exc:
-        mark_tp_entry_block(state,slot,trade,exc)
+        record_tp_management_issue(state,slot,trade,exc)
         bot.log("futures_pending_entry_tp_recovery_failed_directionally",
                 symbol=symbol,positionSide=position_side,
                 errorClass=type(exc).__name__,error=str(exc)[:220],
@@ -1410,11 +1534,6 @@ def enter(api,state,s,qty,info,hedge,leverage):
     sym=s["symbol"]
     pos_side=position_side(s["side"],hedge)
     slot=position_key(sym,pos_side)
-    tp_block=tp_entry_block_reason(state,slot)
-    if tp_block:
-        bot.log("futures_entry_blocked_by_direction_tp_recovery",
-                symbol=sym,positionSide=pos_side,reason=tp_block)
-        return False
     prior=state["live_positions"].get(slot)
     activation=state.get("add_entry_eligibility",{}).get(slot)
     allowed,gate_reason,count=directional_add_eligibility(
@@ -1563,7 +1682,7 @@ def enter(api,state,s,qty,info,hedge,leverage):
             trade["external"]=False
             trade["paper"]=False
             trade["exit_mode"]="TP_ONLY"
-            trade.setdefault("opened_at_ms",int(time.time()*1000))
+            trade.setdefault("opened_at_ms",_position_opened_at_ms(trade))
             trade.setdefault("at",int(time.time()))
             trade.setdefault("algo_ids",[])
             trade["target_structure"]=s.get("targetStructure")
@@ -1597,10 +1716,10 @@ def enter(api,state,s,qty,info,hedge,leverage):
             trade["target_structure"]=structure
             trade["entry_count"]=entry_count(trade)
             persist(state)
-            mark_tp_entry_verified(state,slot,trade,aid)
+            mark_tp_verified(state,slot,trade,aid)
             persist(state)
         except Exception as exc:
-            mark_tp_entry_block(state,slot,trade,exc)
+            record_tp_management_issue(state,slot,trade,exc)
             bot.log("futures_tp_only_refresh_failed_directionally",symbol=sym,side=s["side"],
                     entryCount=entry_count(trade),errorClass=type(exc).__name__,error=str(exc)[:220],
                     globalHaltUnchanged=bool(state.get("halt")))
@@ -1729,6 +1848,7 @@ def tick(api,state,hedge):
         c1m=MARKET_STREAM.get_klines("1m",80) if MARKET_STREAM else None
         api.candle_sources["1m"]="websocket" if c1m is not None else "websocket_auxiliary_waiting"
         now_ms=int(time.time()*1000)
+        manage_dynamic_take_profit(api,state,sym,market,c15,hedge,now_ms)
         raw_new_candidates=user_strategy_signals(c4h,c1h,c15,c5,c1m=c1m)
         new_candidates=[x for x in raw_new_candidates if add_entry_signal_is_fresh(x,now_ms)]
         new_by_side={x["side"]:x for x in new_candidates}
@@ -1822,7 +1942,7 @@ def tick(api,state,hedge):
                                  "minimum_net_profit_pct":MIN_NET_PROFIT_NOTIONAL_PCT,
                                  "position_notional_usdc":round(rounded_preview_qty*gate_price,8),
                                  "floor_adjusted":True}
-                        preview_status="无有效1小时结构位；按总持仓名义价值0.7%及双边成本估算兜底；成交后按真实持仓重算"
+                        preview_status="无有效15分钟结构位；按总持仓名义价值0.6%及双边成本估算兜底；成交后按真实持仓重算"
                 except Exception as exc:
                     preview_status="暂不可估算："+str(exc)[:100]
         # Distance activation is independent from either signal engine. Once crossed,
@@ -1880,10 +2000,6 @@ def tick(api,state,hedge):
             existing=state["live_positions"].get(slot)
             # Existing directions consume only their independent reversal/add signal.
             # Flat directions consume only the original V3.1 new-entry signal.
-            tp_block=tp_entry_block_reason(state,slot)
-            if tp_block:
-                state["last_scan"].setdefault("tpEntryBlocks",{})[side]=tp_block
-                continue
             candidate=(add_by_side.get(side) if existing else new_by_side.get(side))
             if not candidate:
                 continue
@@ -1946,13 +2062,9 @@ def tick(api,state,hedge):
             for audit_side in ("BUY", "SELL"):
                 audit_slot = position_key(sym, position_side(audit_side, hedge))
                 audit_existing = state["live_positions"].get(audit_slot)
-                tp_block=tp_entry_block_reason(state,audit_slot)
                 if block_reason:
                     decision_status = "BLOCKED_GLOBAL"
                     decision_reason = block_reason
-                elif tp_block:
-                    decision_status = "TP_PROTECTION_PENDING"
-                    decision_reason = "该方向止盈未完成交易所核验，暂停该方向开仓/补仓："+tp_block
                 elif audit_side in queued_sides:
                     decision_status = "ENTRY_ELIGIBLE"
                     decision_reason = "信号及本轮方向执行门槛通过，进入后续下单流程"
@@ -2092,7 +2204,7 @@ def tick(api,state,hedge):
         filled_trade=state["live_positions"].get(slot,{})
         tp_verified=filled_trade.get("tp_exchange_verified") is True
         state["last_scan"].update({"status":"POSITION_OPEN",
-            "reason":("开仓已执行；该方向止盈已按最新1小时结构更新，机器人不管理止损"
+            "reason":("开仓已执行；该方向止盈已按最新15分钟结构更新，机器人不管理止损"
                       if tp_verified else "开仓成交已确认；该方向止盈正在恢复核验，已暂停该方向后续开仓/补仓，另一方向独立评估"),
             "entryCount":entry_count(filled_trade),
             "takeProfit":filled_trade.get("tp")})
@@ -2280,7 +2392,7 @@ def snapshot(worker,quotes):
       "positionDetails":[x for x in positions if x is not None],
       "addEntryMonitor":add_entry_monitor_snapshot(state,quotes,sizing.get("margin_usdc"),controls.get("leverage",30)),
       "addEntryHistory":list(state.get("add_entry_history") or [])[-30:],
-      "tpEntryBlocks":dict(state.get("tp_entry_blocks") or {}),
+      "tpEntryBlocks":{},"tpPolicyVersion":TP_POLICY_VERSION,
       "latestPrices":quotes,"marketStream":market_stream_status(),"futuresWallet":public_wallet(worker.get("wallet")),
       "preflight":worker.get("preflight"),
       "exchangeAccess":("已认证连接" if (worker.get("preflight") or {}).get("authenticated") else

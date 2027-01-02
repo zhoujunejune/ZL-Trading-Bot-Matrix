@@ -121,7 +121,7 @@ class TPRecoveryTests(unittest.TestCase):
         matches = live_engine._matching_open_take_profit(api, long_trade())
         self.assertEqual(matches, [])
 
-    def test_tp_reconcile_failure_blocks_only_that_direction_without_global_halt(self):
+    def test_tp_reconcile_failure_is_nonblocking_without_global_halt(self):
         state = live_engine.blank()
         trade = long_trade()
         slot = "BTCUSDC:LONG"
@@ -137,7 +137,8 @@ class TPRecoveryTests(unittest.TestCase):
             unknown = live_engine.reconcile(api, state, True, actual)
         self.assertEqual(unknown, [])
         self.assertFalse(state["halt"])
-        self.assertIn(slot, state["tp_entry_blocks"])
+        self.assertNotIn("tp_entry_blocks",state)
+        self.assertIsNotNone(trade.get("tp_recovery_error"))
         self.assertFalse(trade["tp_exchange_verified"])
 
     def test_stale_tp_lock_is_cleared_only_after_direction_is_verified_or_blocked(self):
@@ -146,7 +147,7 @@ class TPRecoveryTests(unittest.TestCase):
         state["halt"] = True
         state["halt_reason"] = "TP-only order missing: TypeError"
         state["live_positions"][slot] = long_trade(tp_exchange_verified=False)
-        state["tp_entry_blocks"][slot] = {"reason": "TypeError: temporary decode failure"}
+        state["tp_entry_blocks"] = {slot: {"reason": "TypeError: temporary decode failure"}}
         with patch.object(live_engine, "persist"), \
              patch.object(live_engine.live_control, "save_enabled") as save_enabled, \
              patch.object(live_engine.bot, "log"):
@@ -154,7 +155,7 @@ class TPRecoveryTests(unittest.TestCase):
         self.assertTrue(recovered)
         self.assertFalse(state["halt"])
         self.assertIsNone(state["halt_reason"])
-        save_enabled.assert_called_once_with(False)
+        save_enabled.assert_not_called()
 
     def test_pending_market_order_prevents_stale_tp_lock_recovery(self):
         slot = "BTCUSDC:LONG"
@@ -163,18 +164,106 @@ class TPRecoveryTests(unittest.TestCase):
         state["halt_reason"] = "TP-only order missing: TypeError"
         state["pending"] = {"clientId": "ZLF_PENDING"}
         state["live_positions"][slot] = long_trade(tp_exchange_verified=False)
-        state["tp_entry_blocks"][slot] = {"reason": "TypeError: temporary decode failure"}
+        state["tp_entry_blocks"] = {slot: {"reason": "TypeError: temporary decode failure"}}
         with patch.object(live_engine, "persist") as persist:
             recovered = live_engine.recover_stale_manual_exit_lock(state)
         self.assertFalse(recovered)
         self.assertTrue(state["halt"])
         persist.assert_not_called()
 
-    def test_blocked_long_does_not_block_short_direction(self):
-        state = live_engine.blank()
-        state["tp_entry_blocks"]["BTCUSDC:LONG"] = {"reason": "TP not verified"}
-        self.assertIsNotNone(live_engine.tp_entry_block_reason(state, "BTCUSDC:LONG"))
-        self.assertIsNone(live_engine.tp_entry_block_reason(state, "BTCUSDC:SHORT"))
+    def test_tp_management_error_never_creates_direction_entry_block(self):
+        state=live_engine.blank()
+        slot="BTCUSDC:LONG"
+        trade=long_trade()
+        state["live_positions"][slot]=trade
+        with patch.object(live_engine,"persist"), patch.object(live_engine.bot,"log"):
+            live_engine.record_tp_management_issue(state,slot,trade,RuntimeError("simulated TP failure"))
+        self.assertNotIn("tp_entry_blocks",state)
+        self.assertFalse(state["halt"])
+        self.assertIsNotNone(trade.get("tp_recovery_error"))
+
+
+
+
+class BalancedTPV2PolicyTests(unittest.TestCase):
+    @staticmethod
+    def candle(high,low,close,stamp):
+        return [stamp,close,high,low,close,1,stamp+899999,0,0,0,0,0]
+
+    def test_five_closed_15m_candle_pivot(self):
+        now=10_000_000
+        rows=[
+            self.candle(50200,49800,50000,now-7_000_000),
+            self.candle(50300,49900,50100,now-6_000_000),
+            self.candle(50600,50000,50400,now-5_000_000),
+            self.candle(50400,49950,50100,now-4_000_000),
+            self.candle(50300,49850,50050,now-3_000_000),
+        ]
+        self.assertEqual(live_engine._structural_target_15m(rows,"BUY",50000,now_ms=now),50600)
+
+    def test_forming_candle_excluded_from_pivot(self):
+        now=10_000_000
+        rows=[
+            self.candle(50200,49800,50000,now-7_000_000),
+            self.candle(50300,49900,50100,now-6_000_000),
+            self.candle(50600,50000,50400,now-5_000_000),
+            self.candle(50400,49950,50100,now-4_000_000),
+            self.candle(50300,49850,50050,now-3_000_000),
+            self.candle(51000,49700,50800,now),
+        ]
+        self.assertEqual(live_engine._structural_target_15m(rows,"BUY",50000,now_ms=now),50600)
+
+    def test_two_close_structure_weakness_for_long_and_short(self):
+        now=20_000_000
+        longs=[
+            self.candle(50500,49000,50000,now-8_000_000),
+            self.candle(50400,49100,50000,now-7_000_000),
+            self.candle(50300,49200,50000,now-6_000_000),
+            self.candle(50400,49050,50000,now-5_000_000),
+            self.candle(50300,49020,50000,now-4_000_000),
+            self.candle(49500,48900,48950,now-3_000_000),
+            self.candle(49400,48800,48900,now-2_000_000),
+        ]
+        self.assertTrue(live_engine._tp_structure_weakening(longs,"BUY",now_ms=now)["weak"])
+        longs[-1][4]=49010
+        self.assertFalse(live_engine._tp_structure_weakening(longs,"BUY",now_ms=now)["weak"])
+        shorts=[
+            self.candle(51000,49500,50000,now-8_000_000),
+            self.candle(50900,49600,50000,now-7_000_000),
+            self.candle(50800,49700,50000,now-6_000_000),
+            self.candle(50950,49650,50000,now-5_000_000),
+            self.candle(50980,49680,50000,now-4_000_000),
+            self.candle(51100,50500,51050,now-3_000_000),
+            self.candle(51200,50600,51100,now-2_000_000),
+        ]
+        self.assertTrue(live_engine._tp_structure_weakening(shorts,"SELL",now_ms=now)["weak"])
+
+    def test_net_floor_is_point_six_percent_of_entry_notional(self):
+        self.assertAlmostEqual(live_engine.minimum_net_profit_floor_usdc(50000,0.001,INFO),0.3,places=8)
+
+    def test_early_profit_buffer_not_available_while_position_is_losing(self):
+        target,detail=live_engine.early_profit_buffer_target("BUY",50000,0.001,49900,INFO)
+        self.assertIsNone(target)
+        self.assertFalse(detail["available"])
+
+    def test_first_entry_timestamp_does_not_reset_after_add(self):
+        trade=long_trade(opened_at_ms=None,entry_orders=[
+            {"qty":0.001,"price":50000,"atMs":1_700_000_000_000},
+            {"qty":0.001,"price":49000,"atMs":1_700_000_600_000},
+        ])
+        self.assertEqual(live_engine._position_opened_at_ms(trade),1_700_000_000_000)
+
+    def test_review_schedule_30m_60m_and_each_new_15m_close(self):
+        trade={}
+        self.assertIsNone(live_engine._tp_review_stage(trade,29*60*1000,1))
+        self.assertEqual(live_engine._tp_review_stage(trade,30*60*1000,1),"30m")
+        trade["tp_review_30m_done"]=True
+        self.assertIsNone(live_engine._tp_review_stage(trade,45*60*1000,1))
+        self.assertEqual(live_engine._tp_review_stage(trade,60*60*1000,1),"60m")
+        trade["tp_review_60m_done"]=True
+        trade["tp_last_reviewed_15m_close_ms"]=100
+        self.assertIsNone(live_engine._tp_review_stage(trade,61*60*1000,100))
+        self.assertEqual(live_engine._tp_review_stage(trade,61*60*1000,101),"15m")
 
 
 if __name__ == "__main__":
@@ -238,7 +327,8 @@ class PendingEntryRecoveryTests(unittest.TestCase):
         self.assertEqual(live_engine.entry_count(prior),2)
         self.assertAlmostEqual(prior["qty"],0.002)
         self.assertAlmostEqual(prior["entry"],49500)
-        self.assertIn(slot,state["tp_entry_blocks"])
+        self.assertNotIn("tp_entry_blocks",state)
+        self.assertIsNotNone(prior.get("tp_recovery_error"))
         self.assertFalse(prior["tp_exchange_verified"])
         self.assertFalse(state["halt"])
 
