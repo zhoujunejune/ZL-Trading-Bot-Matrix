@@ -323,7 +323,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
  </div>
  <div class="card" id="futuresMarginCard">
   <div class="card-top"><div class="card-title">每笔开仓投入金额</div><span class="pill" id="futuresMarginState">读取中</span></div>
-  <p class="site-footnote">输入每次开仓使用的保证金，单位 USDC。杠杆沿用服务器现有配置，不在这里修改；保存后仅影响后续新开仓，不改变已有持仓。</p>
+  <p class="site-footnote">这里设置每个方向首笔开仓的保证金。该方向第二笔补仓按首笔金额的110%，第三笔按120%；多空分别锁定各自首笔基准。之后修改默认金额，只影响新的首笔开仓，不改变已有方向的补仓金额。</p>
   <label for="futuresMarginUsdc" class="label">每笔保证金（USDC）</label>
   <input id="futuresMarginUsdc" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="请输入金额"
    style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c8d9e8;border-radius:12px;background:#fff;color:#17324a;font:inherit;font-size:17px">
@@ -363,7 +363,7 @@ button,a{-webkit-tap-highlight-color:transparent}button{font:inherit;cursor:poin
   <div class="kvline"><span class="label">每日亏损锁定</span><span class="value">不启用</span></div>
   <div class="kvline"><span class="label">止损次数锁定</span><span class="value" id="futuresLossStreak">不启用（手动出场）</span></div>
   <div class="kvline"><span class="label">今日开仓次数</span><span class="value" id="futuresDailyEntries">—</span></div>
-  <p class="site-footnote">每次开仓均按后台设置的每笔保证金 × 服务器现有杠杆配置计算；保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓使用V4.1五条独立通道：趋势延续、顺势回踩、逆势短线反转、短线结构突破、5分钟回踩；BUY与SELL独立扫描，4小时和1小时仅作背景，15分钟识别形态、5分钟确认，1分钟只辅助定位；成交后按已确认1小时结构止盈，并执行0.7%名义价值净利润底线；新开仓按最近12根已收盘1小时K线结构设置止盈
+  <p class="site-footnote">每个方向首笔开仓按后台设置的保证金 × 服务器现有杠杆计算；同方向第二笔按首笔保证金的110%，第三笔按120%，多空分别锁定各自首笔基准。保证金模式为全仓（CROSSED），多空各最多三笔，合计最多六笔。新开仓使用V4.1五条独立通道：趋势延续、顺势回踩、逆势短线反转、短线结构突破、5分钟回踩；BUY与SELL独立扫描，4小时和1小时仅作背景，15分钟识别形态、5分钟确认，1分钟只辅助定位；成交后按已确认1小时结构止盈，并执行0.7%名义价值净利润底线；新开仓按最近12根已收盘1小时K线结构设置止盈
 ，最低预估净利润为总持仓名义价值的0.7%；机器人不设置止损；无自动止损可能导致全部投入保证金损失。订单状态核对、防重复提交和异常账户暂停仍保留。</p>
  </div>
  <div class="card">

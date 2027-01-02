@@ -1,7 +1,7 @@
 /* Haipai BTCUSDC app — browser-only client; no exchange credentials or direct order calls. */
 "use strict";
 const APP_DEPLOY_SHA="__ZL_APP_RELEASE_SHA__"; // Replaced with immutable commit SHA at Alibaba deployment.
-const APP_VERSION="1.11.1"; // PWA application version; strategy version is supplied by the backend.
+const APP_VERSION="1.11.2"; // PWA application version; strategy version is supplied by the backend.
 const FUTURES_V4_3_STRATEGY_VERSION="BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR";
 const FUTURES_V4_2_STRATEGY_VERSION="BTCUSDC_SCALP_V4_2_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR";
 const FUTURES_V4_STRATEGY_VERSION="BTCUSDC_SCALP_V4_DUAL_SIDE_15M_5M_TREND_REVERSAL_BREAKOUT_TP_PCT_FLOOR";
@@ -784,8 +784,8 @@ function renderFuturesStatus(s){
   marginInput.value=sizing.margin_usdc==null?"":String(sizing.margin_usdc);
  }
  put("futuresMarginSaved",sizing.margin_usdc==null?
-  "尚未设置金额。保存后才会按该金额计算新仓数量。":
-  "服务器已保存：每笔 "+Number(sizing.margin_usdc).toFixed(2)+" USDC");
+  "尚未设置金额。保存后可用于新方向首笔开仓。补仓按该方向首笔金额的110%/120%计算。":
+  "服务器已保存：新方向首笔 "+Number(sizing.margin_usdc).toFixed(2)+" USDC；已有方向补仓按各自首笔基准的110%/120%计算。");
  put("futuresMarginState",sizing.margin_usdc==null?"未设置":"已保存");
  const wallet=s.futuresWallet||{},assets=wallet.assets||{};
  const realWallet=wallet.status==="ok"||wallet.status==="stale";
@@ -834,6 +834,10 @@ function renderFuturesStatus(s){
    const metric=(label,value)=>{const box=node("div","add-monitor-metric");box.append(node("small","",label));box.append(node("b","",value));return box;};
    grid.append(metric("当前真实成交笔数",String(m.entryCount??0)+"/3"));
    grid.append(metric("下一笔补仓",m.nextEntryCount?("第"+m.nextEntryCount+"笔"):"—"));
+   const marginFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toFixed(2)+" USDC";
+   grid.append(metric("首笔保证金基准",marginFmt(m.firstEntryMarginUSDC)));
+   grid.append(metric("下一笔计划保证金",marginFmt(m.nextEntryMarginUSDC)));
+   grid.append(metric("第二笔 / 第三笔金额",marginFmt(m.secondEntryMarginUSDC)+" / "+marginFmt(m.thirdEntryMarginUSDC)));
    grid.append(metric("补仓参考价",priceFmt(m.referencePrice)));
    grid.append(metric("当前扫描价",priceFmt(m.currentPrice)));
    grid.append(metric("当前不利偏离",m.currentAdverseDistanceUSDC==null?"—":(m.currentAdverseDistancePct==null?"—":Number(m.currentAdverseDistancePct).toFixed(3)+"%")+" · "+Number(m.currentAdverseDistanceUSDC).toLocaleString("en-US",{maximumFractionDigits:2})+" USDC"));
