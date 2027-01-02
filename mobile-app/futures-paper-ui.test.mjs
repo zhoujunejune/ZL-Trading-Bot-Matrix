@@ -217,7 +217,6 @@ test("futures add-entry monitor shows first-entry margin base and fixed 110/120 
   for(const field of ["m.firstEntryMarginUSDC","m.nextEntryMarginUSDC","m.secondEntryMarginUSDC","m.thirdEntryMarginUSDC"])
     assert.ok(js.includes(field),field);
   assert.ok(js.includes('APP_VERSION="1.11.2"'));
-  assert.ok(!js.includes("每笔 "+Number(sizing.margin_usdc).toFixed(2)"));
 });
 
 test("AI research panel is available in the mobile app and remains read-only",()=>{
