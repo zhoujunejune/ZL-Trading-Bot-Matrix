@@ -145,64 +145,74 @@ jobs:
         with: {python-version: '3.11'}
       - name: Install Alibaba SWAS SDK
         run: python -m pip install -q alibabacloud_swas_open20200601==4.0.0
-      - name: Publish Event10 AI UI static files only; no service or proxy operations
+      - name: Publish mobile app static files only; no service or proxy operations
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
           ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
         run: python mobile-app/aliyun_deploy.py
-      - name: Verify authenticated public page and install assets
+      - name: Verify authenticated BTCUSDC futures page, margin schedule and install assets
         env:
           ZL_PANEL_PASSWORD: ${{ secrets.ZL_PANEL_PASSWORD }}
         run: |
           python - <<'PY'
-          import base64,os,urllib.request
+          import base64, json, os, urllib.request
           password=os.environ.get('ZL_PANEL_PASSWORD','')
           if not password:
               print('MOBILE_APP_AUTHENTICATED_PUBLIC_TEST_NOT_CONFIGURED')
               raise SystemExit(0)
           basic=base64.b64encode(('zl:'+password).encode()).decode()
           base='https://prediction.47-237-135-203.sslip.io'
-          for path,needle in (('/app/','id="panel-event10ai"'),('/app/','id="panel-futures"'),
-                              ('/app/app.js','fetch("/event10/api/ai"'),('/app/app.js','/futures/api/control'),
-                              ('/app/manifest.webmanifest','"standalone"'),
-                              ('/app/icon.svg','data:image/png;base64,'),
-                              ('/app/version.json','"updateType":"web"'),
-                              ('/app/sw.js','fetch(event.request)')):
-              req=urllib.request.Request(base+path,headers={'Authorization':'Basic '+basic,'Cache-Control':'no-cache'})
+          checks=(
+              ('/app/','id="panel-futures"'),
+              ('/app/','每个方向首笔开仓的保证金'),
+              ('/app/','第二笔补仓按首笔金额的110%'),
+              ('/app/','第三笔按120%'),
+              ('/app/app.js','APP_VERSION="1.11.2"'),
+              ('/app/app.js','m.firstEntryMarginUSDC'),
+              ('/app/app.js','m.nextEntryMarginUSDC'),
+              ('/app/app.js','m.secondEntryMarginUSDC'),
+              ('/app/app.js','m.thirdEntryMarginUSDC'),
+              ('/app/app.js','/futures/api/control'),
+              ('/app/manifest.webmanifest','"standalone"'),
+              ('/app/icon.svg','data:image/png;base64,'),
+              ('/app/version.json','"updateType":"web"'),
+              ('/app/sw.js','fetch(event.request)'),
+          )
+          for path,needle in checks:
+              req=urllib.request.Request(base+path,headers={
+                  'Authorization':'Basic '+basic,'Cache-Control':'no-cache'})
               with urllib.request.urlopen(req,timeout=14) as response:
                   body=response.read(240000).decode('utf8','replace')
-                  assert response.status==200 and needle in body,(path,response.status)
-              print('MOBILE_APP_PUBLIC_ASSET_OK',path)
-          print('MOBILE_APP_PUBLIC_AUTHENTICATED_TESTS_PASS')
-          print('EVENT10_AI_UI_DISTINCT_FROM_FUTURES_AI=true')
-          import json
+                  assert response.status==200 and needle in body,(path,response.status,needle)
+              print('BTCUSDC_FUTURES_PUBLIC_ASSET_OK',path,needle)
+
           def get_json(path):
               req=urllib.request.Request(base+path,headers={
                   'Authorization':'Basic '+basic,'Cache-Control':'no-store'})
               with urllib.request.urlopen(req,timeout=20) as response:
                   assert response.status==200
-                  return json.load(response)
-          event_ai=get_json('/event10/api/ai')
-          assert event_ai.get('ok') is True and event_ai.get('enabled') is True
-          assert isinstance(event_ai.get('history'),list)
-          assert isinstance(event_ai.get('stats'),dict) and isinstance(event_ai.get('memory'),dict)
-          print('EVENT10_PUBLIC_AI_API_OK=true')
-          print('EVENT10_PUBLIC_AI_HISTORY_COUNT='+str(len(event_ai['history'])))
-          print('EVENT10_PUBLIC_AI_MEMORY_RECORDS='+str(event_ai['memory'].get('journalRecords')))
-          print('EVENT10_PUBLIC_AI_SETTLED_CASES='+str(event_ai['memory'].get('settledCases')))
-          event_status=get_json('/event10/api/status')
-          ai=event_status.get('aiBrain') or {}
-          assert event_status.get('aiPrimaryDecision') is True
-          assert event_status.get('aiDecisionMode')=='INDEPENDENT_UP_DOWN_WAIT_EVERY_10M'
-          assert ai.get('enabled') is True
-          assert ai.get('configured') is True, 'EVENT10_DEEPSEEK_NOT_CONFIGURED'
-          prediction=ai.get('latest') or {}
-          assert prediction and prediction.get('status')=='LOCKED', prediction.get('status')
-          assert prediction.get('direction') in ('UP','DOWN','WAIT')
-          print('EVENT10_LIVE_AI_CONFIGURED=true')
-          print('EVENT10_LIVE_AI_PREDICTION_STATUS='+prediction['status'])
-          print('EVENT10_LIVE_AI_DIRECTION='+prediction['direction'])
-          print('EVENT10_AI_FRONTEND_CARD_PUBLISHED=true')
+                  value=json.load(response)
+                  assert isinstance(value,dict) and value.get('ok') is True,path+' invalid JSON response'
+                  return value
+
+          status=get_json('/futures/status')
+          assert status.get('addEntryMarginRuleVersion')=='FIRST_ENTRY_MARGIN_BASE_100_110_120_V1'
+          assert status.get('secondEntryMarginMultiplier')==1.10
+          assert status.get('thirdEntryMarginMultiplier')==1.20
+          monitor=status.get('addEntryMonitor') or {}
+          for direction in ('LONG','SHORT'):
+              row=monitor.get(direction)
+              assert isinstance(row,dict),'FUTURES_ADD_MARGIN_MONITOR_MISSING_'+direction
+              for field in ('firstEntryMarginUSDC','nextEntryMarginUSDC',
+                            'secondEntryMarginUSDC','thirdEntryMarginUSDC',
+                            'entryMarginBaseSource','entryMarginRuleVersion'):
+                  assert field in row,'FUTURES_ADD_MARGIN_FIELD_MISSING_'+direction+'_'+field
+              assert row.get('entryMarginRuleVersion')=='FIRST_ENTRY_MARGIN_BASE_100_110_120_V1'
+          assert status.get('liveTradingEnabled') is False,'LIVE_SWITCH_MUST_REMAIN_OFF'
+          print('BTCUSDC_FUTURES_ADD_MARGIN_API_OK=true')
+          print('BTCUSDC_FUTURES_ADD_MARGIN_MULTIPLIERS=1.00,1.10,1.20')
+          print('BTCUSDC_FUTURES_LIVE_SWITCH_OFF=true')
+          print('BTCUSDC_FUTURES_PUBLIC_ACCEPTANCE_PASS=true')
           PY
 
   report:
@@ -219,10 +229,10 @@ jobs:
         run: |
           if [ "$VERIFY_RESULT" = success ] && [ "$DEPLOY_RESULT" = success ]; then
             state=success
-            description="EVENT10 AI UI static release and live AI status confirmed"
+            description="BTCUSDC futures static release and first-entry add-margin status confirmed"
           else
             state=failure
-            description="EVENT10 AI UI release not confirmed: tests=$VERIFY_RESULT deploy=$DEPLOY_RESULT"
+            description="BTCUSDC futures app release not confirmed: tests=$VERIFY_RESULT deploy=$DEPLOY_RESULT"
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$state" -f context="zl-unified-mobile-app-deploy" \
