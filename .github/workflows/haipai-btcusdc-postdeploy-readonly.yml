@@ -93,6 +93,9 @@ jobs:
                   'secondEntryDistancePct':d.get('secondEntryDistancePct'),
                   'thirdEntryDistancePct':d.get('thirdEntryDistancePct'),
                   'addEntryDistanceRuleVersion':d.get('addEntryDistanceRuleVersion'),
+                  'addEntryMarginRuleVersion':d.get('addEntryMarginRuleVersion'),
+                  'secondEntryMarginMultiplier':d.get('secondEntryMarginMultiplier'),
+                  'thirdEntryMarginMultiplier':d.get('thirdEntryMarginMultiplier'),
                   'marketStream':{k:ms.get(k) for k in ('connected','fresh','markPriceStreamConnected')},
                   'strategy':d.get('strategy'),'strategyVersion':d.get('strategyVersion'),'liveSizing':d.get('liveSizing')
               }
@@ -193,6 +196,9 @@ jobs:
                   for field in ('status','entryCount','thresholdTriggered','signalMatched',
                                 'currentAdverseDistanceUSDC','requiredDistanceUSDC',
                                 'currentAdverseDistancePct','requiredDistancePct',
+                                'firstEntryMarginUSDC','nextEntryMarginUSDC',
+                                'secondEntryMarginUSDC','thirdEntryMarginUSDC',
+                                'entryMarginBaseSource','entryMarginRuleVersion',
                                 'volatilityReference','distanceInATR','signalAgeSeconds',
                                 'addSignalStatus','addSignalReason','addSignalChecks'):
                       assert field in row, 'ADD_ENTRY_MONITOR_FIELD_MISSING_'+direction+'_'+field
@@ -228,6 +234,9 @@ jobs:
               assert status['secondEntryDistancePct']==8.0, 'SECOND_ENTRY_DISTANCE_PCT_MISMATCH'
               assert status['thirdEntryDistancePct']==10.0, 'THIRD_ENTRY_DISTANCE_PCT_MISMATCH'
               assert status['addEntryDistanceRuleVersion']=='ADVERSE_DISTANCE_PCT_8_10_V1', 'ADD_ENTRY_RULE_VERSION_MISMATCH'
+              assert status['addEntryMarginRuleVersion']=='FIRST_ENTRY_MARGIN_BASE_100_110_120_V1', 'ADD_ENTRY_MARGIN_RULE_VERSION_MISMATCH'
+              assert status['secondEntryMarginMultiplier']==1.10, 'SECOND_ENTRY_MARGIN_MULTIPLIER_MISMATCH'
+              assert status['thirdEntryMarginMultiplier']==1.20, 'THIRD_ENTRY_MARGIN_MULTIPLIER_MISMATCH'
               print('MARKET_STREAM_ACCEPTANCE_DIAGNOSTIC',json.dumps(status['marketStream'],ensure_ascii=False))
           except Exception as e:
               print('API_STATUS_ERROR',type(e).__name__,str(e)[:180]); raise
