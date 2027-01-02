@@ -78,7 +78,7 @@ jobs:
           assert 'futuresCheck4h' in html and 'futuresCheck1h' in html and 'futuresCheck5m' in html and 'futuresCheck1hTP' in html
           assert 'futuresBuyEntrySignal' in html and 'futuresSellEntrySignal' in html and 'futuresBreakoutPath' in html
           assert '4小时趋势背景（不作反向否决）' in html and '1小时结构背景（不作硬门槛）' in html
-          assert '15分钟多空入场形态' in html and '5分钟多空方向确认' in html and '1小时结构止盈' in html
+          assert '15分钟多空入场形态' in html and '5分钟多空方向确认' in html and '动态止盈策略版本（后台实时状态）' in html
           assert 'BTCUSDC 永续超短线双向策略' in html
           assert 'panel-guardian' not in html and 'panel-overview' not in html
           assert 'data-go="guardian"' not in html and 'data-go="overview"' not in html
