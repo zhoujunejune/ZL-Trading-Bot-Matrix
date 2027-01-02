@@ -63,7 +63,7 @@ test("live readiness code is not shown as an unresolved restriction after owner 
 
 test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
   assert.ok(html.includes("按最近5根已收盘15分钟K线结构计算"));
-  assert.ok(html.includes("机器人不设置止损"));
+  assert.ok(html.includes("机器人只管理止盈，不创建、修改或取消用户止损单"));
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
   assert.ok(!html.includes("每日亏损锁定"));
   assert.ok(!html.includes("止损次数锁定"));
