@@ -26,7 +26,7 @@ class LiveEngineSnapshotTests(unittest.TestCase):
         self.assertTrue(long["thresholdTriggered"])
         self.assertFalse(long["signalMatched"])
         self.assertEqual(long["status"],"WAIT_SIGNAL")
-        self.assertEqual(long["requiredDistanceUSDC"],5850.0)
+        self.assertEqual(long["requiredDistanceUSDC"],7200.0)
         self.assertEqual(short["status"],"NO_POSITION")
 
     def test_add_entry_monitor_requires_strictly_latched_distance_and_current_signal(self):
@@ -102,7 +102,7 @@ class AddEntryMonitorSnapshotTests(unittest.TestCase):
         result=live_engine.add_entry_monitor_snapshot(state,{})
         long=result["LONG"]
         self.assertEqual(long["entryCount"],1)
-        self.assertEqual(long["requiredDistanceUSDC"],5850.0)
+        self.assertEqual(long["requiredDistanceUSDC"],7200.0)
         self.assertAlmostEqual(long["currentAdverseDistanceUSDC"],6000.0)
         self.assertFalse(long["thresholdTriggered"])
         self.assertEqual(long["status"],"WAIT_DISTANCE")
