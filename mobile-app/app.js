@@ -707,7 +707,7 @@ function renderFuturesStatus(s){
  put("futuresSignalSide",scan.side==="BUY"?"做多":scan.side==="SELL"?"做空":"—");
  const priceFmt=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
  put("futuresSignalPrices",priceFmt(scan.signalPrice??scan.triggerPrice)+" / "+priceFmt(scan.lastPrice));
- put("futuresSignalStops","V4超短线双向新开仓：趋势延续、顺势回踩、逆势短线反转、短线结构突破。多空独立扫描；4小时和1小时仅作背景，15分钟形成形态、5分钟确认。补仓独立判断，距离门槛6.5%/8.5%；机器人只管理止盈，不设置止损。");
+ put("futuresSignalStops","V4超短线双向新开仓：趋势延续、顺势回踩、逆势短线反转、短线结构突破。多空独立扫描；4小时和1小时仅作背景，15分钟形成形态、5分钟确认。补仓独立判断，距离门槛8%/10%；机器人只管理止盈，不设置止损。");
  const checks=scan.checks||{};
  const pullback15=scan.trendPullback15m===true;
  const pullback5=scan.trendPullbackConfirmed5m===true;
@@ -765,7 +765,7 @@ function renderFuturesStatus(s){
   put("futuresSignalStatus","[超短线双向"+(strategyVersion===FUTURES_V4_3_STRATEGY_VERSION?"V4.3":strategyVersion===FUTURES_V4_2_STRATEGY_VERSION?"V4.2":"V4")+"] "+(scan.status==="SIGNAL"?"已形成有效候选":"等待多空独立条件"));
   put("futuresSignalSide",v4SignalSides.length===2?"多空均有候选":v4SignalSides.includes("BUY")?"做多候选":v4SignalSides.includes("SELL")?"做空候选":"暂无新开仓候选");
   put("futuresSignalPrices",v4SignalSides.length?v4SignalSides.map(side=>(side==="BUY"?"多 ":"空 ")+v4Price(v4Candidates.find(c=>c.side===side)?.price)).join(" / "):"— / "+v4Price(scan.lastPrice));
-  put("futuresSignalStops","V4.3趋势优先双向短线：多空独立评估；4小时/1小时仅作背景，已确认的15分钟形态+5分钟确认优先。五类入场通道：趋势延续、顺势回踩、逆势扫流动性反转、短线结构突破、5分钟回踩。逆势反转要求15分钟扫流动性形态+5分钟强确认；1分钟仅辅助择时，不作硬门槛。补仓独立判断，第二/第三笔不利偏离门槛为6.5%/8.5%；机器人只管理止盈，不设置止损。");
+  put("futuresSignalStops","V4.3趋势优先双向短线：多空独立评估；4小时/1小时仅作背景，已确认的15分钟形态+5分钟确认优先。五类入场通道：趋势延续、顺势回踩、逆势扫流动性反转、短线结构突破、5分钟回踩。逆势反转要求15分钟扫流动性形态+5分钟强确认；1分钟仅辅助择时，不作硬门槛。补仓独立判断，第二/第三笔不利偏离门槛为8%/10%；机器人只管理止盈，不设置止损。");
   const v4Rows=[["futuresTrendPath","趋势延续"],["futuresPullbackPath","顺势回踩"],["futuresReversalPath","逆势反转"],["futuresBreakoutPath","短线突破"],["futuresMicroPullbackPath","5分钟回踩"]];
   for(const [id,key] of v4Rows)put(id,["BUY","SELL"].map(side=>(side==="BUY"?"多":"空")+"："+((v4Sides[side]?.channels||{})[key]||"未触发")).join("；"));
   const bb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?"—":(Number(v)*100).toFixed(1)+"%";
