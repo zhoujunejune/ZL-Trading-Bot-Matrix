@@ -718,12 +718,12 @@ function renderFuturesStatus(s){
  put("futuresTrendPath",channelText(entryPath==="TREND"||checks["开仓条件"]?.includes("趋势通道"),"4小时趋势方向+1小时背景+15/5分钟确认"));
  put("futuresPullbackPath",channelText(pullback15,"15分钟EMA20回踩形态")+(pullback15?(pullback5?"；5分钟轻量确认通过":"；等待5分钟轻量确认"):""));
  put("futuresReversalPath",channelText(Boolean(reversalSide),reversalSide==="BUY"?"15分钟扫低收复做多":reversalSide==="SELL"?"15分钟扫高受阻做空":"15分钟扫流动性反转")+(reversalSide?(reversal5?"；5分钟确认通过":"；等待5分钟确认"):""));
+ put("futuresCheck1hTP",s.tpPolicyVersion==="BTCUSDC_TP_BALANCED_V2_0"?"V2.0 · 最近5根已收盘15分钟K线结构":String(s.tpPolicyVersion||"等待后台返回策略版本"));
  const checkRows=[
   ["futuresCheck4h",checks["4小时主趋势"]],
   ["futuresCheck1h",checks["1小时趋势背景"]],
   ["futuresCheck15m",checks["15分钟入场形态"]],
   ["futuresCheck5m",checks["5分钟辅助确认"]??checks["5分钟入场触发"]],
-  ["futuresCheck1hTP",checks["1小时结构止盈"]],
   ["futuresCheckAdd",scan.addEntryGates?.[scan.side]?.reason||
     (scan.signalType==="ADD"?"通过：独立补仓信号与原有价格距离资格均满足":
      scan.status==="SIGNAL"?"通过：新开仓信号满足原策略条件":"补仓独立使用15分钟形态+5分钟确认，并另行核验价格距离")]
@@ -812,11 +812,8 @@ function renderFuturesStatus(s){
  const longCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="LONG"||String(p.side||"").toUpperCase()==="BUY").reduce((sum,p)=>sum+entryCountOf(p),0);
  const shortCount=livePositions.filter(p=>String(p.positionSide||p.side||"").toUpperCase()==="SHORT"||String(p.side||"").toUpperCase()==="SELL").reduce((sum,p)=>sum+entryCountOf(p),0);
  put("futuresPositionLimit",s.positionMode==="HEDGE"?"多单 "+longCount+"/3（剩余 "+Math.max(0,3-longCount)+"） · 空单 "+shortCount+"/3（剩余 "+Math.max(0,3-shortCount)+"）":"需先切换币安双向持仓模式");
- put("futuresRisk","最近12根已收盘1小时结构止盈 · 最低预估净利润为总持仓名义价值的0.7% · 不设止损");
+ put("futuresRisk","动态止盈 V2.0：最近5根已收盘15分钟K线结构 · 正常止盈最低预估净利润为总持仓名义价值的0.6% · 持仓30分钟首次复核、60分钟第二次复核，此后每根新15分钟收盘K线复核 · 止损由用户自行管理，机器人不创建或修改止损");
  put("futuresDailyEntries",String(s.liveEntriesToday??s.entriesToday??"—"));
- const lossCount=s.liveConsecutiveLosses??s.dailyStopLosses??s.consecutiveLosses;
- const lossLimit=s.dailyStopLossLimit==null?null:Number(s.dailyStopLossLimit);
- put("futuresLossStreak",lossLimit===null?"不启用自动止损次数锁定":(lossCount==null?"暂无记录":String(lossCount)+" / "+String(lossLimit)+"（达到"+String(lossLimit)+"次锁定）"));
  futuresSnapshot=s;syncFuturesButtons();
  const addMonitor=s.addEntryMonitor||{};
  const addMonitorRoot=$("futuresAddMonitor");

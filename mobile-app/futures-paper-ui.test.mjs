@@ -60,12 +60,12 @@ test("live readiness code is not shown as an unresolved restriction after owner 
 });
 
 test("live panel accurately displays structural TP-only and preserves manual stop ownership",()=>{
-  assert.ok(html.includes("新开仓按最近12根已收盘1小时K线结构设置止盈"));
+  assert.ok(html.includes("按最近5根已收盘15分钟K线结构设置止盈"));
   assert.ok(html.includes("机器人不设置止损"));
   assert.ok(js.includes("止损由本人管理，机器人不设置止损"));
-  assert.ok(html.includes("每日亏损锁定"));
-  assert.ok(html.includes("不启用"));
-  assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
+  assert.ok(!html.includes("每日亏损锁定"));
+  assert.ok(!html.includes("止损次数锁定"));
+  assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.6%"));
   assert.ok(js.includes('V4.3趋势优先双向短线'));
   assert.ok(js.includes('补仓独立判断，距离门槛8%/10%'));
 });
@@ -86,13 +86,15 @@ test("futures check cards never pass an empty CSS class token",()=>{
   assert.ok(!js.includes('card.classList.add(/^通过/.test(message)?"pass":/^未满足|等待|数据不足/.test(message)?"wait":"")'));
 });
 
-test("live panel diagnostics show V4 dual-side timeframes and the 0.7% notional TP floor",()=>{
+test("live panel diagnostics show V4 dual-side timeframes and balanced TP V2.0",()=>{
   for(const id of ["futuresCheck4h","futuresCheck1h","futuresCheck15m","futuresCheck5m","futuresCheck1hTP"]) assert.ok(html.includes(`id="${id}"`),id);
   assert.ok(js.includes('["4h","1h","15m","5m"].map(tf=>tf+'));
-  for(const key of ["4小时主趋势","1小时趋势背景","15分钟入场形态","5分钟辅助确认","1小时结构止盈"]) assert.ok(js.includes(key),key);
+  for(const key of ["4小时主趋势","1小时趋势背景","15分钟入场形态","5分钟辅助确认"]) assert.ok(js.includes(key),key);
   for(const label of ["4小时趋势背景（不作反向否决）","1小时结构背景（不作硬门槛）","15分钟多空入场形态","5分钟多空方向确认"])
     assert.ok(html.includes(label),label);
   assert.ok(js.includes('checks["5分钟辅助确认"]??checks["5分钟入场触发"]'));
+  assert.ok(js.includes('s.tpPolicyVersion==="BTCUSDC_TP_BALANCED_V2_0"'));
+  assert.ok(html.includes("动态止盈策略版本（后台实时状态）"));
   assert.ok(js.includes("FUTURES_V4_3_STRATEGY_VERSION"));
   assert.ok(js.includes("BTCUSDC_SCALP_V4_3_SHORT_TERM_TREND_PRIORITY_DUAL_SIDE_15M_5M_1M_AUX_TP_PCT_FLOOR"));
   assert.ok(js.includes("FUTURES_V4_2_STRATEGY_VERSION")); // Legacy API compatibility label remains recognized.
@@ -101,7 +103,7 @@ test("live panel diagnostics show V4 dual-side timeframes and the 0.7% notional 
 });
 
 
-test("live futures UI exposes the 0.7% notional net-profit floor without inventing old-position estimates",()=>{
+test("live futures UI exposes the 0.6% TP floor without inventing old-position estimates",()=>{
   for(const label of ["止盈净利润底线","当前止盈预计净利润","利润下限外移","旧仓未记录"])
     assert.ok(js.includes(label),label);
   for(const field of ["tp_min_net_profit_usdc","tp_min_net_profit_pct","tp_position_notional_usdc","tp_estimated_net_profit_usdc","tp_floor_adjusted"])
@@ -111,7 +113,16 @@ test("live futures UI exposes the 0.7% notional net-profit floor without inventi
   assert.ok(js.includes('Number(estimated).toFixed(4)+" USDC"'));
   assert.ok(js.includes(':"旧仓未记录，暂不可估算"'));
   assert.ok(js.includes(':"旧仓未记录"'));
-  assert.ok(html.includes("最低预估净利润为总持仓名义价值的0.7%"));
+  assert.ok(html.includes("最低预估净利润按总持仓名义价值的0.6%计算"));
+  assert.ok(html.includes("按最近5根已收盘15分钟K线结构计算"));
+  assert.ok(html.includes("持仓30分钟首次复核、60分钟第二次复核"));
+  assert.ok(html.includes("此后每根新15分钟收盘K线复核"));
+  assert.ok(!html.includes("0.7%"));
+  assert.ok(!js.includes("0.7%"));
+  assert.ok(!html.includes("最近12根已收盘1小时"));
+  assert.ok(!js.includes("最近12根已收盘1小时"));
+  assert.ok(!html.includes("每日亏损锁定"));
+  assert.ok(!html.includes("止损次数锁定"));
 });
 
 test("futures position capacity is shown independently for long and short, up to three each",()=>{
